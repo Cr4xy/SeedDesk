@@ -1,0 +1,131 @@
+{
+  "en.json": {
+    "jobs": [
+      "build-rust-app-file-explorer",
+      "clippy-app-file-explorer",
+      "tests-app-file-explorer",
+      "build-app-file-explorer",
+      "check-app-file-explorer"
+    ]
+  },
+  "de.json": {
+    "jobs": [
+      "build-rust-app-file-explorer",
+      "clippy-app-file-explorer",
+      "tests-app-file-explorer",
+      "build-app-file-explorer",
+      "check-app-file-explorer"
+    ]
+  },
+  "fr.json": {
+    "jobs": [
+      "build-rust-app-file-explorer",
+      "clippy-app-file-explorer",
+      "tests-app-file-explorer",
+      "build-app-file-explorer",
+      "check-app-file-explorer"
+    ]
+  },
+  "es.json": {
+    "jobs": [
+      "build-rust-app-file-explorer",
+      "clippy-app-file-explorer",
+      "tests-app-file-explorer",
+      "build-app-file-explorer",
+      "check-app-file-explorer"
+    ]
+  },
+  "pt_BR.json": {
+    "jobs": [
+      "build-rust-app-file-explorer",
+      "clippy-app-file-explorer",
+      "tests-app-file-explorer",
+      "build-app-file-explorer",
+      "check-app-file-explorer"
+    ]
+  },
+  "it.json": {
+    "jobs": [
+      "build-rust-app-file-explorer",
+      "clippy-app-file-explorer",
+      "tests-app-file-explorer",
+      "build-app-file-explorer",
+      "check-app-file-explorer"
+    ]
+  },
+  "nl.json": {
+    "jobs": [
+      "build-rust-app-file-explorer",
+      "clippy-app-file-explorer",
+      "tests-app-file-explorer",
+      "build-app-file-explorer",
+      "check-app-file-explorer"
+    ]
+  },
+  "pl.json": {
+    "jobs": [
+      "build-rust-app-file-explorer",
+      "clippy-app-file-explorer",
+      "tests-app-file-explorer",
+      "build-app-file-explorer",
+      "check-app-file-explorer"
+    ]
+  },
+  "ru.json": {
+    "jobs": [
+      "build-rust-app-file-explorer",
+      "clippy-app-file-explorer",
+      "tests-app-file-explorer",
+      "build-app-file-explorer",
+      "check-app-file-explorer"
+    ]
+  },
+  "uk.json": {
+    "jobs": [
+      "build-rust-app-file-explorer",
+      "clippy-app-file-explorer",
+      "tests-app-file-explorer",
+      "build-app-file-explorer",
+      "check-app-file-explorer"
+    ]
+  },
+  "tr.json": {
+    "jobs": [
+      "build-rust-app-file-explorer",
+      "clippy-app-file-explorer",
+      "tests-app-file-explorer",
+      "build-app-file-explorer",
+      "check-app-file-explorer"
+    ]
+  },
+  "zh_CN.json": {
+    "jobs": [
+      "build-rust-app-file-explorer",
+      "clippy-app-file-explorer",
+      "tests-app-file-explorer",
+      "build-app-file-explorer",
+      "check-app-file-explorer"
+    ]
+  },
+  "ko.json": {
+    "jobs": [
+      "build-rust-app-file-explorer",
+      "clippy-app-file-explorer",
+      "tests-app-file-explorer",
+      "build-app-file-explorer",
+      "check-app-file-explorer"
+    ]
+  },
+  "ja.json": {
+    "jobs": [
+      "build-rust-app-file-explorer",
+      "clippy-app-file-explorer",
+      "tests-app-file-explorer",
+      "build-app-file-explorer",
+      "check-app-file-explorer"
+    ]
+  },
+  "translations.json": {
+    "jobs": []
+  }
+}

@@ -1,0 +1,74 @@
+{
+  "system-seeddesk-privileged.socket": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-root-lib-seeddesk",
+      "vm-full-session-chain",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  },
+  "system-seeddesk-privileged.service": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-root-lib-seeddesk",
+      "vm-full-session-chain",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  },
+  "sockets.target.d-60-seeddesk-privileged.conf": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-root-lib-seeddesk",
+      "vm-full-session-chain",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  },
+  "seeddesk-privileged-account-v1.json": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-root-lib-seeddesk",
+      "vm-full-session-chain",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  },
+  "system-seeddesk-privileged-io.service": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-root-lib-seeddesk",
+      "vm-full-session-chain",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  },
+  "system-seeddesk-privileged-io.socket": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-root-lib-seeddesk",
+      "vm-full-session-chain",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  },
+  "system-seeddesk-privileged-priority.service": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-root-lib-seeddesk",
+      "vm-full-session-chain",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  },
+  "system-seeddesk-privileged-priority.socket": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-root-lib-seeddesk",
+      "vm-full-session-chain",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  }
+}

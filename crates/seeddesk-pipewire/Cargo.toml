@@ -1,0 +1,23 @@
+# The run-time PipeWire client SeedDesk's programs share: libpipewire loaded
+# when it is needed rather than linked, so no build host needs its development
+# files, the SPA declarations and pods both directions use, and the camera
+# consumer the Camera app shows its picture with. The desktop's screen-share
+# producer and the apps each depend on it rather than keeping a copy.
+[package]
+name = "seeddesk-pipewire"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[dependencies]
+# dlopen/dlsym for libpipewire-0.3.so.0, and the descriptor a camera remote
+# arrives on.
+libc = "0.2"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

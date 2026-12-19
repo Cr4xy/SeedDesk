@@ -1,0 +1,40 @@
+{
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-seeddesk-protocol-clients",
+      "clippy-seeddesk-protocol-clients",
+      "build-runtime-root",
+      "build-runtime-mutator",
+      "build-rust-root-all-features",
+      "build-rust-mutator",
+      "py-test-job-coverage",
+      "osv-root",
+      "build-rust-mutator-fault",
+      "tests-mutator-frontend",
+      "build-rust-protocol-clients",
+      "tests-protocol-clients",
+      "@app-test-builds-using-seeddesk-app-ui",
+      "@app-payloads-using-seeddesk-app-ui",
+      "@app-checks-exercising-seeddesk-app-ui",
+      "@app-lockfiles-using-seeddesk-app-ui",
+      "osv-shared-seeddesk-app-commons",
+      "osv-shared-seeddesk-app-network",
+      "osv-shared-seeddesk-app-ui",
+      "py-apps-catalog",
+      "osv-shared-seeddesk-app-toolkit",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "build.rs": {
+    "jobs": [
+      "fmt-seeddesk-protocol-clients",
+      "clippy-seeddesk-protocol-clients",
+      "build-runtime-root",
+      "build-runtime-mutator",
+      "build-rust-root-all-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault"
+    ]
+  }
+}

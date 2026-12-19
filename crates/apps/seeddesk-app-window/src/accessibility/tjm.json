@@ -1,0 +1,26 @@
+{
+  "tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-window",
+      "clippy-seeddesk-app-window"
+    ],
+    "flake": true
+  },
+  "editing.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-window",
+      "@app-test-builds-using-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-window",
+      "@app-payloads-using-seeddesk-app-window",
+      "@app-checks-exercising-seeddesk-app-window",
+      "doctests-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "@app-tests-of-seeddesk-control-ui",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-app-window"
+    ]
+  }
+}

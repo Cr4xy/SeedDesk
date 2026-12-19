@@ -1,0 +1,31 @@
+{
+  "Don't allow this time": "本次不允许",
+  "Always block": "始终阻止",
+  "Allow this time and enable login startup": "本次允许并启用登录时启动",
+  "Always allow and enable login startup": "始终允许并启用登录时启动",
+  "Allow this time": "本次允许",
+  "Always allow": "始终允许",
+  "Keep as it is": "保持不变",
+  "Start a separate instance at next login": "下次登录时启动一个单独的实例",
+  "Confirm change": "确认更改",
+  "This app wants to keep working in the background.": "此应用希望在后台继续运行。",
+  "Reason given by the app:": "应用给出的理由：",
+  "Allowing also enables this app to start at login.": "允许后，此应用也将在登录时启动。",
+  "Login startup is unavailable for this request and will not be enabled. Background access can be allowed independently.": "此请求无法使用登录时启动，因此不会启用。后台访问可以单独允许。",
+  "This change will disable this app's existing login startup.": "此更改将禁用此应用现有的登录时启动。",
+  "No change requested.": "未请求任何更改。",
+  "Block background access and disable this app's login startup?": "要阻止后台访问并禁用此应用的登录时启动吗？",
+  "Forget the remembered background choice and remove this app's login startup?": "要忘记已记住的后台选择并移除此应用的登录时启动吗？",
+  "Remove this app's login startup?": "要移除此应用的登录时启动吗？",
+  "Disable this app's login startup?": "要禁用此应用的登录时启动吗？",
+  "Start a separate instance at next login. This may start another copy even when a running instance cannot be detected.": "下次登录时启动一个单独的实例。即使无法检测到正在运行的实例，也可能会再启动一个副本。",
+  "Scroll up": "向上滚动",
+  "Scroll down": "向下滚动",
+  "Allow background activity?": "要允许后台活动吗？",
+  "Change background access?": "要更改后台访问吗？",
+  "Background request": "后台请求",
+  "Background permission is cooperative. Revoking it does not stop or freeze an unrestricted app.": "后台权限需要应用自行配合。撤销该权限不会停止或冻结不受限制的应用。",
+  "waiting": {
+    "other": "还有 {count} 个后台请求在等待"
+  }
+}

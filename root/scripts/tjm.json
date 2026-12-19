@@ -1,0 +1,167 @@
+{
+  "host_spawner.py": {
+    "jobs": [
+      "py-root-components"
+    ]
+  },
+  "atomic_file.py": {
+    "jobs": [
+      "py-root-components",
+      "vm-desktop-printing"
+    ]
+  },
+  "crate_standing.py": {
+    "jobs": [
+      "py-root-components",
+      "tests-mutator-workspace",
+      "osv-root-controller"
+    ]
+  },
+  "root_setup_sources.py": {
+    "jobs": [
+      "py-root-components"
+    ]
+  },
+  "root_setup_account.py": {
+    "jobs": [
+      "py-root-components"
+    ]
+  },
+  "rust_toolchain.py": {
+    "jobs": [
+      "py-root-components",
+      "py-root-boundary"
+    ]
+  },
+  "host_python_package.py": {
+    "jobs": [
+      "py-root-components",
+      "vm-desktop-account-session"
+    ]
+  },
+  "root_helper_build.py": {
+    "jobs": [
+      "py-root-components"
+    ]
+  },
+  "host_console_login.py": {
+    "jobs": [
+      "py-root-components"
+    ]
+  },
+  "host_dependency_packages.py": {
+    "jobs": [
+      "py-root-components",
+      "vm-desktop-account-session"
+    ]
+  },
+  "host_provider_replacements.py": {
+    "jobs": [
+      "py-root-components"
+    ]
+  },
+  "package_api.py": {
+    "jobs": [
+      "py-root-components",
+      "py-root-boundary",
+      "py-gate-lanes"
+    ]
+  },
+  "seeddesk_locations.py": {
+    "jobs": [
+      "py-root-components"
+    ]
+  },
+  "host_ddc_access.py": {
+    "jobs": [
+      "py-root-components"
+    ]
+  },
+  "native_programs.py": {
+    "jobs": [
+      "py-root-components"
+    ]
+  },
+  "host_network_service.py": {
+    "jobs": [
+      "py-root-components"
+    ]
+  },
+  "host_media_access.py": {
+    "jobs": [
+      "py-root-components"
+    ]
+  },
+  "maintenance_program.py": {
+    "jobs": [
+      "py-root-components"
+    ]
+  },
+  "lock_context.py": {
+    "jobs": [
+      "py-root-components",
+      "tests-mutator-workspace"
+    ]
+  },
+  "native_toolchain.py": {
+    "jobs": [
+      "py-root-components"
+    ]
+  },
+  "host_requirements.py": {
+    "jobs": [
+      "py-root-components"
+    ]
+  },
+  "host_rpm_package.py": {
+    "jobs": [
+      "py-root-components"
+    ]
+  },
+  "dependency_security.py": {
+    "jobs": [
+      "py-root-components"
+    ]
+  },
+  "host_power_access.py": {
+    "jobs": [
+      "py-root-components"
+    ]
+  },
+  "host_privileged_service.py": {
+    "jobs": [
+      "py-root-components"
+    ]
+  },
+  "host_device_groups.py": {
+    "jobs": [
+      "py-root-components"
+    ]
+  },
+  "host_kernel_settings.py": {
+    "jobs": [
+      "py-root-components"
+    ]
+  },
+  "dependency_record_cache.py": {
+    "jobs": [
+      "py-root-components",
+      "tests-mutator-workspace"
+    ]
+  },
+  "root_work_status.py": {
+    "jobs": [
+      "py-root-components"
+    ]
+  },
+  "host_printing.py": {
+    "jobs": [
+      "py-root-components"
+    ]
+  },
+  "host_saved_builds.py": {
+    "jobs": [
+      "py-root-components"
+    ]
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "nm_fixture.py": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-network-manager"
+    ],
+    "flake": true
+  }
+}

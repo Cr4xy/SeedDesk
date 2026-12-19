@@ -1,0 +1,367 @@
+diff --git a/hw/xwayland/meson.build b/hw/xwayland/meson.build
+index 9fff644..8b2b6cb 100644
+--- a/hw/xwayland/meson.build
++++ b/hw/xwayland/meson.build
+@@ -51,6 +51,7 @@ xwayland_shell_xml = join_paths(protodir, 'staging', 'xwayland-shell', 'xwayland
+ tearing_xml = join_paths(protodir, 'staging', 'tearing-control', 'tearing-control-v1.xml')
+ fractional_scale_xml = join_paths(protodir, 'staging', 'fractional-scale', 'fractional-scale-v1.xml')
+ syncobj_xml = join_paths(protodir, 'staging', 'linux-drm-syncobj', 'linux-drm-syncobj-v1.xml')
++cursor_shape_xml = join_paths(protodir, 'staging', 'cursor-shape', 'cursor-shape-v1.xml')
+
+ client_header = generator(scanner,
+     output : '@BASENAME@-client-protocol.h',
+@@ -82,6 +83,7 @@ srcs += client_header.process(xwayland_shell_xml)
+ srcs += client_header.process(tearing_xml)
+ srcs += client_header.process(fractional_scale_xml)
+ srcs += client_header.process(syncobj_xml)
++srcs += client_header.process(cursor_shape_xml)
+ srcs += code.process(relative_xml)
+ srcs += code.process(pointer_xml)
+ srcs += code.process(gestures_xml)
+@@ -97,6 +99,7 @@ srcs += code.process(xwayland_shell_xml)
+ srcs += code.process(tearing_xml)
+ srcs += code.process(fractional_scale_xml)
+ srcs += code.process(syncobj_xml)
++srcs += code.process(cursor_shape_xml)
+
+ if build_ei
+     xwayland_dep += libei_dep
+diff --git a/hw/xwayland/xwayland-cursor.c b/hw/xwayland/xwayland-cursor.c
+index fa77f6d..560fcfe 100644
+--- a/hw/xwayland/xwayland-cursor.c
++++ b/hw/xwayland/xwayland-cursor.c
+@@ -40,9 +40,181 @@
+ #include "xwayland-types.h"
+
+ #include "tablet-unstable-v2-client-protocol.h"
++#include "cursor-shape-v1-client-protocol.h"
+
+ #define DELAYED_X_CURSOR_TIMEOUT 5 /* ms */
+
++struct xwl_named_cursor_shape {
++    const char *name;
++    uint32_t shape;
++};
++
++#define NAMED_CURSOR(name_, shape_) \
++    { name_, WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_ ## shape_ }
++
++/*
++ * Xcursor and toolkits publish semantic names through XFixes. Keep this a
++ * name translation, not an image fingerprint: recognized standard names and
++ * established aliases use cursor-shape, while everything else follows the
++ * unchanged wl_surface path below.
++ */
++static const struct xwl_named_cursor_shape named_cursor_shapes[] = {
++    NAMED_CURSOR("default", DEFAULT),
++    NAMED_CURSOR("arrow", DEFAULT),
++    NAMED_CURSOR("center_ptr", DEFAULT),
++    NAMED_CURSOR("left_ptr", DEFAULT),
++    NAMED_CURSOR("right_ptr", DEFAULT),
++    NAMED_CURSOR("top_left_arrow", DEFAULT),
++    NAMED_CURSOR("context-menu", CONTEXT_MENU),
++    NAMED_CURSOR("context_menu", CONTEXT_MENU),
++    NAMED_CURSOR("help", HELP),
++    NAMED_CURSOR("left_ptr_help", HELP),
++    NAMED_CURSOR("question_arrow", HELP),
++    NAMED_CURSOR("whats_this", HELP),
++    NAMED_CURSOR("pointer", POINTER),
++    NAMED_CURSOR("hand", POINTER),
++    NAMED_CURSOR("hand1", POINTER),
++    NAMED_CURSOR("hand2", POINTER),
++    NAMED_CURSOR("link", POINTER),
++    NAMED_CURSOR("pointing_hand", POINTER),
++    NAMED_CURSOR("progress", PROGRESS),
++    NAMED_CURSOR("left_ptr_watch", PROGRESS),
++    NAMED_CURSOR("half-busy", PROGRESS),
++    NAMED_CURSOR("wait", WAIT),
++    NAMED_CURSOR("watch", WAIT),
++    NAMED_CURSOR("clock", WAIT),
++    NAMED_CURSOR("cell", CELL),
++    NAMED_CURSOR("crosshair", CROSSHAIR),
++    NAMED_CURSOR("cross", CROSSHAIR),
++    NAMED_CURSOR("plus", CROSSHAIR),
++    NAMED_CURSOR("target", CROSSHAIR),
++    NAMED_CURSOR("tcross", CROSSHAIR),
++    NAMED_CURSOR("text", TEXT),
++    NAMED_CURSOR("ibeam", TEXT),
++    NAMED_CURSOR("xterm", TEXT),
++    NAMED_CURSOR("vertical-text", VERTICAL_TEXT),
++    NAMED_CURSOR("vertical_text", VERTICAL_TEXT),
++    NAMED_CURSOR("alias", ALIAS),
++    NAMED_CURSOR("dnd-link", ALIAS),
++    NAMED_CURSOR("dnd_link", ALIAS),
++    NAMED_CURSOR("copy", COPY),
++    NAMED_CURSOR("dnd-copy", COPY),
++    NAMED_CURSOR("dnd_copy", COPY),
++    NAMED_CURSOR("move", MOVE),
++    NAMED_CURSOR("dnd-move", MOVE),
++    NAMED_CURSOR("dnd_move", MOVE),
++    NAMED_CURSOR("fleur", MOVE),
++    NAMED_CURSOR("size_all", MOVE),
++    NAMED_CURSOR("size-all", MOVE),
++    NAMED_CURSOR("no-drop", NO_DROP),
++    NAMED_CURSOR("no_drop", NO_DROP),
++    NAMED_CURSOR("dnd-none", NO_DROP),
++    NAMED_CURSOR("dnd_none", NO_DROP),
++    NAMED_CURSOR("dnd_no_drop", NO_DROP),
++    NAMED_CURSOR("dnd-no-drop", NO_DROP),
++    NAMED_CURSOR("not-allowed", NOT_ALLOWED),
++    NAMED_CURSOR("not_allowed", NOT_ALLOWED),
++    NAMED_CURSOR("crossed_circle", NOT_ALLOWED),
++    NAMED_CURSOR("forbidden", NOT_ALLOWED),
++    NAMED_CURSOR("grab", GRAB),
++    NAMED_CURSOR("openhand", GRAB),
++    NAMED_CURSOR("open_hand", GRAB),
++    NAMED_CURSOR("open-hand", GRAB),
++    NAMED_CURSOR("grabbing", GRABBING),
++    NAMED_CURSOR("closedhand", GRABBING),
++    NAMED_CURSOR("closed_hand", GRABBING),
++    NAMED_CURSOR("closed-hand", GRABBING),
++    NAMED_CURSOR("e-resize", E_RESIZE),
++    NAMED_CURSOR("e_resize", E_RESIZE),
++    NAMED_CURSOR("right_side", E_RESIZE),
++    NAMED_CURSOR("right_tee", E_RESIZE),
++    NAMED_CURSOR("n-resize", N_RESIZE),
++    NAMED_CURSOR("n_resize", N_RESIZE),
++    NAMED_CURSOR("top_side", N_RESIZE),
++    NAMED_CURSOR("top_tee", N_RESIZE),
++    NAMED_CURSOR("ne-resize", NE_RESIZE),
++    NAMED_CURSOR("ne_resize", NE_RESIZE),
++    NAMED_CURSOR("top_right_corner", NE_RESIZE),
++    NAMED_CURSOR("ur_angle", NE_RESIZE),
++    NAMED_CURSOR("nw-resize", NW_RESIZE),
++    NAMED_CURSOR("nw_resize", NW_RESIZE),
++    NAMED_CURSOR("top_left_corner", NW_RESIZE),
++    NAMED_CURSOR("ul_angle", NW_RESIZE),
++    NAMED_CURSOR("s-resize", S_RESIZE),
++    NAMED_CURSOR("s_resize", S_RESIZE),
++    NAMED_CURSOR("bottom_side", S_RESIZE),
++    NAMED_CURSOR("bottom_tee", S_RESIZE),
++    NAMED_CURSOR("se-resize", SE_RESIZE),
++    NAMED_CURSOR("se_resize", SE_RESIZE),
++    NAMED_CURSOR("bottom_right_corner", SE_RESIZE),
++    NAMED_CURSOR("lr_angle", SE_RESIZE),
++    NAMED_CURSOR("sw-resize", SW_RESIZE),
++    NAMED_CURSOR("sw_resize", SW_RESIZE),
++    NAMED_CURSOR("bottom_left_corner", SW_RESIZE),
++    NAMED_CURSOR("ll_angle", SW_RESIZE),
++    NAMED_CURSOR("w-resize", W_RESIZE),
++    NAMED_CURSOR("w_resize", W_RESIZE),
++    NAMED_CURSOR("left_side", W_RESIZE),
++    NAMED_CURSOR("left_tee", W_RESIZE),
++    NAMED_CURSOR("ew-resize", EW_RESIZE),
++    NAMED_CURSOR("ew_resize", EW_RESIZE),
++    NAMED_CURSOR("h_double_arrow", EW_RESIZE),
++    NAMED_CURSOR("sb_h_double_arrow", EW_RESIZE),
++    NAMED_CURSOR("size-hor", EW_RESIZE),
++    NAMED_CURSOR("size_hor", EW_RESIZE),
++    NAMED_CURSOR("split_h", EW_RESIZE),
++    NAMED_CURSOR("ns-resize", NS_RESIZE),
++    NAMED_CURSOR("ns_resize", NS_RESIZE),
++    NAMED_CURSOR("double_arrow", NS_RESIZE),
++    NAMED_CURSOR("sb_v_double_arrow", NS_RESIZE),
++    NAMED_CURSOR("size-ver", NS_RESIZE),
++    NAMED_CURSOR("size_ver", NS_RESIZE),
++    NAMED_CURSOR("split_v", NS_RESIZE),
++    NAMED_CURSOR("v_double_arrow", NS_RESIZE),
++    NAMED_CURSOR("nesw-resize", NESW_RESIZE),
++    NAMED_CURSOR("nesw_resize", NESW_RESIZE),
++    NAMED_CURSOR("fd_double_arrow", NESW_RESIZE),
++    NAMED_CURSOR("size_bdiag", NESW_RESIZE),
++    NAMED_CURSOR("nwse-resize", NWSE_RESIZE),
++    NAMED_CURSOR("nwse_resize", NWSE_RESIZE),
++    NAMED_CURSOR("bd_double_arrow", NWSE_RESIZE),
++    NAMED_CURSOR("size_fdiag", NWSE_RESIZE),
++    NAMED_CURSOR("col-resize", COL_RESIZE),
++    NAMED_CURSOR("col_resize", COL_RESIZE),
++    NAMED_CURSOR("row-resize", ROW_RESIZE),
++    NAMED_CURSOR("row_resize", ROW_RESIZE),
++    NAMED_CURSOR("all-scroll", ALL_SCROLL),
++    NAMED_CURSOR("all_scroll", ALL_SCROLL),
++    NAMED_CURSOR("sizing", ALL_SCROLL),
++    NAMED_CURSOR("zoom-in", ZOOM_IN),
++    NAMED_CURSOR("zoom_in", ZOOM_IN),
++    NAMED_CURSOR("zoom-out", ZOOM_OUT),
++    NAMED_CURSOR("zoom_out", ZOOM_OUT),
++};
++
++#undef NAMED_CURSOR
++
++static uint32_t
++xwl_cursor_shape_from_name(CursorPtr cursor)
++{
++    const char *name;
++    unsigned int i;
++
++    if (!cursor->name)
++        return 0;
++
++    name = NameForAtom(cursor->name);
++    if (!name)
++        return 0;
++
++    for (i = 0; i < ARRAY_SIZE(named_cursor_shapes); i++) {
++        if (strcmp(name, named_cursor_shapes[i].name) == 0)
++            return named_cursor_shapes[i].shape;
++    }
++
++    return 0;
++}
++
+ static void
+ expand_source_and_mask(CursorPtr cursor, CARD32 *data)
+ {
+@@ -186,6 +358,7 @@ xwl_seat_set_cursor(struct xwl_seat *xwl_seat)
+     struct xwl_screen *xwl_screen = xwl_seat->xwl_screen;
+     PixmapPtr pixmap;
+     CursorPtr cursor;
++    uint32_t shape;
+     int xhot, yhot;
+
+     if (!xwl_seat->wl_pointer)
+@@ -199,12 +372,22 @@ xwl_seat_set_cursor(struct xwl_seat *xwl_seat)
+         return;
+     }
+
++    cursor = xwl_seat->x_cursor;
++    shape = xwl_cursor_shape_from_name(cursor);
++    if (shape && xwl_seat->cursor_shape_device) {
++        xwl_cursor_clear_frame_cb(xwl_cursor);
++        xwl_cursor->needs_update = FALSE;
++        wp_cursor_shape_device_v1_set_shape(xwl_seat->cursor_shape_device,
++                                            xwl_seat->pointer_enter_serial,
++                                            shape);
++        return;
++    }
++
+     if (xwl_cursor->frame_cb) {
+         xwl_cursor->needs_update = TRUE;
+         return;
+     }
+
+-    cursor = xwl_seat->x_cursor;
+     pixmap = xwl_shm_create_pixmap(xwl_screen->screen, cursor->bits->width,
+                                    cursor->bits->height, 32,
+                                    CREATE_PIXMAP_USAGE_BACKING_PIXMAP);
+diff --git a/hw/xwayland/xwayland-input.c b/hw/xwayland/xwayland-input.c
+index 8231c10..006e795 100644
+--- a/hw/xwayland/xwayland-input.c
++++ b/hw/xwayland/xwayland-input.c
+@@ -55,6 +55,7 @@
+ #include "pointer-gestures-unstable-v1-client-protocol.h"
+ #include "xwayland-keyboard-grab-unstable-v1-client-protocol.h"
+ #include "keyboard-shortcuts-inhibit-unstable-v1-client-protocol.h"
++#include "cursor-shape-v1-client-protocol.h"
+
+ #define SCROLL_AXIS_HORIZ 2
+ #define SCROLL_AXIS_VERT 3
+@@ -1707,12 +1708,35 @@ enable_device(struct xwl_seat *xwl_seat, DeviceIntPtr dev)
+ }
+
+
++static void
++init_cursor_shape_device(struct xwl_seat *xwl_seat)
++{
++    struct wp_cursor_shape_manager_v1 *manager =
++        xwl_seat->xwl_screen->cursor_shape_manager;
++
++    if (manager && xwl_seat->wl_pointer && !xwl_seat->cursor_shape_device) {
++        xwl_seat->cursor_shape_device =
++            wp_cursor_shape_manager_v1_get_pointer(manager,
++                                                   xwl_seat->wl_pointer);
++    }
++}
++
++static void
++release_cursor_shape_device(struct xwl_seat *xwl_seat)
++{
++    if (xwl_seat->cursor_shape_device) {
++        wp_cursor_shape_device_v1_destroy(xwl_seat->cursor_shape_device);
++        xwl_seat->cursor_shape_device = NULL;
++    }
++}
++
+ static void
+ init_pointer(struct xwl_seat *xwl_seat)
+ {
+     xwl_seat->wl_pointer = wl_seat_get_pointer(xwl_seat->seat);
+     wl_pointer_add_listener(xwl_seat->wl_pointer,
+                             &pointer_listener, xwl_seat);
++    init_cursor_shape_device(xwl_seat);
+
+     if (xwl_seat->pointer == NULL) {
+         xwl_seat_set_cursor(xwl_seat);
+@@ -1726,6 +1750,7 @@ init_pointer(struct xwl_seat *xwl_seat)
+ static void
+ release_pointer(struct xwl_seat *xwl_seat)
+ {
++    release_cursor_shape_device(xwl_seat);
+     wl_pointer_release(xwl_seat->wl_pointer);
+     xwl_seat->wl_pointer = NULL;
+
+@@ -2012,6 +2037,7 @@ xwl_seat_destroy(struct xwl_seat *xwl_seat)
+     release_tablet_manager_seat(xwl_seat);
+
+     release_grab(xwl_seat);
++    release_cursor_shape_device(xwl_seat);
+     wl_seat_destroy(xwl_seat->seat);
+     xwl_cursor_release(&xwl_seat->cursor);
+     wl_array_release(&xwl_seat->keys);
+@@ -3054,6 +3080,23 @@ xwl_screen_release_tablet_manager(struct xwl_screen *xwl_screen)
+     }
+ }
+
++static void
++init_cursor_shape_manager(struct xwl_screen *xwl_screen,
++                          uint32_t id, uint32_t version)
++{
++    struct xwl_seat *xwl_seat;
++
++    xwl_screen->cursor_shape_manager =
++        wl_registry_bind(xwl_screen->registry, id,
++                         &wp_cursor_shape_manager_v1_interface,
++                         min(version, 1));
++
++    xorg_list_for_each_entry(xwl_seat, &xwl_screen->seat_list, link) {
++        init_cursor_shape_device(xwl_seat);
++        xwl_seat_set_cursor(xwl_seat);
++    }
++}
++
+ static void
+ init_relative_pointer_manager(struct xwl_screen *xwl_screen,
+                               uint32_t id, uint32_t version)
+@@ -3152,6 +3195,8 @@ input_handler(void *data, struct wl_registry *registry, uint32_t id,
+     if (strcmp(interface, wl_seat_interface.name) == 0 && version >= 3) {
+         create_input_device(xwl_screen, id, version);
+         xwl_screen->expecting_event++;
++    } else if (strcmp(interface, wp_cursor_shape_manager_v1_interface.name) == 0) {
++        init_cursor_shape_manager(xwl_screen, id, version);
+     } else if (strcmp(interface, zwp_relative_pointer_manager_v1_interface.name) == 0) {
+         init_relative_pointer_manager(xwl_screen, id, version);
+         maybe_init_relative_pointer_listeners_after_capabilities(xwl_screen);
+diff --git a/hw/xwayland/xwayland-input.h b/hw/xwayland/xwayland-input.h
+index 9a2a40d..06bc6f2 100644
+--- a/hw/xwayland/xwayland-input.h
++++ b/hw/xwayland/xwayland-input.h
+@@ -65,6 +65,7 @@ struct xwl_seat {
+     struct xwl_screen *xwl_screen;
+     struct wl_seat *seat;
+     struct wl_pointer *wl_pointer;
++    struct wp_cursor_shape_device_v1 *cursor_shape_device;
+     struct zwp_relative_pointer_v1 *wp_relative_pointer;
+     struct zwp_pointer_gesture_swipe_v1 *wp_pointer_gesture_swipe;
+     struct zwp_pointer_gesture_pinch_v1 *wp_pointer_gesture_pinch;
+diff --git a/hw/xwayland/xwayland-screen.h b/hw/xwayland/xwayland-screen.h
+index 9751bd2..622cccd 100644
+--- a/hw/xwayland/xwayland-screen.h
++++ b/hw/xwayland/xwayland-screen.h
+@@ -118,6 +118,7 @@ struct xwl_screen {
+     struct wp_tearing_control_manager_v1 *tearing_control_manager;
+     struct wp_fractional_scale_manager_v1 *fractional_scale_manager;
+     struct wp_linux_drm_syncobj_manager_v1 *explicit_sync;
++    struct wp_cursor_shape_manager_v1 *cursor_shape_manager;
+     struct xorg_list drm_lease_devices;
+     struct xorg_list queued_drm_lease_devices;
+     struct xorg_list drm_leases;

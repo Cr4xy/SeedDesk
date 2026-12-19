@@ -1,0 +1,347 @@
+{
+  "controls": [
+    {
+      "base": {
+        "boot_id": "a1602519-d06c-441c-bbfa-33dfb97f3844",
+        "captured_at": "2026-10-19T23:04:57.904204+00:00",
+        "complete": true,
+        "device_aliases": {"/dev/disk/by-label/zram0": "/dev/zram0", "/dev/disk/by-uuid/22cc7491-3b5f-4907-aea9-d131c0f40919": "/dev/zram0"},
+        "files": {
+          "/boot/grub2/grubenv": {"gid": 0, "mode": "0600", "sha256": "fd433538a564ef314a5942949976145437709084a86568a22f3a3eeb39e38bff", "size": 1024, "type": "file", "uid": 0},
+          "/etc/cups/subscriptions.conf": {"gid": 7, "mode": "0640", "sha256": "e66327a1eb76dc723509df6f3fd47de2ae883eaac28a814aefaa92fbf49d0b1f", "size": 695, "type": "file", "uid": 0},
+          "/etc/cups/subscriptions.conf.O": {"gid": 7, "mode": "0640", "sha256": "6a5e75757c32f6b1bbcad2e0c7109429d95e45337bee40618c81a37e6db751e0", "size": 393, "type": "file", "uid": 0},
+          "/etc/xdg/autostart/org.gnome.SettingsDaemon.DiskUtilityNotify.desktop": {"gid": 0, "mode": "0644", "sha256": "161de0722255fc69db2e20b7bc4c61e050012dbe793da9fe128bd0b39159563c", "size": 203, "type": "file", "uid": 0},
+          "/home/seedtest/.cache/gstreamer-1.0/registry.x86_64.bin": {"gid": 1000, "mode": "0600", "sha256": "1eafbb313cf2b5e56d1ae9124ff0cc77eb1ce84558f8d6c1305b687d0a1f6a03", "size": 1012392, "type": "file", "uid": 1000},
+          "/home/seedtest/.cache/ibus/dbus-SODL8ubP": {"gid": 1000, "mode": "0755", "sha256": null, "size": 0, "type": "socket", "uid": 1000},
+          "/home/seedtest/.cache/tracker3/files/meta.db": {"gid": 1000, "mode": "0644", "sha256": "70ff547750280fbebddfa0959ed0ec8cfae55176fea3df401a6e35bf8393c395", "size": 9662464, "type": "file", "uid": 1000},
+          "/home/seedtest/.config/ibus/bus/bad3cbaf83f142a6a3c33fa5654bfe80-unix-wayland-0": {"gid": 1000, "mode": "0644", "sha256": "350633b40897a5b664e6f8c605323888c9b6d1df134feb06a3fa36d6d40157b1", "size": 378, "type": "file", "uid": 1000},
+          "/home/seedtest/.local/share/evolution/addressbook/system/contacts.db": {"gid": 1000, "mode": "0644", "sha256": "10f9f3d8ab3c6269d7e21a2cc069cd26a401ffa9cf4ab1894a64032f3ee26eba", "size": 94208, "type": "file", "uid": 1000},
+          "/home/seedtest/.local/share/gnome-shell/session-active-history.json": {"gid": 1000, "mode": "0600", "sha256": "e05730c5156bd8dca1cc76723dda6cbf2439da3086fb750d1ea9357ea5892385", "size": 217, "type": "file", "uid": 1000},
+          "/home/seedtest/.local/share/gvfs-metadata/root": {"gid": 1000, "mode": "0600", "sha256": "de96260fe91d287333e10eb3ae36d4289f2789fb2bd577c994e643f1451418c2", "size": 64, "type": "file", "uid": 1000},
+          "/home/seedtest/.local/share/gvfs-metadata/root-0c677334.log": {"gid": 1000, "mode": "0600", "sha256": "389111c01df614e4e1585361c8902a7037abe7e8d80bc399fa23fe0b4ef37c76", "size": 32768, "type": "file", "uid": 1000},
+          "/home/seedtest/.local/share/ibus-typing-booster/debug.log": {"gid": 1000, "mode": "0644", "sha256": "4c1b60dfe01b7701a4ec0c1fc6df76d551e16df03d057770eab35ba91cc92fad", "size": 864, "type": "file", "uid": 1000},
+          "/home/seedtest/.local/share/icc/edid-bb6ad72dc802b000932c73ad20996ae5.icc": {"gid": 1000, "mode": "0644", "sha256": "308921892c91d2c077a24e9da8e3774de2b244d3f0f0639ef3a8e94e26258cb9", "size": 1636, "type": "file", "uid": 1000},
+          "/usr/lib/systemd/system/geoclue.service": {"gid": 0, "mode": "0644", "sha256": "8e6c5bcf43707edf3e73f4bdf9c10c54b49ccb7476c7014ebbaa24d99b2b9a62", "size": 507, "type": "file", "uid": 0},
+          "/usr/lib/systemd/zram-generator.conf": {"gid": 0, "mode": "0644", "sha256": "b4173b18a975d927d1d60d31d02790d5815699e90e5433b7d07f995cb878a133", "size": 321, "type": "file", "uid": 0},
+          "/usr/share/dbus-1/services/org.gnome.Settings.GlobalShortcutsProvider.service": {"gid": 0, "mode": "0644", "sha256": "a46cb78f304056dcfba1712cc95df5cd68e5dad168489644aee65476b0adce90", "size": 129, "type": "file", "uid": 0},
+          "/var/lib/abrt/abrt-dump-journal-core.state": {"gid": 0, "mode": "0600", "sha256": "50c29b33ae99aa2e79f314fa26a1202bbd70e2262b39f894f4ef88b7ec8e177b", "size": 120, "type": "file", "uid": 0},
+          "/var/lib/chrony/drift": {"gid": 970, "mode": "0644", "sha256": "e0b596d13b1b1eabf4e82c075a82cbe3b2bf6181ac9ec5b056181ff6cde12bae", "size": 42, "type": "file", "uid": 970},
+          "/var/lib/lastlog/lastlog2.db": {"gid": 0, "mode": "0644", "sha256": "169e8cc31b37a7d80701fa153210eaf3450bb9e085cbc5f9ae8680d073673af9", "size": 12288, "type": "file", "uid": 0},
+          "/var/lib/malcontent-timerd/store/seedtest.gvdb": {"gid": 991, "mode": "0600", "sha256": "c6550f8e25629622a3a19a27e833faaab2e41e377231ffbde2092f0cbcc6ef9b", "size": 206, "type": "file", "uid": 991},
+          "/var/lib/plymouth/boot-duration": {"gid": 0, "mode": "0644", "sha256": "7f2d66ebf7a46946b7b6ed1126b442c257ffdf2e3f52f8775d4ac585e9143786", "size": 2857, "type": "file", "uid": 0},
+          "/var/lib/sss/db/config_kcm.ldb": {"gid": 986, "mode": "0600", "sha256": "516b3276f485d1bcb6ef69ff3b1a7d190a0307ed508bfc12788382255f74838c", "size": 1286144, "type": "file", "uid": 986}
+        },
+        "global_user_units": {
+          "grub-boot-success.timer": {"preset": "enabled", "state": "enabled"}
+        },
+        "groups": {
+          "lp": {
+            "gid": 7,
+            "members": []
+          }
+        },
+        "guest_profile": "fedora",
+        "label": "before-dependencies",
+        "runtime_system_units": {
+          "dev-disk-by\\x2dlabel-zram0.swap": {"active": "active", "load": "loaded", "sub": "active"},
+          "dev-disk-by\\x2duuid-22cc7491\\x2d3b5f\\x2d4907\\x2daea9\\x2dd131c0f40919.device": {"active": "active", "load": "loaded", "sub": "plugged"},
+          "dev-disk-by\\x2duuid-22cc7491\\x2d3b5f\\x2d4907\\x2daea9\\x2dd131c0f40919.swap": {"active": "active", "load": "loaded", "sub": "active"},
+          "dev-zram0.swap": {"active": "active", "load": "loaded", "sub": "active"},
+          "packagekit.service": {"active": "active", "load": "loaded", "sub": "running"},
+          "session-18.scope": {"active": "active", "load": "loaded", "sub": "running"},
+          "systemd-hostnamed.service": {"active": "inactive", "load": "loaded", "sub": "dead"},
+          "systemd-hostnamed.socket": {"active": "active", "load": "loaded", "sub": "listening"},
+          "virtqemud.service": {"active": "active", "load": "loaded", "sub": "running"},
+          "virtqemud.socket": {"active": "active", "load": "loaded", "sub": "running"}
+        },
+        "runtime_user_units": {
+          "app-gnome-org.gnome.SettingsDaemon.DiskUtilityNotify-1524.scope": {"active": "active", "load": "loaded", "sub": "running"},
+          "dev-disk-by\\x2duuid-22cc7491\\x2d3b5f\\x2d4907\\x2daea9\\x2dd131c0f40919.device": {"active": "active", "load": "loaded", "sub": "plugged"},
+          "dev-disk-by\\x2duuid-22cc7491\\x2d3b5f\\x2d4907\\x2daea9\\x2dd131c0f40919.swap": {"active": "active", "load": "loaded", "sub": "active"},
+          "dev-zram0.swap": {"active": "active", "load": "loaded", "sub": "active"},
+          "grub-boot-success.timer": {"active": "active", "load": "loaded", "sub": "waiting"}
+        },
+        "sysctl": {
+          "fs.quota.lookups": {"value": "88"}
+        },
+        "system_units": {
+          "geoclue.service": {"preset": "-", "state": "static"},
+          "malcontent-timerd.service": {"preset": "disabled", "state": "disabled"},
+          "packagekit.service": {"preset": "-", "state": "static"},
+          "session-18.scope": {"preset": "-", "state": "transient"},
+          "systemd-hostnamed.service": {"preset": "-", "state": "static"},
+          "systemd-hostnamed.socket": {"preset": "-", "state": "static"},
+          "systemd-localed.service": {"preset": "-", "state": "static"},
+          "virtqemud.service": {"preset": "enabled", "state": "enabled"},
+          "virtqemud.socket": {"preset": "enabled", "state": "enabled"}
+        },
+        "users": {
+          "chrony": {"description": "chrony system user", "gid": 970, "home": "/var/lib/chrony", "shell": "/sbin/nologin", "uid": 970},
+          "malcontent-timerd": {"description": "Malcontent (Parental Controls) Timer Daemon", "gid": 991, "home": "/", "shell": "/usr/sbin/nologin", "uid": 991},
+          "root": {"description": "Super User", "gid": 0, "home": "/root", "shell": "/bin/bash", "uid": 0},
+          "seedtest": {"description": "SeedDesk test", "gid": 1000, "home": "/home/seedtest", "shell": "/bin/bash", "uid": 1000},
+          "sssd": {"description": "User for sssd", "gid": 986, "home": "/run/sssd", "shell": "/sbin/nologin", "uid": 986}
+        }
+      },
+      "source": "Stock control 20261020-005304-fedora-control-aysxrmwx (Fedora Workstation 44, no SeedDesk): every differing row and the baseline rows the Fedora expectations read, exactly as measured. Compact representative subset.",
+      "stages": [
+        {
+          "captured_at": "2026-10-19T23:36:05.813710+00:00",
+          "del": {
+            "files": ["/home/seedtest/.local/share/gvfs-metadata/root-0c677334.log"],
+            "runtime_system_units": ["packagekit.service", "session-18.scope"],
+            "system_units": ["session-18.scope"]
+          },
+          "label": "after-control-idle",
+          "set": {
+            "files": {
+              "/boot/grub2/grubenv": {"gid": 0, "mode": "0600", "sha256": "8dc65ef4b8d1b3de2e570281b10b0f6e7165c3acdf268cd7ae9e0b60e0b51640", "size": 1024, "type": "file", "uid": 0},
+              "/etc/cups/subscriptions.conf": {"gid": 7, "mode": "0640", "sha256": "94573c69c1f9be21ddbfcfb53c10a9c3f491f9d0689d73a52e979eabd405ffec", "size": 997, "type": "file", "uid": 0},
+              "/etc/cups/subscriptions.conf.O": {"gid": 7, "mode": "0640", "sha256": "e66327a1eb76dc723509df6f3fd47de2ae883eaac28a814aefaa92fbf49d0b1f", "size": 695, "type": "file", "uid": 0},
+              "/home/seedtest/.local/share/gvfs-metadata/root": {"gid": 1000, "mode": "0600", "sha256": "ae912edddac4f1c7ca39110853ce5648d8e9d13f8aa1ee3e0a23ca5319178172", "size": 64, "type": "file", "uid": 1000},
+              "/home/seedtest/.local/share/gvfs-metadata/root-4a93b9bc.log": {"gid": 1000, "mode": "0600", "sha256": "3ef891902043a968835101b96b4a7d7de81d05ded8d5c71f9ab69065d25ba0d3", "size": 32768, "type": "file", "uid": 1000},
+              "/var/lib/lastlog/lastlog2.db": {"gid": 0, "mode": "0644", "sha256": "14990f6955fa22c76b9a91b87e73b4b66098103e4c91cc193e1a723d9eaa2111", "size": 12288, "type": "file", "uid": 0}
+            },
+            "filtered_entries": {
+              "/home/seedtest/.cache/mesa_shader_cache/21": {"filter": "/home/seedtest/.cache/mesa_shader_cache"},
+              "/home/seedtest/.cache/mesa_shader_cache/21/8bdd702c150db0a52cd8e339496de91522e531e2eeccc678193f084fd5e75f": {"filter": "/home/seedtest/.cache/mesa_shader_cache"}
+            },
+            "runtime_system_units": {
+              "session-21.scope": {"active": "active", "load": "loaded", "sub": "running"},
+              "virtqemud.service": {"active": "inactive", "load": "loaded", "sub": "dead"},
+              "virtqemud.socket": {"active": "active", "load": "loaded", "sub": "listening"}
+            },
+            "runtime_user_units": {
+              "grub-boot-success.timer": {"active": "active", "load": "loaded", "sub": "elapsed"}
+            },
+            "sysctl": {
+              "fs.quota.lookups": {"value": "97"}
+            },
+            "system_units": {
+              "session-21.scope": {"preset": "-", "state": "transient"}
+            }
+          }
+        },
+        {
+          "boot_id": "ddf4d30c-4006-4b07-b758-d6ba77cb7202",
+          "captured_at": "2026-10-19T23:36:46.894861+00:00",
+          "del": {
+            "device_aliases": ["/dev/disk/by-uuid/22cc7491-3b5f-4907-aea9-d131c0f40919"],
+            "runtime_system_units": [
+              "dev-disk-by\\x2dlabel-zram0.swap",
+              "dev-disk-by\\x2duuid-22cc7491\\x2d3b5f\\x2d4907\\x2daea9\\x2dd131c0f40919.device",
+              "dev-disk-by\\x2duuid-22cc7491\\x2d3b5f\\x2d4907\\x2daea9\\x2dd131c0f40919.swap",
+              "session-21.scope"
+            ],
+            "runtime_user_units": [
+              "app-gnome-org.gnome.SettingsDaemon.DiskUtilityNotify-1524.scope",
+              "dev-disk-by\\x2duuid-22cc7491\\x2d3b5f\\x2d4907\\x2daea9\\x2dd131c0f40919.device",
+              "dev-disk-by\\x2duuid-22cc7491\\x2d3b5f\\x2d4907\\x2daea9\\x2dd131c0f40919.swap"
+            ],
+            "system_units": ["session-21.scope"]
+          },
+          "label": "after-control-reboot",
+          "set": {
+            "device_aliases": {"/dev/disk/by-uuid/29ccffc1-c49c-4edf-93f6-0a650dcdfdde": "/dev/zram0"},
+            "files": {
+              "/home/seedtest/.cache/gstreamer-1.0/registry.x86_64.bin": {"gid": 1000, "mode": "0600", "sha256": "8f07a6efd2a9ad5b87c4a6ff9271d3848fe610ee94743c879a6f235e50b63ccf", "size": 1013032, "type": "file", "uid": 1000},
+              "/home/seedtest/.cache/ibus/dbus-IW1pqMh3": {"gid": 1000, "mode": "0755", "sha256": null, "size": 0, "type": "socket", "uid": 1000},
+              "/home/seedtest/.cache/tracker3/files/meta.db": {"gid": 1000, "mode": "0644", "sha256": "ba0ef886dc6e94c360d0445112b5070ff68e27632ab5d758f62657bb87eb0227", "size": 9662464, "type": "file", "uid": 1000},
+              "/home/seedtest/.config/ibus/bus/bad3cbaf83f142a6a3c33fa5654bfe80-unix-wayland-0": {"gid": 1000, "mode": "0644", "sha256": "dd983e1e60879ec69d444226477b634c5da9542c232d1ca7ed02b0f9e5bb0e36", "size": 378, "type": "file", "uid": 1000},
+              "/home/seedtest/.local/share/evolution/addressbook/system/contacts.db": {"gid": 1000, "mode": "0644", "sha256": "46ab1a8d1acba67a18fa812150cd0aec309905d90e6b784744f59ae7dab90200", "size": 94208, "type": "file", "uid": 1000},
+              "/home/seedtest/.local/share/gnome-shell/session-active-history.json": {"gid": 1000, "mode": "0600", "sha256": "4418186073652a9ed0719dcfb542c9108a0760de9a47efb13f201866de9f0bb7", "size": 325, "type": "file", "uid": 1000},
+              "/home/seedtest/.local/share/gvfs-metadata/root-4a93b9bc.log": {"gid": 1000, "mode": "0600", "sha256": "5411a39c09bc609320494b7563b603272a5edcca4e479eeaed28ab0d832f01fb", "size": 32768, "type": "file", "uid": 1000},
+              "/home/seedtest/.local/share/ibus-typing-booster/debug.log": {"gid": 1000, "mode": "0644", "sha256": "6b62bf8bc3c311ddfc445a15d9c8d6a622237d0dba3572516fcfd095de0fb5ae", "size": 1423, "type": "file", "uid": 1000},
+              "/home/seedtest/.local/share/icc/edid-bb6ad72dc802b000932c73ad20996ae5.icc": {"gid": 1000, "mode": "0644", "sha256": "c1190976e4c832f6339e8b45033f50e8d489ca477b3a001d6df5102dd8b5eb67", "size": 1636, "type": "file", "uid": 1000},
+              "/var/lib/abrt/abrt-dump-journal-core.state": {"gid": 0, "mode": "0600", "sha256": "8a717588912b0c43f7802afe4c4b8c4df74c871cacb84e9f55c0bce08765c583", "size": 120, "type": "file", "uid": 0},
+              "/var/lib/chrony/drift": {"gid": 970, "mode": "0644", "sha256": "495c813ba5bf101810ba3272fb878b9921dec1b7deca545c4fd3c515c2a01963", "size": 42, "type": "file", "uid": 970},
+              "/var/lib/malcontent-timerd/store/seedtest.gvdb": {"gid": 991, "mode": "0600", "sha256": "572ceebfd89aeabeb650714225d46619b95d37421cfe5eeceb3024eae2878a13", "size": 222, "type": "file", "uid": 991},
+              "/var/lib/plymouth/boot-duration": {"gid": 0, "mode": "0644", "sha256": "d758dd4180a335bf88578920c1f2ec806dfb77171373858d35e2f5b86d2cd2d6", "size": 2829, "type": "file", "uid": 0},
+              "/var/lib/sss/db/config_kcm.ldb": {"gid": 986, "mode": "0600", "sha256": "c41a26ccd438766d79f0c6c325804b849b3670532c371475a7f39c4f8875eb0c", "size": 1286144, "type": "file", "uid": 986}
+            },
+            "runtime_system_units": {
+              "dev-disk-by\\x2duuid-29ccffc1\\x2dc49c\\x2d4edf\\x2d93f6\\x2d0a650dcdfdde.device": {"active": "active", "load": "loaded", "sub": "plugged"},
+              "geoclue.service": {"active": "active", "load": "loaded", "sub": "running"},
+              "session-6.scope": {"active": "active", "load": "loaded", "sub": "running"},
+              "virtqemud.service": {"active": "active", "load": "loaded", "sub": "running"},
+              "virtqemud.socket": {"active": "active", "load": "loaded", "sub": "running"}
+            },
+            "runtime_user_units": {
+              "app-gnome-org.gnome.SettingsDaemon.DiskUtilityNotify-1341.scope": {"active": "active", "load": "loaded", "sub": "running"},
+              "dbus-:1.2-org.gnome.Settings.GlobalShortcutsProvider@0.service": {"active": "active", "load": "loaded", "sub": "running"},
+              "dev-disk-by\\x2duuid-29ccffc1\\x2dc49c\\x2d4edf\\x2d93f6\\x2d0a650dcdfdde.device": {"active": "active", "load": "loaded", "sub": "plugged"},
+              "dev-disk-by\\x2duuid-29ccffc1\\x2dc49c\\x2d4edf\\x2d93f6\\x2d0a650dcdfdde.swap": {"active": "active", "load": "loaded", "sub": "active"},
+              "grub-boot-success.timer": {"active": "active", "load": "loaded", "sub": "waiting"}
+            },
+            "system_units": {
+              "session-6.scope": {"preset": "-", "state": "transient"}
+            }
+          }
+        },
+        {
+          "boot_id": "c9f1ab7d-60bb-4137-9f42-d73e742fc3a4",
+          "captured_at": "2026-10-19T23:38:19.265174+00:00",
+          "del": {
+            "device_aliases": ["/dev/disk/by-uuid/29ccffc1-c49c-4edf-93f6-0a650dcdfdde"],
+            "files": ["/home/seedtest/.local/share/gvfs-metadata/root-4a93b9bc.log"],
+            "runtime_system_units": ["dev-disk-by\\x2duuid-29ccffc1\\x2dc49c\\x2d4edf\\x2d93f6\\x2d0a650dcdfdde.device"],
+            "runtime_user_units": [
+              "app-gnome-org.gnome.SettingsDaemon.DiskUtilityNotify-1341.scope",
+              "dev-disk-by\\x2duuid-29ccffc1\\x2dc49c\\x2d4edf\\x2d93f6\\x2d0a650dcdfdde.device",
+              "dev-disk-by\\x2duuid-29ccffc1\\x2dc49c\\x2d4edf\\x2d93f6\\x2d0a650dcdfdde.swap"
+            ]
+          },
+          "label": "after-control-final-reboot",
+          "set": {
+            "device_aliases": {"/dev/disk/by-uuid/6ff9093a-8f71-46d4-8b55-14c8a001d7d8": "/dev/zram0"},
+            "files": {
+              "/home/seedtest/.local/share/gvfs-metadata/root-1fe83a31.log": {"gid": 1000, "mode": "0600", "sha256": "1f9fe512958fdeb810e03f4d185c47fcdc604ac4a7a38be37bef98c87efed1ac", "size": 32768, "type": "file", "uid": 1000}
+            },
+            "runtime_system_units": {
+              "dev-disk-by\\x2dlabel-zram0.swap": {"active": "active", "load": "loaded", "sub": "active"},
+              "dev-disk-by\\x2duuid-6ff9093a\\x2d8f71\\x2d46d4\\x2d8b55\\x2d14c8a001d7d8.device": {"active": "active", "load": "loaded", "sub": "plugged"},
+              "dev-disk-by\\x2duuid-6ff9093a\\x2d8f71\\x2d46d4\\x2d8b55\\x2d14c8a001d7d8.swap": {"active": "active", "load": "loaded", "sub": "active"},
+              "malcontent-timerd.service": {"active": "active", "load": "loaded", "sub": "running"},
+              "systemd-hostnamed.service": {"active": "active", "load": "loaded", "sub": "running"},
+              "systemd-hostnamed.socket": {"active": "active", "load": "loaded", "sub": "running"},
+              "systemd-localed.service": {"active": "active", "load": "loaded", "sub": "running"}
+            },
+            "runtime_user_units": {
+              "app-gnome-org.gnome.SettingsDaemon.DiskUtilityNotify-1386.scope": {"active": "active", "load": "loaded", "sub": "running"},
+              "dev-disk-by\\x2duuid-6ff9093a\\x2d8f71\\x2d46d4\\x2d8b55\\x2d14c8a001d7d8.device": {"active": "active", "load": "loaded", "sub": "plugged"},
+              "dev-disk-by\\x2duuid-6ff9093a\\x2d8f71\\x2d46d4\\x2d8b55\\x2d14c8a001d7d8.swap": {"active": "active", "load": "loaded", "sub": "active"}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "base": {
+        "boot_id": "3236be5d-c7da-4ac8-b5a0-4fe5d2b4d153",
+        "captured_at": "2026-10-19T23:59:29.179927+00:00",
+        "complete": true,
+        "files": {
+          "/home/seedtest/.local/share/ibus-typing-booster/debug.log": {"gid": 1000, "mode": "0644", "sha256": "9a9e62b329e80dbbeda0ce0a776361ff87ec4343d978a6d38992891184a061fb", "size": 864, "type": "file", "uid": 1000},
+          "/usr/lib/systemd/system/geoclue.service": {"gid": 0, "mode": "0644", "sha256": "8e6c5bcf43707edf3e73f4bdf9c10c54b49ccb7476c7014ebbaa24d99b2b9a62", "size": 507, "type": "file", "uid": 0},
+          "/usr/share/dbus-1/services/org.gnome.Settings.GlobalShortcutsProvider.service": {"gid": 0, "mode": "0644", "sha256": "a46cb78f304056dcfba1712cc95df5cd68e5dad168489644aee65476b0adce90", "size": 129, "type": "file", "uid": 0},
+          "/var/lib/unbound/root.key": {
+            "gid": 0,
+            "mode": "0777",
+            "sha256": "a0dc262e9c634e16ba4a6ef720940cb472c7a3be40972373c9ff8f371fb07945",
+            "size": 36,
+            "target": "../../../etc/unbound/dnssec-root.key",
+            "type": "symlink",
+            "uid": 0
+          }
+        },
+        "groups": {
+          "plocate": {
+            "gid": 966,
+            "members": []
+          }
+        },
+        "guest_profile": "fedora",
+        "label": "before-dependencies",
+        "packages": {
+          "plocate": {"state": "installed", "version": "0:1.1.25-2.fc44.x86_64"}
+        },
+        "runtime_system_units": {
+          "geoclue.service": {"active": "active", "load": "loaded", "sub": "running"},
+          "unbound-anchor.service": {"active": "activating", "load": "loaded", "sub": "start"},
+          "unbound-anchor.timer": {"active": "active", "load": "loaded", "sub": "running"}
+        },
+        "runtime_user_units": {
+          "dbus-:1.2-org.gnome.Settings.GlobalShortcutsProvider@0.service": {"active": "active", "load": "loaded", "sub": "running"}
+        },
+        "system_units": {
+          "geoclue.service": {"preset": "-", "state": "static"},
+          "plocate-updatedb.timer": {"preset": "enabled", "state": "enabled"},
+          "unbound-anchor.service": {"preset": "-", "state": "static"},
+          "unbound-anchor.timer": {"preset": "enabled", "state": "enabled"}
+        },
+        "users": {
+          "root": {"description": "Super User", "gid": 0, "home": "/root", "shell": "/bin/bash", "uid": 0},
+          "seedtest": {"description": "SeedDesk test", "gid": 1000, "home": "/home/seedtest", "shell": "/bin/bash", "uid": 1000},
+          "unbound": {"description": "Unbound DNS resolver", "gid": 982, "home": "/var/lib/unbound", "shell": "/sbin/nologin", "uid": 982}
+        }
+      },
+      "source": "Stock control 20261020-014718-fedora-control-24_csc94 (Fedora Workstation 44, no SeedDesk): every differing row and the baseline rows the Fedora expectations read, exactly as measured. Compact representative subset.",
+      "stages": [
+        {
+          "captured_at": "2026-10-20T00:30:17.265665+00:00",
+          "del": {
+            "runtime_system_units": ["geoclue.service"]
+          },
+          "label": "after-control-idle",
+          "set": {
+            "files": {
+              "/var/lib/plocate/plocate.db": {"gid": 966, "mode": "0640", "sha256": "bd177af09ba9afe769bc0f0066dc0d7a3e567329094653a733ef5a6bd7ed01ab", "size": 3569492, "type": "file", "uid": 0},
+              "/var/lib/unbound/root.key": {"gid": 982, "mode": "0644", "sha256": "7f7c28cfc2e65d81b3a0dfeb6461f05c937c56ef8882378a331616596c14f9e3", "size": 1247, "type": "file", "uid": 982}
+            },
+            "package_owners": {
+              "/var/lib/plocate/plocate.db": {"package": "plocate", "version": "0:1.1.25-2.fc44.x86_64"}
+            },
+            "runtime_system_units": {
+              "unbound-anchor.service": {"active": "inactive", "load": "loaded", "sub": "dead"},
+              "unbound-anchor.timer": {"active": "active", "load": "loaded", "sub": "waiting"}
+            }
+          }
+        },
+        {
+          "boot_id": "7e591b72-de3b-48b6-957e-8fd91b707588",
+          "captured_at": "2026-10-20T00:31:02.681267+00:00",
+          "label": "after-control-reboot",
+          "set": {
+            "files": {
+              "/home/seedtest/.local/share/ibus-typing-booster/debug.log": {"gid": 1000, "mode": "0644", "sha256": "9d59ea8ed6e104d3f403d9c2a53c8bbfac14bfd42cc6af3c77c94794c9b726e0", "size": 559, "type": "file", "uid": 1000},
+              "/home/seedtest/.local/share/ibus-typing-booster/debug.log.2026-10-19": {"gid": 1000, "mode": "0644", "sha256": "9a9e62b329e80dbbeda0ce0a776361ff87ec4343d978a6d38992891184a061fb", "size": 864, "type": "file", "uid": 1000}
+            },
+            "runtime_system_units": {
+              "geoclue.service": {"active": "active", "load": "loaded", "sub": "running"}
+            },
+            "runtime_user_units": {
+              "dbus-:1.2-org.gnome.Settings.GlobalShortcutsProvider@0.service": {"active": "active", "load": "loaded", "sub": "running"}
+            }
+          }
+        },
+        {"boot_id": "0858614c-6677-4589-bf56-d41453991906", "captured_at": "2026-10-20T00:32:42.036243+00:00", "label": "after-control-final-reboot"}
+      ]
+    },
+    {
+      "base": {
+        "boot_id": "d1dc0a71-f3af-425d-9169-f27ce6365f6f",
+        "captured_at": "2026-10-20T00:45:25.523977+00:00",
+        "complete": true,
+        "guest_profile": "fedora",
+        "label": "before-dependencies",
+        "packages": {
+          "logrotate": {"state": "installed", "version": "0:3.22.0-5.fc44.x86_64"}
+        },
+        "system_units": {
+          "logrotate.timer": {"preset": "enabled", "state": "enabled"}
+        },
+        "users": {
+          "root": {"description": "Super User", "gid": 0, "home": "/root", "shell": "/bin/bash", "uid": 0},
+          "seedtest": {"description": "SeedDesk test", "gid": 1000, "home": "/home/seedtest", "shell": "/bin/bash", "uid": 1000}
+        }
+      },
+      "source": "Stock control 20261020-023552-fedora-control-fwl3edd4 (Fedora Workstation 44, no SeedDesk): every differing row and the baseline rows the Fedora expectations read, exactly as measured. Compact representative subset.",
+      "stages": [
+        {
+          "captured_at": "2026-10-20T01:16:33.806591+00:00",
+          "label": "after-control-idle",
+          "set": {
+            "files": {
+              "/var/lib/logrotate/logrotate.status": {"gid": 0, "mode": "0640", "sha256": "3baa1b5e0c2dcbc28a0498b04b6dc7dbadc94f27d67cc90c63943a49ffde2269", "size": 885, "type": "file", "uid": 0}
+            },
+            "package_owners": {
+              "/var/lib/logrotate/logrotate.status": {"package": "logrotate", "version": "0:3.22.0-5.fc44.x86_64"}
+            }
+          }
+        },
+        {"boot_id": "3e1af0c3-356d-41a2-8e1a-5e554c5b5202", "captured_at": "2026-10-20T01:17:16.898641+00:00", "label": "after-control-reboot"},
+        {"boot_id": "1d19cbf0-1410-4fac-964c-ec5dc8b6d871", "captured_at": "2026-10-20T01:18:35.726618+00:00", "label": "after-control-final-reboot"}
+      ]
+    }
+  ]
+}

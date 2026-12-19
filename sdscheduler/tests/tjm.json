@@ -1,0 +1,32 @@
+{
+  "fuzz_parsers.cpp": {
+    "jobs": [
+      "tests-sdscheduler"
+    ],
+    "flake": true
+  },
+  "sim_fuzzer.cpp": {
+    "jobs": [
+      "tests-sdscheduler"
+    ],
+    "flake": true
+  },
+  "sim_fuzzer.hpp": {
+    "jobs": [
+      "tests-sdscheduler"
+    ],
+    "flake": true
+  },
+  "sim_soak_main.cpp": {
+    "jobs": [
+      "tests-sdscheduler"
+    ],
+    "flake": true
+  },
+  "tests.cpp": {
+    "jobs": [
+      "tests-sdscheduler"
+    ],
+    "flake": true
+  }
+}

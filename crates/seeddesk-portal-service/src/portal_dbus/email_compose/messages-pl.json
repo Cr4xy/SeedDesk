@@ -1,0 +1,20 @@
+{
+  "choose_application": "Wybierz aplikację poczty e-mail",
+  "opening": "Otwieranie wersji roboczej wiadomości…",
+  "no_capable_handler": "Żadna zainstalowana aplikacja poczty e-mail nie może otworzyć tej wersji roboczej.",
+  "no_capable_attachment_handler": "Żadna zainstalowana aplikacja poczty e-mail nie może otworzyć tej wersji roboczej ze wszystkimi załącznikami.",
+  "invalid_request": "Ta wersja robocza wiadomości zawiera pole, którego nie można użyć.",
+  "transport_limit": "Ta aplikacja poczty e-mail nie może przyjąć całej wersji roboczej. Wybierz inną aplikację poczty e-mail.",
+  "unavailable": "Nie można teraz przygotować wersji roboczej wiadomości. Spróbuj ponownie za chwilę.",
+  "attachment_unreadable": "Nie udało się odczytać załącznika wiadomości.",
+  "attachment_changed": "Załącznik wiadomości zmienił się podczas przygotowywania.",
+  "attachments_unavailable": "Nie udało się tutaj przygotować załączników wiadomości.",
+  "storage_full": "Za mało miejsca na dysku, aby przygotować załączniki wiadomości.",
+  "cancelled": "Anulowano otwieranie wersji roboczej wiadomości.",
+  "handoff_failed": "Nie udało się przekazać wersji roboczej wiadomości do aplikacji poczty e-mail.",
+  "handoff_unconfirmed": "Aplikacja poczty e-mail mogła otworzyć wersję roboczą, ale tego nie potwierdziła. Sprawdź to przed ponowną próbą.",
+  "handoff_requested": "Poproszono aplikację poczty e-mail o otwarcie wersji roboczej.",
+  "default_not_saved": "Wersję roboczą wiadomości przekazano, ale nie udało się zapisać aplikacji domyślnej.",
+  "not_opened": "Nie otwarto wersji roboczej wiadomości",
+  "draft_too_long": "Ta wersja robocza wiadomości jest zbyt długa, aby przekazać ją do aplikacji poczty e-mail."
+}

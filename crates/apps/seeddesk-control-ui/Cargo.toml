@@ -1,0 +1,41 @@
+[package]
+name = "seeddesk-control-ui"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.86"
+license = "MIT"
+publish = false
+[workspace]
+
+# This workspace builds SeedDesk's own copy of the toolkit, as every app graph
+# reaching the shared window shell does (scripts/app_api.py, the root
+# `[patch.crates-io]`): the shell builds on SeedDesk's change to its windows.
+[patch.crates-io]
+smithay-client-toolkit = { path = "../../../third-party/smithay-client-toolkit" }
+
+[features]
+test-support = ["seeddesk-app-window/test-support", "seeddesk-app-widgets/test-support", "seeddesk-app-documents/test-support"]
+
+[dependencies]
+seeddesk-app-storage = { path = "../seeddesk-app-storage" }
+seeddesk-app-widgets = { path = "../seeddesk-app-widgets" }
+seeddesk-app-drawing = { path = "../seeddesk-app-drawing" }
+seeddesk-app-window = { path = "../seeddesk-app-window" }
+seeddesk-app-documents = { path = "../seeddesk-app-documents" }
+seeddesk-app-services = { path = "../seeddesk-app-services" }
+seeddesk-app-media = { path = "../seeddesk-app-media" }
+seeddesk-wait = { path = "../../seeddesk-wait" }
+seeddesk-app-ui = { path = "../seeddesk-app-ui" }
+seeddesk-ui = { path = "../../seeddesk-ui" }
+# The window is the shared shell's (`seeddesk_app_window::shell`); the
+# toolkit is named only for the seat's keyboard vocabulary a form's keys are
+# read through.
+smithay-client-toolkit = { version = "=0.21.1", default-features = false, features = ["xkbcommon"] }
+serde = "=1.0.228"
+serde_json = "=1.0.157"
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+
+[dev-dependencies]
+seeddesk-app-window = { path = "../seeddesk-app-window", features = ["test-support"] }
+seeddesk-app-documents = { path = "../seeddesk-app-documents", features = ["test-support"] }

@@ -1,0 +1,17 @@
+{
+  "title": "Kies een schermkleur",
+  "begin": "Kleur kiezen",
+  "confirm": "Kleur gebruiken",
+  "cancel": "Annuleren",
+  "question.intro": "Deze app wil één kleur van uw scherm lezen.",
+  "question.freeze": "Kleur kiezen bevriest het scherm. Er wordt nog niets gedeeld.",
+  "question.confirm": "Als u een pixel bevestigt, wordt alleen de kleur ervan gedeeld. Esc annuleert.",
+  "selecting.point": "Beweeg de aanwijzer om een pixel op het bevroren scherm te selecteren.",
+  "selecting.keys": "Pijltoetsen verplaatsen één pixel. Tab / Shift+Tab wisselen van scherm.",
+  "selecting.confirm": "Klik op een pixel, of kies Kleur gebruiken of Enter om hem te delen. Esc annuleert.",
+  "requester.identified": "Aangevraagd door",
+  "requester.unidentified": "SeedDesk kan het aanvragende programma niet identificeren.",
+  "target.coordinates": "{output}: {x}, {y}",
+  "target.none": "Wijs een pixel op het scherm aan om die te selecteren.",
+  "question.status": "U kunt annuleren zonder een kleur te delen."
+}

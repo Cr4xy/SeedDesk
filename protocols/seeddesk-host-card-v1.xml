@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="seeddesk_host_card_v1">
+  <copyright>
+    Copyright (c) 2026 Brotcrunsher and SeedDesk contributors
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+  </copyright>
+
+  <description summary="protect a SeedDesk decision or a visible private field">
+    The Mutator, SeedDesk's own program for changing SeedDesk, shows cards
+    that ask the person to decide something: an approval, a question or a
+    Quarantine review. SeedDesk's own Settings shows its Asset Repositories
+    page, where the person approves commits. While one is on screen, SeedDesk
+    suppresses theme effects that could obscure the person's decision.
+
+    This is how either program says one of its surfaces shows such a card or
+    page. The compositor honours it only from the Mutator and from SeedDesk's
+    own Settings. From any other program the card object is inert.
+
+    Since version 2, any client may separately request protection for a
+    visible private field on its own window.
+  </description>
+
+  <interface name="seeddesk_host_card_manager_v1" version="2">
+    <description summary="manage surface protection">
+      A global for card markers and private input declarations.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="stop using the manager">
+        Destroying the manager does not affect the markers it created.
+      </description>
+    </request>
+
+    <request name="get_host_card">
+      <description summary="obtain the card marker of one surface">
+        Creates the card marker of `surface`. The surface shows no card
+        until `set_shown` says otherwise and the surface is committed.
+
+        Asking twice for the same surface without destroying the first
+        marker, or asking from a program other than the Mutator or
+        SeedDesk's own Settings, returns an inert object: its requests have
+        no effect, but it stays valid until the client destroys it.
+      </description>
+      <arg name="id" type="new_id" interface="seeddesk_host_card_v1"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+
+    <request name="set_sensitive_input" since="2">
+      <description summary="declare a visible private field on a window">
+        Use the toplevel's wl_surface after creating the toplevel. Other
+        surfaces are ignored. The last value takes effect with the next
+        wl_surface.commit and persists until changed, even if the manager
+        goes away. The initial value is zero.
+
+        Protect the whole window including its popups while a sensitive
+        field is visible, regardless of input method or keyboard focus.
+        No text, position or field identity is sent. This request only
+        restricts effects. It cannot create or clear a card marker.
+      </description>
+      <arg name="surface" type="object" interface="wl_surface"/>
+      <arg name="shown" type="uint" summary="nonzero for a visible private field, zero otherwise"/>
+    </request>
+  </interface>
+
+  <interface name="seeddesk_host_card_v1" version="2">
+    <description summary="whether one surface shows a card">
+      Whether one surface shows a card asking the person something.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="the surface shows no card">
+        Destroying the marker means the surface shows no card from its next
+        commit on.
+      </description>
+    </request>
+
+    <request name="set_shown">
+      <description summary="say whether the surface shows a card">
+        Says whether the surface shows a card. Like the surface's buffer,
+        this is double-buffered: it applies with the next `wl_surface.commit`,
+        so the frame that first shows the card already counts it, and the
+        frame that first hides it no longer does.
+      </description>
+      <arg name="shown" type="uint" summary="1 while a card is shown, 0 otherwise"/>
+    </request>
+  </interface>
+</protocol>

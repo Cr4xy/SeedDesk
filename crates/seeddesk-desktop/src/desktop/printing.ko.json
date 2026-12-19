@@ -1,0 +1,12 @@
+{
+  "pages": "페이지:",
+  "all_pages": "전체(또는 1, 3-5 입력)",
+  "range_error": "1, 3-5처럼 페이지를 입력하거나 전체 페이지는 비워 두십시오.",
+  "orientation": "방향: {orientation}",
+  "landscape": "가로",
+  "portrait": "세로",
+  "rendered_orientation": "방향: 앱에서 이미 렌더링함",
+  "rendered_pages": "페이지: 앱에서 이미 렌더링함",
+  "page_value": "페이지: {pages}",
+  "prepare_detail": "앱이 이 레이아웃을 한 번 렌더링한 후 PDF를 CUPS로 보냅니다."
+}

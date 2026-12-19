@@ -1,0 +1,32 @@
+{
+  "title": "Bildirimler",
+  "dnd-heading": "Rahatsız Etmeyin",
+  "dnd-is-off": "Rahatsız Etmeyin: Kapalı",
+  "dnd-is-on": "Rahatsız Etmeyin: Açık",
+  "dnd-detail": "Rahatsız Etmeyin açıkken uygulama bildirimleri, ne kadar acil olursa olsun açılır pencere olarak görünmez. Geçmişte nelerin tutulacağına yine aşağıda her uygulama için yaptığınız seçim karar verir.",
+  "modes": "Her uygulamanın bildirimlerinin size nasıl ulaşacağını seçin. Uyarı, bir açılır pencere gösterir ve bildirimi geçmişte tutar. Yalnızca geçmiş, bildirimi açılır pencere olmadan geçmişte tutar. Kapalı, o uygulamadan gelen yeni bildirimleri tutmaz. Acil bildirimler de aynı seçime uyar ve her seçim yapar yapmaz geçerli olur.",
+  "alert": "Uyarı",
+  "history-only": "Yalnızca geçmiş",
+  "off": "Kapalı",
+  "app-missing": "SeedDesk şu anda bu uygulamanın ayrıntılarını bulamıyor. Seçimi korunuyor ve geçerliliğini sürdürüyor.",
+  "loading": "Masaüstünün bildirim seçimleri okunuyor…",
+  "unreadable": "Masaüstünün bildirim seçimleri şu anda gösterilemiyor.",
+  "empty": "Henüz listelenen uygulama yok.",
+  "saving": "Seçimleriniz kaydediliyor…",
+  "page-range": "Uygulama {first} - {last}",
+  "previous": "Önceki uygulamalar",
+  "next": "Sonraki uygulamalar",
+  "system-notices": "SeedDesk'in kendisinden ve aygıtlarınızdan gelen bildirimler kendi kurallarına uyar ve burada listelenmez.",
+  "unclassified": {
+    "one": "SeedDesk, geçmişinizdeki bir bildirimi hangi uygulamanın gönderdiğini doğrulayamadı. O program için burada ayrı bir seçim yapılamaz.",
+    "other": "SeedDesk, geçmişinizdeki {count} bildirimi hangi uygulamaların gönderdiğini doğrulayamadı. O programlar için burada ayrı seçimler yapılamaz."
+  },
+  "retry-saving": "Kaydetmeyi yeniden dene",
+  "refresh": "Yenile",
+  "unsaved": "Son seçimleriniz bu oturumda geçerli, ancak masaüstü bunları kaydedemedi. SeedDesk yeniden başladığında unutulurlar. Korumak için Kaydetmeyi yeniden dene'yi seçin.",
+  "unavailable": "Masaüstünün bildirim seçimlerine ulaşılamıyor. Yeniden denemek için yenileyin.",
+  "unconfirmed": "Masaüstü zamanında yanıt vermedi, bu yüzden son değişikliğinizin yapılıp yapılmadığı bilinmiyor. Şu anda neyin geçerli olduğunu görmek için yenileyin.",
+  "invalid-reply": "Masaüstünün yanıtı okunamadı. Yeniden denemek için yenileyin.",
+  "invalid-selection": "Bu seçim artık masaüstünün gösterdiğiyle eşleşmiyor. Yenileyin, ardından yeniden seçin.",
+  "desktop-problem": "Masaüstü, bildirim seçimleriyle ilgili bir sorun bildirdi:"
+}

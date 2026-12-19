@@ -1,0 +1,11 @@
+{
+  "title": "Dodać program uruchamiający aplikację?",
+  "requester": "Zlecone przez",
+  "explanation": "Spowoduje to dodanie pozycji menu, która uruchamia domyślne polecenie tej aplikacji.",
+  "name": "Nazwa programu uruchamiającego",
+  "cancel": "Anuluj",
+  "create": "Dodaj program uruchamiający",
+  "up": "Przewiń w górę",
+  "down": "Przewiń w dół",
+  "overlay": "Prośba o dodanie programu uruchamiającego aplikację"
+}

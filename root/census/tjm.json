@@ -1,0 +1,21 @@
+{
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "tests-root-census",
+      "osv-root-controller"
+    ]
+  },
+  "lib.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "tests-root-census",
+      "py-root-components",
+      "vm-full-session-chain"
+    ]
+  }
+}

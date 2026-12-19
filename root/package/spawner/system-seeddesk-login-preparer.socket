@@ -1,0 +1,18 @@
+[Unit]
+Description=SeedDesk display-manager login preparation socket
+Requires=seeddesk-host-runtime.service
+After=seeddesk-host-runtime.service
+[Socket]
+ListenStream=/run/seeddesk-login/display-manager
+# One preparer per connection: a display manager's session program asks once
+# per login. Only the desktop account (and root, which passes permissions)
+# may reach it; other local accounts cannot connect or activate it.
+Accept=yes
+MaxConnections=4
+SocketUser=__DESKTOP_USER__
+SocketGroup=root
+SocketMode=0600
+DirectoryMode=0755
+RemoveOnStop=yes
+[Install]
+WantedBy=sockets.target

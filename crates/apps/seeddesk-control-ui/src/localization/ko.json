@@ -1,0 +1,7 @@
+{
+  "Cancel": "취소",
+  "Choose {label}": "{label} 선택",
+  "Save changes?": "변경 내용을 저장하시겠습니까?",
+  "The About data belongs to a different app.": "정보 데이터가 다른 앱의 것입니다.",
+  "The settings worker stopped before confirming your changes. Your input remains in this window.": "설정 작업 프로세스가 변경 내용을 확인하기 전에 중지되었습니다. 입력한 내용은 이 창에 남아 있습니다."
+}

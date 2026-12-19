@@ -1,0 +1,24 @@
+{
+  "contention.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "clippy-seeddesk-desktop",
+      "clippy-seeddesk-mutator",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "tests-core",
+      "tests-root-lib-seeddesk",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "tests-mutator-others",
+      "build-rust-core"
+    ]
+  }
+}

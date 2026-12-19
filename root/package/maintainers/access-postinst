@@ -1,0 +1,12 @@
+# Package formats carry only a payload's mode. Give the desktop account the
+# access its manifest declares after every unpack. A host that cannot keeps the
+# file usable only by root, and setup's check reports it.
+seeddesk_grant_access() {
+    while [ "$#" -ge 2 ]; do
+        /usr/bin/setfacl --set "$1" -- "$2" || echo "SeedDesk could not give your desktop account access to $2, so only root can use it. Make sure the acl package is installed and this filesystem supports access lists, then run sudo make run-fast." >&2
+        shift 2
+    done
+}
+if [ "$1" = configure ]; then
+    seeddesk_grant_access __ACCESS_GRANTS__
+fi

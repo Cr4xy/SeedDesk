@@ -1,0 +1,32 @@
+[package]
+name = "seeddesk-desktop-input"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[dependencies]
+# Retain the exact serialized capture-consent checkpoint shape.
+serde = { version = "1.0", features = ["derive", "rc"] }
+# Shared desktop protocol, session locations and authenticated transport.
+seeddesk-core = { path = "../seeddesk-core" }
+# Existing appearance, text and interaction contracts.
+seeddesk-ui = { path = "../seeddesk-ui" }
+# Resolve shortcuts against the accepted XKB declaration.
+xkbcommon = "=0.9.0"
+# Share shortcut envelopes with the portal helper without depending on policy.
+seeddesk-portal-contract = { path = "../seeddesk-portal-contract" }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+
+[package.metadata.seeddesk]
+# Structural checks follow this role rather than a package-name prefix.
+desktop-role = "domain"

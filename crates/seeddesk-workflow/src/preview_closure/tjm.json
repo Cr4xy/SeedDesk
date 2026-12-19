@@ -1,0 +1,30 @@
+{
+  "git_objects.rs": {
+    "jobs": [
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "py-gate-records",
+      "fmt-seeddesk-workflow",
+      "clippy-seeddesk-workflow",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-workflow"
+    ]
+  },
+  "rust_source.rs": {
+    "jobs": [
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "py-gate-records",
+      "fmt-seeddesk-workflow",
+      "clippy-seeddesk-workflow",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-workflow"
+    ]
+  }
+}

@@ -1,0 +1,1124 @@
+{
+  "email_compose.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "application_crash.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "application_shortcuts.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "autoscroll.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "bar_edges.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "bar_menu.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "bar_places.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "bar_windows.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "calendar.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "capture.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "chrome_skins.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "clipboard_conversion.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "cursor_and_scene.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "desktop_grid.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "desktop_menu.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "display_confirmation.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "floating_menu_mark.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "focus_activation.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "focus_border.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "input_source_time.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "interaction_route.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "key_repeat_and_launch.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "keyboard_policy.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "input_method.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "launch_placeholders.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "locale_settings.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "lock.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "lock_cards.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "lock_forecast.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "media_keys.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "mod.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "notifications.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "open_with.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "performance.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "py-build-caches"
+    ],
+    "flake": true
+  },
+  "pinned_programs.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "polkit.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "portal.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "power.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "printing.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "shortcuts_and_shutdown.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "start_menu.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "status_bar.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "status_marks.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "icon_style.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "support_and_state.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "switcher.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "theme_tags.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "title_bars.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "tray_and_settings.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "ui_inventory.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "display_configuration_observation.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "virtual_desktops.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "volume.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "widget_picker.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "window_arrangement.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "window_keyboard.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "tiling.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "window_bends.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "window_physics.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "window_close_and_presentation.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "window_families.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "window_interaction.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "window_list.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "window_menu.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "fixed_pictures.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "helpers.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "host_keyboard.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "shell_accessibility.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "screen_reader.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "shell_focus.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "access_aids.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "skins.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "style_gallery.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "theme_sounds.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "themed_shell.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "motion.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "moving_chrome.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "session_scenes.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "live_title_bars.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "reactions.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "screen_effects.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "living_backgrounds.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "portal_color.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "desktop_shortcuts.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "desktop_actions.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "window_relationship_updates.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "file_question_receipts.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "confined_picks.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "own_files.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "reference_windows.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "portal_share_semantics.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "tray_overflow.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "automatic_display_controls.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "notification_detail.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "window_recovery_navigation.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "drag_hover.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "polkit_factors.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "network_portal.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "peripheral_battery.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "charge_policy.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "keyboard_layout_memory.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "portal_questions.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "keyboard_capture.rs": {
+    "flake": true,
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ]
+  },
+  "appearance_crash.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "pointer_flair.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "particle_events.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "shown_text.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "clipboard_history.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "dropdown_terminal.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "shortcut_sheet.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "emoji_menu.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "window_rules.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "startup_arrangements.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "scratchpad.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "tab_groups.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "touchpad_gestures.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "dictation.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "camera_inset.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "typing_spark_events.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "cursor_fun.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  }
+}

@@ -1,0 +1,782 @@
+{
+  "private_attachment_sources.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "build_and_vm.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "change_authors.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "chat_reactions.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "chat_row_drag.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "chat_row_gallery.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "chat_search.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "chat_settings.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "child_takeover.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "conflict_hand_back.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "conversation_rendering.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "conversations.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "coordinator_sidebar.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "damage.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "security_models.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "decisions.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "disconnected_host.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "drafts_and_clipboard.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "editing_and_review.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "gate_runners.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "gpu.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "guardian.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "header_panel.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "headless.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "host_lifecycle.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "hosted.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "hosted_app_gates.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "hosted_coordinators.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "hosted_gates.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "hosted_landing_waits.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "hosted_provider_restarts.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "hosted_questions.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "hosted_release_check_waits.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "hosted_restart_waits.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "hosted_timed_waits.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "hosted_sessions.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "keyboard_ring.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "manager.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "merge_repair.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "multi_selection.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "new_app.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "host_card.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "point_trigger.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "prepare_chat.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "presentation.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "provider_account.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "provider_setup.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "recovery_and_usage.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "render_performance.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "rendering_regressions.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "maintainer_mode.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "runtime_and_consent.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "sidebar_and_picker.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "streaming.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "subagent_limit_control.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "submission_and_gates.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "templates.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "vm_chat_seed.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "vm_coverage.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "widget_picker_flow.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "window_defects.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "window_menu.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "workspaces.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "queue_placement.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "plan_card.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "history_reader.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "recovery_surfaces.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "skins.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "window_appearance.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "done_marks.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "style_gallery.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "panels_localization.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "navigation_localization.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "international.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "archive_polling.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "shown_text.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "quarantine.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "backend_integration.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  }
+}

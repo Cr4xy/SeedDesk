@@ -1,0 +1,75 @@
+[package]
+name = "seeddesk-portal-service"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[features]
+default = []
+# Preserve the explicit headless executable mode without changing default backends.
+fault-injection = ["seeddesk-core/harness-clock"]
+# Explicit fixture constructors; native selection remains caller-owned.
+test-support = ["seeddesk-desktop-applications/test-support"]
+
+[dependencies]
+# Shared desktop protocol, session locations and authenticated transport.
+seeddesk-core = { path = "../seeddesk-core" }
+# Existing appearance, text and interaction contracts.
+seeddesk-ui = { path = "../seeddesk-ui" }
+# Preserve existing serialized domain records.
+serde = { version = "1.0", features = ["derive", "rc"] }
+# Preserve bounded JSON messages and reload records.
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
+# Existing structured error propagation and context.
+anyhow = "1.0"
+# Cancellable service, process and media waits.
+seeddesk-wait = { path = "../seeddesk-wait" }
+# Atomic service-file, import and request publication.
+seeddesk-atomic-file = { path = "../seeddesk-atomic-file" }
+# Existing descriptor-relative document access.
+seeddesk-filesystem = { path = "../seeddesk-filesystem" }
+# Existing approved printer and document transport.
+seeddesk-printing = { path = "../seeddesk-printing" }
+# Existing native PipeWire loader and SPA declarations.
+seeddesk-pipewire = { path = "../seeddesk-pipewire" }
+# Sandbox untrusted media conversion and file import.
+seeddesk-tool-sandbox = { path = "../seeddesk-tool-sandbox" }
+# Existing localizable service notices.
+seeddesk-locale = { path = "../seeddesk-locale" }
+# Retained service identity and private bus.
+seeddesk-private-bus = { path = "../seeddesk-private-bus" }
+# Shared validated application payloads and association helpers.
+seeddesk-desktop-applications = { path = "../seeddesk-desktop-applications" }
+# Versioned helper/generation descriptions below both implementations.
+seeddesk-portal-contract = { path = "../seeddesk-portal-contract" }
+# Existing bounded shortcut grammar validation; no live input ownership.
+seeddesk-desktop-input = { path = "../seeddesk-desktop-input" }
+# Existing Unix descriptor, process and native service mechanisms.
+libc = "0.2"
+# Owned request staging and isolated service directories.
+tempfile = "3.20"
+# Preserve unguessable request and restore identifiers.
+uuid = { version = "1.17", features = ["v4"] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+
+[dev-dependencies]
+# Existing deterministic, owned service fixtures.
+seeddesk-test-seal = { path = "../seeddesk-test-seal" }
+seeddesk-core = { path = "../seeddesk-core", features = ["harness-clock", "lock-contention"] }
+seeddesk-desktop-applications = { path = "../seeddesk-desktop-applications", features = ["test-support"] }
+# The spooler fixture the print portal tests print to.
+seeddesk-printing = { path = "../seeddesk-printing", features = ["test-support"] }
+
+[package.metadata.seeddesk]
+# Structural checks follow this role rather than a package-name prefix.
+desktop-role = "domain"

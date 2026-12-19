@@ -1,0 +1,33 @@
+[package]
+name = "seeddesk-shell-workspace"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[dependencies]
+# Shared desktop protocol, session locations and authenticated transport.
+seeddesk-core = { path = "../seeddesk-core" }
+# Existing appearance, text and interaction contracts.
+seeddesk-ui = { path = "../seeddesk-ui" }
+# Capacity-one nonjoining filesystem reader ownership.
+seeddesk-wait = { path = "../seeddesk-wait" }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+
+[dev-dependencies]
+# Existing filesystem observation fixture.
+tempfile = "3.20"
+seeddesk-atomic-file = { path = "../seeddesk-atomic-file" }
+
+[package.metadata.seeddesk]
+# Structural checks follow this role rather than a package-name prefix.
+desktop-role = "domain"

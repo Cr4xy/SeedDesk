@@ -1,0 +1,40 @@
+{
+  "mod.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-rust-root-all-features",
+      "py-apps-catalog",
+      "py-gate-records"
+    ]
+  },
+  "tablet.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-rust-root-all-features",
+      "py-apps-catalog",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "tests-smithay-robustness"
+    ]
+  },
+  "tablet_seat.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-rust-root-all-features",
+      "py-apps-catalog",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "tests-smithay-robustness"
+    ]
+  },
+  "tablet_tool.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-rust-root-all-features",
+      "py-apps-catalog",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "tests-smithay-robustness"
+    ]
+  }
+}

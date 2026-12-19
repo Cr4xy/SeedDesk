@@ -1,0 +1,231 @@
+{
+  "locale.rs": {
+    "jobs": [
+      "fmt-app-settings-connections",
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings-connections",
+      "build-app-settings",
+      "check-app-settings",
+      "tests-app-settings"
+    ]
+  },
+  "mod.rs": {
+    "jobs": [
+      "fmt-app-settings-connections",
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings-connections",
+      "build-app-settings",
+      "check-app-settings",
+      "tests-app-settings"
+    ]
+  },
+  "model.rs": {
+    "jobs": [
+      "fmt-app-settings-connections",
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings-connections",
+      "build-app-settings",
+      "check-app-settings",
+      "tests-app-settings"
+    ]
+  },
+  "screen-sharing-de.json": {
+    "jobs": [
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings-connections",
+      "build-app-settings",
+      "check-app-settings",
+      "fmt-app-settings-connections",
+      "tests-app-settings"
+    ]
+  },
+  "screen-sharing-fr.json": {
+    "jobs": [
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings-connections",
+      "build-app-settings",
+      "check-app-settings",
+      "fmt-app-settings-connections",
+      "tests-app-settings"
+    ]
+  },
+  "screen-sharing-es.json": {
+    "jobs": [
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings-connections",
+      "build-app-settings",
+      "check-app-settings",
+      "fmt-app-settings-connections",
+      "tests-app-settings"
+    ]
+  },
+  "screen-sharing-pt_BR.json": {
+    "jobs": [
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings-connections",
+      "build-app-settings",
+      "check-app-settings",
+      "fmt-app-settings-connections",
+      "tests-app-settings"
+    ]
+  },
+  "screen-sharing-it.json": {
+    "jobs": [
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings-connections",
+      "build-app-settings",
+      "check-app-settings",
+      "fmt-app-settings-connections",
+      "tests-app-settings"
+    ]
+  },
+  "screen-sharing-nl.json": {
+    "jobs": [
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings-connections",
+      "build-app-settings",
+      "check-app-settings",
+      "fmt-app-settings-connections",
+      "tests-app-settings"
+    ]
+  },
+  "screen-sharing-pl.json": {
+    "jobs": [
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings-connections",
+      "build-app-settings",
+      "check-app-settings",
+      "fmt-app-settings-connections",
+      "tests-app-settings"
+    ]
+  },
+  "screen-sharing-ru.json": {
+    "jobs": [
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings-connections",
+      "build-app-settings",
+      "check-app-settings",
+      "fmt-app-settings-connections",
+      "tests-app-settings"
+    ]
+  },
+  "screen-sharing-uk.json": {
+    "jobs": [
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings-connections",
+      "build-app-settings",
+      "check-app-settings",
+      "fmt-app-settings-connections",
+      "tests-app-settings"
+    ]
+  },
+  "screen-sharing-tr.json": {
+    "jobs": [
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings-connections",
+      "build-app-settings",
+      "check-app-settings",
+      "fmt-app-settings-connections",
+      "tests-app-settings"
+    ]
+  },
+  "screen-sharing-zh_CN.json": {
+    "jobs": [
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings-connections",
+      "build-app-settings",
+      "check-app-settings",
+      "fmt-app-settings-connections",
+      "tests-app-settings"
+    ]
+  },
+  "screen-sharing-ko.json": {
+    "jobs": [
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings-connections",
+      "build-app-settings",
+      "check-app-settings",
+      "fmt-app-settings-connections",
+      "tests-app-settings"
+    ]
+  },
+  "screen-sharing-ja.json": {
+    "jobs": [
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings-connections",
+      "build-app-settings",
+      "check-app-settings",
+      "fmt-app-settings-connections",
+      "tests-app-settings"
+    ]
+  },
+  "screen-sharing-translations.json": {
+    "jobs": [
+      "fmt-app-settings-connections",
+      "build-rust-app-settings",
+      "tests-app-settings-connections",
+      "clippy-app-settings",
+      "build-app-settings",
+      "tests-app-settings"
+    ]
+  },
+  "screen-sharing-en.json": {
+    "jobs": [
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings-connections",
+      "build-app-settings",
+      "check-app-settings",
+      "fmt-app-settings-connections",
+      "tests-app-settings"
+    ]
+  },
+  "service.rs": {
+    "jobs": [
+      "fmt-app-settings-connections",
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings-connections",
+      "build-app-settings",
+      "check-app-settings",
+      "tests-app-settings"
+    ]
+  },
+  "tests.rs": {
+    "jobs": [
+      "fmt-app-settings-connections",
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings-connections",
+      "build-app-settings"
+    ],
+    "flake": true
+  },
+  "view.rs": {
+    "jobs": [
+      "fmt-app-settings-connections",
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings-connections",
+      "build-app-settings",
+      "check-app-settings",
+      "tests-app-settings"
+    ]
+  }
+}

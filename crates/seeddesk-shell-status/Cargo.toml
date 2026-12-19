@@ -1,0 +1,63 @@
+[package]
+name = "seeddesk-shell-status"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[features]
+default = []
+# Preserve the generation's sealed host-service and warning fixtures.
+fault-injection = []
+# Explicit thread-local observation fixtures; native selection is unchanged.
+test-support = []
+
+[dependencies]
+# Preserve existing fresh instance/request/file identities.
+uuid = { version = "1.17", features = ["v4"] }
+# Existing appearance sound definitions, rendering and per-thread adoption.
+seeddesk-ui = { path = "../seeddesk-ui" }
+# Existing printing state and presentation catalog owners.
+seeddesk-printing = { path = "../seeddesk-printing" }
+seeddesk-locale = { path = "../seeddesk-locale" }
+# Retain the same serialized attention and observation records.
+serde = { version = "1.0", features = ["derive", "rc"] }
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
+# Project read-only network facts into the portal snapshot contract.
+seeddesk-portal-contract = { path = "../seeddesk-portal-contract" }
+# Shared desktop protocol, session locations and authenticated transport.
+seeddesk-core = { path = "../seeddesk-core" }
+# Existing appearance, text and interaction contracts.
+# Preserve existing serialized domain records.
+# Preserve bounded JSON messages and reload records.
+# Existing structured error propagation and context.
+anyhow = "1.0"
+# Existing coalesced wakeups and transport waits.
+seeddesk-wait = { path = "../seeddesk-wait" }
+# Shared safe PulseAudio wire framing, protocol parsers, and peer-credential transport.
+seeddesk-sound = { path = "../seeddesk-sound" }
+# Atomic service and observation publication.
+seeddesk-atomic-file = { path = "../seeddesk-atomic-file" }
+# Existing Unix descriptor, filesystem, and process-identity calls.
+libc = "0.2"
+# Owned protocol test directories.
+tempfile = "3.20"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+
+[dev-dependencies]
+# Deterministic owned service fixtures.
+seeddesk-test-seal = { path = "../seeddesk-test-seal" }
+seeddesk-core = { path = "../seeddesk-core", features = ["harness-clock", "lock-contention"] }
+
+[package.metadata.seeddesk]
+# Structural checks follow this role rather than a package-name prefix.
+desktop-role = "domain"

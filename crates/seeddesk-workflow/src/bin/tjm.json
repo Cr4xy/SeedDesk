@@ -1,0 +1,8 @@
+{
+  "root-code-replay.rs": {
+    "jobs": [
+      "fmt-seeddesk-workflow",
+      "clippy-seeddesk-workflow"
+    ]
+  }
+}

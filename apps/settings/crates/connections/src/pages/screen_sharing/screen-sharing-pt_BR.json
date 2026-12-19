@@ -1,0 +1,19 @@
+{
+  "title": "Compartilhamento de tela",
+  "explanation": "Alguns programas, como servidores de streaming de jogos, precisam compartilhar sua tela quando não há ninguém no computador para aprovar. Quando esta opção está ativada, um programa que pede para ser lembrado oferece “Compartilhar e lembrar” na próxima vez que você o aprovar. Só telas inteiras são lembradas, nunca o controle do seu computador. Bloquear a tela continua interrompendo todo compartilhamento.",
+  "remember-heading": "Lembrar o compartilhamento de tela",
+  "remember-is-off": "Lembrar o compartilhamento de tela: desligado",
+  "remember-is-on": "Lembrar o compartilhamento de tela: ligado",
+  "remember-detail": "Desativar esta opção esquece todos os programas abaixo.",
+  "loading": "Lendo os programas lembrados…",
+  "unreadable": "Não é possível mostrar os programas lembrados agora.",
+  "none": "Nenhum programa foi lembrado ainda.",
+  "displays": "Telas: {displays}",
+  "forget": "Esquecer",
+  "refresh": "Atualizar",
+  "unavailable": "Não é possível acessar as opções de compartilhamento de tela. Atualize para tentar novamente.",
+  "unconfirmed": "A área de trabalho não respondeu a tempo, então não se sabe se sua última alteração foi feita. Atualize para ver o que vale agora.",
+  "invalid-reply": "Não foi possível ler a resposta da área de trabalho. Atualize para tentar novamente.",
+  "invalid-selection": "Essa escolha não corresponde mais ao que a área de trabalho mostra. Atualize e escolha novamente.",
+  "desktop-problem": "A área de trabalho informou um problema com o compartilhamento de tela:"
+}

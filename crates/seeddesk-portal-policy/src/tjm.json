@@ -1,0 +1,58 @@
+{
+  "background_policy.rs": {
+    "jobs": [
+      "fmt-seeddesk-portal-policy",
+      "clippy-seeddesk-portal-policy",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-portal-policy"
+    ]
+  },
+  "camera_policy.rs": {
+    "jobs": [
+      "fmt-seeddesk-portal-policy",
+      "clippy-seeddesk-portal-policy",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-portal-policy"
+    ]
+  },
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-portal-policy",
+      "clippy-seeddesk-portal-policy",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-portal-policy"
+    ]
+  },
+  "network.rs": {
+    "jobs": [
+      "fmt-seeddesk-portal-policy",
+      "clippy-seeddesk-portal-policy",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-portal-policy"
+    ]
+  }
+}

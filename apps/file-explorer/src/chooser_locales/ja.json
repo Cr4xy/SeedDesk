@@ -1,0 +1,20 @@
+{
+  "File Explorer could not answer. Confirm again.": "ファイルマネージャーが応答できませんでした。もう一度確定してください。",
+  "File Explorer could not confirm whether its answer reached the program.": "ファイルマネージャーの応答がプログラムに届いたかどうかを確認できませんでした。",
+  "File Explorer could not prepare its answer to this file request.": "ファイルマネージャーはこのファイル要求への応答を準備できませんでした。",
+  "File Explorer could not prepare this selection.": "ファイルマネージャーはこの選択を準備できませんでした。",
+  "Scroll the file list and questions": "ファイル一覧と質問をスクロール",
+  "SeedDesk answered something else about this file request.": "SeedDesk がこのファイル要求に予期しない応答を返しました。",
+  "SeedDesk answered this file request in a way File Explorer does not understand.": "SeedDesk がこのファイル要求に、ファイルマネージャーが理解できない形式で応答しました。",
+  "SeedDesk could not be reached about this file request.": "このファイル要求について SeedDesk に接続できませんでした。",
+  "SeedDesk did not answer in time; confirm again.": "SeedDesk が時間内に応答しませんでした。もう一度確定してください。",
+  "SeedDesk did not confirm this answer. It may still be working.": "SeedDesk がこの応答を確認しませんでした。まだ処理中の可能性があります。",
+  "SeedDesk did not confirm this selection outcome.": "SeedDesk がこの選択の結果を確認しませんでした。",
+  "SeedDesk did not confirm this selection submission.": "SeedDesk がこの選択の送信を確認しませんでした。",
+  "SeedDesk did not return the updated lists.": "SeedDesk が更新された一覧を返しませんでした。",
+  "SeedDesk's list update could not be read.": "SeedDesk からの一覧の更新を読み取れませんでした。",
+  "The list could not be updated.": "一覧を更新できませんでした。",
+  "The list watch could not be prepared.": "一覧の監視を準備できませんでした。",
+  "This SeedDesk answers file requests differently than File Explorer expects.": "この SeedDesk は、ファイルマネージャーが想定するのとは異なる形式でファイル要求に応答します。",
+  "This selection is too large to hand to the program in one answer. Choose fewer files and try again.": "この選択は大きすぎるため、1回の応答でプログラムに渡せません。ファイルの数を減らしてもう一度お試しください。"
+}

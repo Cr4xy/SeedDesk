@@ -1,0 +1,88 @@
+{
+  "dmabuf_vulkan.rs": {
+    "jobs": [
+      "fmt-seeddesk-renderer",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-renderer",
+      "tests-root-lib-seeddesk-renderer",
+      "tests-root-nd-lib-seeddesk-renderer"
+    ]
+  },
+  "frame_timing.rs": {
+    "jobs": [
+      "fmt-seeddesk-renderer",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-renderer",
+      "tests-root-lib-seeddesk-renderer",
+      "tests-root-nd-lib-seeddesk-renderer"
+    ]
+  },
+  "host_memory.rs": {
+    "jobs": [
+      "fmt-seeddesk-renderer",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-renderer",
+      "tests-root-lib-seeddesk-renderer",
+      "tests-root-nd-lib-seeddesk-renderer"
+    ]
+  },
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-renderer",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-renderer",
+      "tests-root-lib-seeddesk-renderer",
+      "tests-root-nd-lib-seeddesk-renderer"
+    ]
+  },
+  "main.rs": {
+    "jobs": [
+      "fmt-seeddesk-renderer",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-renderer"
+    ]
+  },
+  "server.rs": {
+    "jobs": [
+      "fmt-seeddesk-renderer",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-renderer",
+      "tests-root-lib-seeddesk-renderer",
+      "tests-root-nd-lib-seeddesk-renderer"
+    ]
+  },
+  "shm_upload.rs": {
+    "jobs": [
+      "fmt-seeddesk-renderer",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-renderer",
+      "tests-root-lib-seeddesk-renderer",
+      "tests-root-nd-lib-seeddesk-renderer"
+    ]
+  },
+  "theme_child.rs": {
+    "jobs": [
+      "fmt-seeddesk-renderer",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-renderer",
+      "tests-root-lib-seeddesk-renderer",
+      "tests-root-nd-lib-seeddesk-renderer"
+    ]
+  }
+}

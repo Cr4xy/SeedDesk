@@ -1,0 +1,12 @@
+{
+  "daemon.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-merge-manager-daemon"
+    ],
+    "flake": true
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-proptest",
+      "clippy-seeddesk-proptest",
+      "build-rust-proptest",
+      "tests-proptest",
+      "clippy-seeddesk-core",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-core",
+      "build-rust-core"
+    ],
+    "flake": true
+  }
+}

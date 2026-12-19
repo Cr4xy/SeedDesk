@@ -1,0 +1,20 @@
+{
+  "choose_application": "选择电子邮件应用",
+  "opening": "正在打开电子邮件草稿…",
+  "no_capable_handler": "没有已安装的电子邮件应用可以打开此草稿。",
+  "no_capable_attachment_handler": "没有已安装的电子邮件应用可以连同所有附件打开此草稿。",
+  "invalid_request": "此电子邮件草稿包含无法使用的字段。",
+  "transport_limit": "此电子邮件应用无法接收完整的草稿。请选择其他电子邮件应用。",
+  "unavailable": "目前无法准备电子邮件草稿。请稍后重试。",
+  "attachment_unreadable": "无法读取某个电子邮件附件。",
+  "attachment_changed": "某个电子邮件附件在准备过程中发生了更改。",
+  "attachments_unavailable": "无法在此准备电子邮件附件。",
+  "storage_full": "存储空间不足，无法准备电子邮件附件。",
+  "cancelled": "已取消打开电子邮件草稿。",
+  "handoff_failed": "无法将电子邮件草稿交给电子邮件应用。",
+  "handoff_unconfirmed": "电子邮件应用可能已打开草稿，但未确认。请先检查后再重试。",
+  "handoff_requested": "已请求电子邮件应用打开草稿。",
+  "default_not_saved": "电子邮件草稿已交出，但无法保存默认应用。",
+  "not_opened": "未打开电子邮件草稿",
+  "draft_too_long": "此电子邮件草稿太长，无法交给您的电子邮件应用。"
+}

@@ -1,0 +1,20 @@
+{
+  "File Explorer could not answer. Confirm again.": "Menedżer plików nie mógł odpowiedzieć. Potwierdź ponownie.",
+  "File Explorer could not confirm whether its answer reached the program.": "Menedżer plików nie mógł potwierdzić, czy jego odpowiedź dotarła do programu.",
+  "File Explorer could not prepare its answer to this file request.": "Menedżer plików nie mógł przygotować odpowiedzi na to żądanie pliku.",
+  "File Explorer could not prepare this selection.": "Menedżer plików nie mógł przygotować tego wyboru.",
+  "Scroll the file list and questions": "Przewiń listę plików i pytania",
+  "SeedDesk answered something else about this file request.": "SeedDesk odpowiedział na to żądanie pliku w inny sposób.",
+  "SeedDesk answered this file request in a way File Explorer does not understand.": "SeedDesk odpowiedział na to żądanie pliku w sposób niezrozumiały dla Menedżera plików.",
+  "SeedDesk could not be reached about this file request.": "Nie można połączyć się z SeedDesk w sprawie tego żądania pliku.",
+  "SeedDesk did not answer in time; confirm again.": "SeedDesk nie odpowiedział na czas; potwierdź ponownie.",
+  "SeedDesk did not confirm this answer. It may still be working.": "SeedDesk nie potwierdził tej odpowiedzi. Może nadal ją przetwarzać.",
+  "SeedDesk did not confirm this selection outcome.": "SeedDesk nie potwierdził wyniku tego wyboru.",
+  "SeedDesk did not confirm this selection submission.": "SeedDesk nie potwierdził przesłania tego wyboru.",
+  "SeedDesk did not return the updated lists.": "SeedDesk nie zwrócił zaktualizowanych list.",
+  "SeedDesk's list update could not be read.": "Nie udało się odczytać aktualizacji listy od SeedDesk.",
+  "The list could not be updated.": "Nie udało się zaktualizować listy.",
+  "The list watch could not be prepared.": "Nie udało się przygotować obserwowania listy.",
+  "This SeedDesk answers file requests differently than File Explorer expects.": "Ta wersja SeedDesk odpowiada na żądania plików inaczej, niż oczekuje Menedżer plików.",
+  "This selection is too large to hand to the program in one answer. Choose fewer files and try again.": "Ten wybór jest zbyt duży, aby przekazać go programowi w jednej odpowiedzi. Wybierz mniej plików i spróbuj ponownie."
+}

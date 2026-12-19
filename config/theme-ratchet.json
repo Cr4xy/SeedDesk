@@ -1,0 +1,362 @@
+{
+  "excluded": [
+    "crates/seeddesk-appearance/src/appearance/effect.rs",
+    "crates/seeddesk-appearance/src/appearance/effect/",
+    "crates/seeddesk-appearance/src/appearance/icon_set.rs",
+    "crates/seeddesk-appearance/src/appearance/icon_set/",
+    "crates/seeddesk-appearance/src/appearance/skin.rs",
+    "crates/seeddesk-appearance/src/appearance/skin/",
+    "crates/seeddesk-appearance/src/appearance/theme.rs",
+    "crates/seeddesk-appearance/src/appearance/theme/"
+  ],
+  "packages": {
+    ".": {
+      "colours": 36,
+      "radii": 0
+    },
+    "crates/apps/seeddesk-app-bluetooth": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/apps/seeddesk-app-commons": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/apps/seeddesk-app-documents": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/apps/seeddesk-app-drawing": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/apps/seeddesk-app-file-browser": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/apps/seeddesk-app-file-listing": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/apps/seeddesk-app-file-ops": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/apps/seeddesk-app-gpu": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/apps/seeddesk-app-layout": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/apps/seeddesk-app-media": {
+      "colours": 7,
+      "radii": 0
+    },
+    "crates/apps/seeddesk-app-network": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/apps/seeddesk-app-network-manager": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/apps/seeddesk-app-obex": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/apps/seeddesk-app-services": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/apps/seeddesk-app-speech": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/apps/seeddesk-app-storage": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/apps/seeddesk-app-toolkit": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/apps/seeddesk-app-ui": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/apps/seeddesk-app-widgets": {
+      "colours": 2,
+      "radii": 0
+    },
+    "crates/apps/seeddesk-app-window": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/apps/seeddesk-control-ui": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-accessibility": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-accessibility-bus": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-agent-git": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-appearance": {
+      "colours": 2,
+      "radii": 0
+    },
+    "crates/seeddesk-asset-approvals": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-asset-repositories": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-atomic-file": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-client-input": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-contract-source": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-core": {
+      "colours": 10,
+      "radii": 0
+    },
+    "crates/seeddesk-desktop": {
+      "colours": 3,
+      "radii": 1
+    },
+    "crates/seeddesk-desktop-applications": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-desktop-contract": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-desktop-input": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-filesystem": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-gpu": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-host-paths": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-interaction": {
+      "colours": 1,
+      "radii": 0
+    },
+    "crates/seeddesk-locale": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-lock-card": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-merge-manager": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-mutator": {
+      "colours": 2,
+      "radii": 0
+    },
+    "crates/seeddesk-mutator-backend": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-mutator-locale": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-mutator-paint": {
+      "colours": 1,
+      "radii": 1
+    },
+    "crates/seeddesk-mutator-test-jobs": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-performance-support": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-pipewire": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-portal-contract": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-portal-policy": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-portal-service": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-printing": {
+      "colours": 1,
+      "radii": 0
+    },
+    "crates/seeddesk-private-bus": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-private-text": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-proptest": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-protocol-clients": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-render": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-renderer": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-scene": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-service-wire": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-session-policy": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-shell-accessibility": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-shell-capture": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-shell-notifications": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-shell-paint": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-shell-status": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-shell-workspace": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-sound": {
+      "colours": 1,
+      "radii": 0
+    },
+    "crates/seeddesk-stall-client": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-storage-services": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-test-seal": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-text": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-tool-sandbox": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-ui": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-ui-contract": {
+      "colours": 1,
+      "radii": 0
+    },
+    "crates/seeddesk-wait": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-window-policy": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-workflow": {
+      "colours": 0,
+      "radii": 0
+    },
+    "root": {
+      "colours": 0,
+      "radii": 0
+    },
+    "root/census": {
+      "colours": 0,
+      "radii": 0
+    },
+    "root/spawner": {
+      "colours": 2,
+      "radii": 0
+    },
+    "root/support/atomic-file": {
+      "colours": 0,
+      "radii": 0
+    },
+    "root/support/lock-diagnostics": {
+      "colours": 0,
+      "radii": 0
+    },
+    "root/support/spawner-interface": {
+      "colours": 0,
+      "radii": 0
+    },
+    "root/support/wait": {
+      "colours": 0,
+      "radii": 0
+    }
+  }
+}

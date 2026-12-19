@@ -1,0 +1,20 @@
+{
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-seeddesk-filesystem",
+      "build-rust-filesystem",
+      "tests-filesystem",
+      "clippy-filesystem",
+      "osv-root",
+      "build-runtime-desktop",
+      "build-runtime-renderer",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "osv-shared-seeddesk-app-toolkit",
+      "build-runtime-root",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager"
+    ]
+  }
+}

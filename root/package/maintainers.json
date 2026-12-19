@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "source": "root/package/maintainers/kernel-postinst",
+      "path": "postinst",
+      "root": true
+    },
+    {
+      "source": "root/package/maintainers/postinst",
+      "path": "postinst",
+      "root": true
+    },
+    {
+      "source": "root/package/userns/postinst",
+      "path": "postinst",
+      "root": true
+    },
+    {
+      "source": "root/package/maintainers/access-postinst",
+      "path": "postinst",
+      "root": true
+    },
+    {
+      "source": "root/package/userns/prerm",
+      "path": "prerm",
+      "root": true,
+      "template": false
+    },
+    {
+      "source": "root/package/maintainers/prerm",
+      "path": "prerm",
+      "root": true
+    },
+    {
+      "source": "root/package/maintainers/postrm",
+      "path": "postrm",
+      "root": true
+    }
+  ]
+}

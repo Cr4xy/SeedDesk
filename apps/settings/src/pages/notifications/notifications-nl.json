@@ -1,0 +1,32 @@
+{
+  "title": "Meldingen",
+  "dnd-heading": "Niet storen",
+  "dnd-is-off": "Niet storen: Uit",
+  "dnd-is-on": "Niet storen: Aan",
+  "dnd-detail": "Zolang Niet storen aan staat, verschijnen meldingen van apps niet als pop-up, hoe dringend ook. Wat in de geschiedenis blijft, bepaalt nog steeds de keuze per app hieronder.",
+  "modes": "Kies hoe de meldingen van elke app u bereiken. Waarschuwing toont een pop-up en bewaart de melding in de geschiedenis. Alleen geschiedenis bewaart de melding in de geschiedenis zonder pop-up. Uit bewaart geen nieuwe meldingen van die app. Dringende meldingen volgen dezelfde keuze, en elke keuze geldt meteen.",
+  "alert": "Waarschuwing",
+  "history-only": "Alleen geschiedenis",
+  "off": "Uit",
+  "app-missing": "SeedDesk kan de gegevens van deze app nu niet vinden. De keuze blijft bewaard en geldt nog steeds.",
+  "loading": "De meldingskeuzes van het bureaublad worden gelezen…",
+  "unreadable": "De meldingskeuzes van het bureaublad kunnen nu niet worden weergegeven.",
+  "empty": "Er staan nog geen apps in de lijst.",
+  "saving": "Uw keuzes worden opgeslagen…",
+  "page-range": "Apps {first} tot en met {last}",
+  "previous": "Vorige apps",
+  "next": "Volgende apps",
+  "system-notices": "Berichten van SeedDesk zelf en van uw apparaten volgen hun eigen regels en staan hier niet in de lijst.",
+  "unclassified": {
+    "one": "SeedDesk kon niet controleren welke app één melding in uw geschiedenis heeft verzonden. Voor dat programma kunt u hier geen eigen keuze maken.",
+    "other": "SeedDesk kon niet controleren welke apps {count} meldingen in uw geschiedenis hebben verzonden. Voor die programma's kunt u hier geen eigen keuzes maken."
+  },
+  "retry-saving": "Opnieuw opslaan",
+  "refresh": "Vernieuwen",
+  "unsaved": "Uw laatste keuzes gelden in deze sessie, maar het bureaublad kon ze niet opslaan. Ze gaan verloren wanneer SeedDesk opnieuw start. Kies Opnieuw opslaan om ze te bewaren.",
+  "unavailable": "De meldingskeuzes van het bureaublad zijn niet bereikbaar. Vernieuw om het opnieuw te proberen.",
+  "unconfirmed": "Het bureaublad heeft niet op tijd geantwoord, dus het is niet bekend of uw laatste wijziging is doorgevoerd. Vernieuw om te zien wat nu geldt.",
+  "invalid-reply": "Het antwoord van het bureaublad kon niet worden gelezen. Vernieuw om het opnieuw te proberen.",
+  "invalid-selection": "Die keuze komt niet meer overeen met wat het bureaublad toont. Vernieuw en kies opnieuw.",
+  "desktop-problem": "Het bureaublad meldt een probleem met de meldingskeuzes:"
+}

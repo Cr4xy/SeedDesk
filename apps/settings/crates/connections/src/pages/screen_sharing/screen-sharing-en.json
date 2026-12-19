@@ -1,0 +1,19 @@
+{
+  "title": "Screen sharing",
+  "explanation": "Some programs, such as game-streaming servers, need to share your screen when nobody is at the computer to approve it. When this is on, a program that asks to be remembered offers Share and remember the next time you approve it. Only whole displays are remembered, never control of your computer. Locking the screen still stops all sharing.",
+  "remember-heading": "Remember screen sharing",
+  "remember-is-off": "Remember screen sharing: Off",
+  "remember-is-on": "Remember screen sharing: On",
+  "remember-detail": "Turning this off forgets every program below.",
+  "loading": "Reading the remembered programs…",
+  "unreadable": "The remembered programs cannot be shown right now.",
+  "none": "No program is remembered yet.",
+  "displays": "Displays: {displays}",
+  "forget": "Forget",
+  "refresh": "Refresh",
+  "unavailable": "Screen sharing choices cannot be reached. Refresh to try again.",
+  "unconfirmed": "The desktop did not answer in time, so it is not known whether your last change was made. Refresh to see what applies now.",
+  "invalid-reply": "The desktop's answer could not be read. Refresh to try again.",
+  "invalid-selection": "That choice no longer matches what the desktop shows. Refresh, then choose again.",
+  "desktop-problem": "The desktop reported a problem with screen sharing:"
+}

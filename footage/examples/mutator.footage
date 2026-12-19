@@ -1,0 +1,20 @@
+# The Mutator at work: a person asks for a change and its agent answers.
+display 1920x1080@60
+app mutator
+chat "World clock in the bar" <<END
+END
+chat "Faster file search" <<END
+you: Make File Explorer's search show results while I type.
+agent: Done: results now stream in as you type, newest first.
+END
+mark start
+open "Mutator"
+wait 1s
+mark opened
+ask "World clock in the bar" "Add a world clock to the bar that shows Tokyo and New York beside the local time."
+wait 800ms
+mark asked
+reply "World clock in the bar" "I'll add the two clocks to the bar's clock popover and keep the local time first. Reading the bar's clock widget now." cadence 70ms
+wait 1.5s
+mark answered
+mark readme

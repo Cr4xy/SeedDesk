@@ -1,0 +1,29 @@
+{
+  "sockets.target.d-60-seeddesk-network.conf": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-root-lib-seeddesk",
+      "vm-full-protocols",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  },
+  "system-seeddesk-network.service": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-root-lib-seeddesk",
+      "vm-full-protocols",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  },
+  "system-seeddesk-network.socket": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-root-lib-seeddesk",
+      "vm-full-protocols",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  }
+}

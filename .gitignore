@@ -1,0 +1,29 @@
+# Files Claude Code writes into a project for one person or one machine:
+# standing permission approvals, scheduled tasks and their lock, checkpoints,
+# personal project instructions and local subagent memory.
+/.claude/settings.local.json
+/.claude/scheduled_tasks.lock
+/.claude/scheduled_tasks.json
+/.claude/checkpoints/
+/.claude/agent-memory-local/
+/CLAUDE.local.md
+# Claude Code agent worktrees are nested checkouts, not this checkout's source.
+/.claude/worktrees/
+# Cargo output of every workspace: the repository's own, and the one an app or
+# crate with its own workspace writes when its Makefile or tests run by hand
+# rather than by the gate, which points all Cargo output at the repository target.
+target/
+/sdscheduler/build/
+# The links to the asset repositories the trusted host names (scripts/app_location.py).
+/app-repositories/
+# Per-target application Cargo locks live beside the generated target tree.
+.*.seeddesk-app-cargo.lock
+/.artifacts/
+# Also the link to canonical's cache in the flake hunt's and the Release
+# Gate's worktrees, which a trailing slash would leave untracked.
+/tests/vm/cache
+/tests/vm/artifacts/
+*.qcow2
+*.sock
+__pycache__/
+*.pyc

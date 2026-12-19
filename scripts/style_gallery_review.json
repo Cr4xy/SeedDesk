@@ -1,0 +1,117 @@
+{
+  "schema": 1,
+  "page_width": 1920,
+  "pages": [
+    {
+      "name": "desktop",
+      "title": "The desktop",
+      "tiles": [
+        {
+          "label": "Desktop, bar and a focused window (half size)",
+          "picture": "shell/title-active-idle-text-100.png",
+          "reduce": 2
+        },
+        {
+          "label": "Focused window and its title bar",
+          "picture": "shell/title-active-idle-text-100.png",
+          "crop": [185, 135, 625, 430]
+        },
+        {
+          "label": "Desktop menu",
+          "picture": "shell/context-menu-text-100.png",
+          "crop": [770, 370, 260, 270]
+        },
+        {
+          "label": "Start menu",
+          "picture": "shell/start-menu-text-100.png",
+          "crop": [0, 450, 600, 630]
+        },
+        {
+          "label": "Notification centre",
+          "picture": "shell/notification-history-text-100.png",
+          "crop": [1440, 420, 480, 660]
+        },
+        {
+          "stack": [
+            {
+              "label": "Calendar and the bar's status area",
+              "picture": "shell/calendar-text-100.png",
+              "crop": [1400, 770, 520, 310]
+            },
+            {
+              "label": "Window switcher",
+              "picture": "shell/switcher-text-100.png",
+              "crop": [700, 410, 520, 250]
+            }
+          ]
+        },
+        {
+          "label": "Lock screen (half size)",
+          "picture": "shell/lock-screen-password-text-100.png",
+          "reduce": 2
+        },
+        {
+          "label": "A dialog: the password prompt",
+          "picture": "shell/password-prompt-text-100.png",
+          "crop": [590, 310, 740, 470]
+        }
+      ]
+    },
+    {
+      "name": "apps",
+      "title": "Apps and the Mutator",
+      "tiles": [
+        {
+          "label": "Settings: the Appearance page",
+          "picture": "apps/settings/main-text-100.png"
+        },
+        {
+          "label": "Shared controls: buttons, fields, switch, slider, tabs",
+          "columns": 1,
+          "parts": [
+            {"picture": "widgets/button-idle-text-100.png", "crop": [0, 28, 420, 72]},
+            {"picture": "widgets/button-focused-text-100.png", "crop": [0, 28, 420, 72]},
+            {"picture": "widgets/field-focused-text-100.png", "crop": [0, 28, 420, 72]},
+            {"picture": "widgets/combobox-idle-text-100.png", "crop": [0, 28, 420, 72]},
+            {"picture": "widgets/checkbox-selected-text-100.png", "crop": [0, 28, 420, 72]},
+            {"picture": "widgets/switch-idle-text-100.png", "crop": [0, 28, 420, 72]},
+            {"picture": "widgets/slider-idle-text-100.png", "crop": [0, 28, 420, 72]},
+            {"picture": "widgets/tabs-idle-text-100.png", "crop": [0, 28, 420, 72]},
+            {"picture": "widgets/dialog-focused-text-100.png", "crop": [0, 130, 420, 160]}
+          ]
+        },
+        {
+          "label": "Mutator: the conversation, bubbles and the chat list",
+          "picture": "mutator/*.style_gallery_mutator-transcript-text-100-????????????????.png"
+        },
+        {
+          "stack": [
+            {
+              "label": "Mutator: a chat's menu",
+              "picture": "mutator/*.style_gallery_mutator_surfaces-chat-menu-text-100-????????????????.png",
+              "crop": [0, 170, 300, 390]
+            },
+            {
+              "label": "Mutator: a question card",
+              "picture": "mutator/*.style_gallery_mutator-question-card-text-100-????????????????.png",
+              "crop": [250, 360, 540, 230]
+            }
+          ]
+        },
+        {
+          "label": "File Explorer: a list with a selection",
+          "picture": "apps/file-explorer/main-text-100.png",
+          "crop": [0, 0, 1000, 330]
+        },
+        {
+          "label": "An app from an asset repository",
+          "repository_app": 1
+        },
+        {
+          "label": "Another asset repository's app",
+          "repository_app": 2
+        }
+      ]
+    }
+  ]
+}

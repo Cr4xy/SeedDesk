@@ -1,0 +1,47 @@
+{
+  "device.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-rust-root-all-features",
+      "py-apps-catalog",
+      "py-gate-records",
+      "tests-root-headless-session"
+    ]
+  },
+  "dnd_grab.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-rust-root-all-features",
+      "py-apps-catalog",
+      "py-gate-records",
+      "tests-root-headless-session"
+    ]
+  },
+  "mod.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-rust-root-all-features",
+      "py-apps-catalog",
+      "py-gate-records",
+      "tests-root-headless-session"
+    ]
+  },
+  "server_dnd_grab.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-rust-root-all-features",
+      "py-apps-catalog",
+      "py-gate-records",
+      "tests-root-headless-session"
+    ]
+  },
+  "source.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-rust-root-all-features",
+      "py-apps-catalog",
+      "py-gate-records",
+      "tests-root-headless-session"
+    ]
+  }
+}

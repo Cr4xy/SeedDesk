@@ -1,0 +1,60 @@
+{
+  "accessibility.rs": {
+    "jobs": [
+      "fmt-seeddesk-accessibility",
+      "clippy-seeddesk-accessibility",
+      "tests-root-lib-seeddesk-accessibility",
+      "tests-root-nd-lib-seeddesk-accessibility",
+      "@app-tests-of-seeddesk-app-commons",
+      "@app-test-builds-using-seeddesk-accessibility",
+      "@app-payloads-using-seeddesk-accessibility",
+      "@app-checks-exercising-seeddesk-accessibility",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "build-runtime-renderer",
+      "tests-desktop-bin-seeddesk-desktop",
+      "theme-ratchet",
+      "build-theme-check",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-network",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-accessibility",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-renderer",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "@app-test-builds-using-seeddesk-accessibility",
+      "clippy-seeddesk-accessibility",
+      "tests-root-lib-seeddesk",
+      "tests-root-lib-seeddesk-accessibility",
+      "tests-root-nd-lib-seeddesk",
+      "tests-root-nd-lib-seeddesk-accessibility",
+      "@app-payloads-using-seeddesk-accessibility",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "tests-root-actual-clients",
+      "@app-checks-exercising-seeddesk-accessibility",
+      "theme-ratchet",
+      "build-theme-check",
+      "@asset-theme-checks",
+      "build-rust-protocol-clients",
+      "tests-protocol-clients",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  }
+}

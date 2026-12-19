@@ -1,0 +1,99 @@
+{
+  "Cargo.lock": {
+    "jobs": [
+      "build-rust-app-task-manager",
+      "osv-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "tests-app-task-manager-gpu-probe",
+      "tests-app-task-manager-metrics",
+      "tests-shared-seeddesk-app-ui",
+      "build-app-task-manager",
+      "check-app-task-manager",
+      "tests-shared-seeddesk-locale",
+      "tests-shared-seeddesk-app-documents",
+      "tests-shared-seeddesk-app-drawing",
+      "tests-shared-seeddesk-app-media",
+      "tests-shared-seeddesk-app-services",
+      "tests-shared-seeddesk-app-storage",
+      "tests-shared-seeddesk-app-widgets",
+      "tests-shared-seeddesk-app-window"
+    ]
+  },
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "fmt-app-task-manager-gpu-probe",
+      "fmt-app-task-manager-metrics",
+      "build-rust-app-task-manager",
+      "osv-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "tests-app-task-manager-gpu-probe",
+      "tests-app-task-manager-metrics",
+      "tests-shared-seeddesk-app-ui",
+      "build-app-task-manager",
+      "check-app-task-manager",
+      "tests-shared-seeddesk-locale",
+      "tests-shared-seeddesk-app-documents",
+      "tests-shared-seeddesk-app-drawing",
+      "tests-shared-seeddesk-app-media",
+      "tests-shared-seeddesk-app-services",
+      "tests-shared-seeddesk-app-storage",
+      "tests-shared-seeddesk-app-widgets",
+      "tests-shared-seeddesk-app-window"
+    ]
+  },
+  "build.rs": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ]
+  },
+  "Makefile": {
+    "jobs": [
+      "clippy-app-task-manager",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ]
+  },
+  "icon.png": {
+    "jobs": [
+      "build-app-task-manager",
+      "check-app-task-manager",
+      "app-catalog",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin"
+    ]
+  },
+  "performance.json": {
+    "jobs": [
+      "check-app-task-manager",
+      "build-rust-app-task-manager",
+      "app-catalog"
+    ]
+  },
+  "seeddesk-app.toml": {
+    "jobs": [
+      "vm-full-session-chain",
+      "vm-full-protocols",
+      "py-vm-harness-runtime",
+      "build-app-task-manager",
+      "check-app-task-manager",
+      "app-catalog",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin"
+    ]
+  },
+  "theme-ratchet.json": {
+    "jobs": [
+      "check-app-task-manager"
+    ]
+  }
+}

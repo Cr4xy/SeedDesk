@@ -1,0 +1,10 @@
+#[path = "generation/activation.rs"]
+pub mod activation;
+#[path = "generation/bundle.rs"]
+pub mod bundle;
+#[path = "generation/canonical.rs"]
+pub mod canonical;
+#[path = "generation/protocol.rs"]
+pub mod protocol;
+#[path = "generation/publication.rs"]
+pub mod publication;

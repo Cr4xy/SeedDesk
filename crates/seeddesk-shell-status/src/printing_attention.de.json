@@ -1,0 +1,22 @@
+{
+  "job": "Druckauftrag {id}",
+  "unavailable": "Status nicht verfügbar; zur Prüfung Drucker in den Einstellungen öffnen. SeedDesk prüft erneut.",
+  "ready": "Bereit",
+  "queued": "In der Warteschlange",
+  "held": "Angehalten",
+  "printing": "Wird gedruckt",
+  "stopped": "Gestoppt",
+  "queue_stopped": "Warteschlange gestoppt",
+  "cancelled": "Abgebrochen",
+  "failed": "Fehlgeschlagen",
+  "completed": "Abgeschlossen",
+  "with_reason": "{state}. {reason}",
+  "offline": "Der Drucker ist offline oder nicht erreichbar. Stromversorgung und Verbindung prüfen.",
+  "authentication": "Der Drucker verlangt eine Anmeldung. Die Administration der Warteschlange um Zugang bitten.",
+  "paper_empty": "Papier in den Drucker einlegen.",
+  "paper_jam": "Den Papierstau im Drucker beseitigen.",
+  "supply_empty": "Leere Tinte oder leeren Toner ersetzen.",
+  "unsupported": "Das Dokumentformat oder die Optionen werden nicht unterstützt. Eine unterstützte Warteschlange und passende Einstellungen wählen.",
+  "resume": "Die Administration bitten, den Drucker fortzusetzen.",
+  "failure_detail": "Der Dienst konnte diesen Auftrag nicht drucken. Vor erneutem Drucken die Drucker in den Einstellungen prüfen."
+}

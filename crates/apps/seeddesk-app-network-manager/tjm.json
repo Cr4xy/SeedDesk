@@ -1,0 +1,30 @@
+{
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-seeddesk-app-network-manager",
+      "@app-test-builds-using-seeddesk-app-network-manager",
+      "@app-tests-of-seeddesk-app-network-manager",
+      "@app-payloads-using-seeddesk-app-network-manager",
+      "doctests-seeddesk-app-network-manager",
+      "@app-checks-exercising-seeddesk-app-network-manager",
+      "@app-lockfiles-using-seeddesk-app-network-manager",
+      "osv-shared-seeddesk-app-network-manager",
+      "app-catalog",
+      "py-apps-catalog",
+      "clippy-seeddesk-app-network-manager"
+    ]
+  },
+  "Cargo.lock": {
+    "jobs": [
+      "osv-shared-seeddesk-app-network-manager",
+      "py-apps-catalog",
+      "tests-shared-seeddesk-app-network-manager",
+      "clippy-seeddesk-app-network-manager"
+    ]
+  },
+  "third-party-licenses.json": {
+    "jobs": [
+      "py-apps-catalog"
+    ]
+  }
+}

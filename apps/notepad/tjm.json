@@ -1,0 +1,93 @@
+{
+  "Cargo.lock": {
+    "jobs": [
+      "build-rust-app-notepad",
+      "osv-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "tests-shared-seeddesk-app-gpu",
+      "tests-shared-seeddesk-app-ui",
+      "build-app-notepad",
+      "check-app-notepad",
+      "tests-shared-seeddesk-printing",
+      "tests-shared-seeddesk-printing-spooler",
+      "tests-shared-seeddesk-locale",
+      "tests-shared-seeddesk-app-documents",
+      "tests-shared-seeddesk-app-drawing",
+      "tests-shared-seeddesk-app-media",
+      "tests-shared-seeddesk-app-services",
+      "tests-shared-seeddesk-app-storage",
+      "tests-shared-seeddesk-app-widgets",
+      "tests-shared-seeddesk-app-window"
+    ]
+  },
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-app-notepad",
+      "build-rust-app-notepad",
+      "osv-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "tests-shared-seeddesk-app-gpu",
+      "tests-shared-seeddesk-app-ui",
+      "build-app-notepad",
+      "check-app-notepad",
+      "tests-shared-seeddesk-printing",
+      "tests-shared-seeddesk-printing-spooler",
+      "tests-shared-seeddesk-locale",
+      "tests-shared-seeddesk-app-documents",
+      "tests-shared-seeddesk-app-drawing",
+      "tests-shared-seeddesk-app-media",
+      "tests-shared-seeddesk-app-services",
+      "tests-shared-seeddesk-app-storage",
+      "tests-shared-seeddesk-app-widgets",
+      "tests-shared-seeddesk-app-window"
+    ]
+  },
+  "Makefile": {
+    "jobs": [
+      "clippy-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "icon.png": {
+    "jobs": [
+      "build-app-notepad",
+      "check-app-notepad",
+      "app-catalog",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad"
+    ]
+  },
+  "performance.json": {
+    "jobs": [
+      "check-app-notepad",
+      "build-rust-app-notepad",
+      "app-catalog"
+    ]
+  },
+  "seeddesk-app.toml": {
+    "jobs": [
+      "vm-desktop-sshfs",
+      "py-vm-harness-runtime",
+      "build-app-notepad",
+      "check-app-notepad",
+      "app-catalog",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad"
+    ]
+  },
+  "theme-ratchet.json": {
+    "jobs": [
+      "check-app-notepad"
+    ]
+  },
+  "third-party-licenses.json": {
+    "jobs": [
+      "check-app-notepad"
+    ]
+  }
+}

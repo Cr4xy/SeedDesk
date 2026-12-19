@@ -1,0 +1,9 @@
+{
+  "read": "Le scelte sulle notifiche valgono per questa sessione. Non è stato possibile leggere le impostazioni salvate. Riprovare a leggerle prima di salvare.",
+  "save": "Le scelte sulle notifiche valgono per questa sessione ma non è stato possibile salvarle. Riprovare a salvarle.",
+  "capacity": "Non c'è spazio per salvare questa scelta sulle notifiche. Reimpostare prima una scelta inutilizzata.",
+  "invalid-request": "Impostazioni ha inviato una richiesta di notifica non valida. Chiudere e riaprire Impostazioni.",
+  "edits-blocked": "Completare la domanda aperta del desktop o sbloccare il desktop prima di modificare le scelte sulle notifiche.",
+  "missing-source": "Quella sorgente di notifiche non è disponibile. Aggiornare l'elenco e sceglierla di nuovo.",
+  "settings-only": "Solo Impostazioni può leggere o modificare le scelte sulle notifiche."
+}

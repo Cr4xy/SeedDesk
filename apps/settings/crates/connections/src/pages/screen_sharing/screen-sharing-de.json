@@ -1,0 +1,19 @@
+{
+  "title": "Bildschirmfreigabe",
+  "explanation": "Manche Programme, etwa Server für Spiele-Streaming, müssen Ihren Bildschirm freigeben, wenn niemand am Computer ist, um zuzustimmen. Ist dies eingeschaltet, bietet ein Programm, das sich merken lassen möchte, bei Ihrer nächsten Zustimmung Freigeben und merken an. Gemerkt werden nur ganze Bildschirme, nie die Steuerung Ihres Computers. Das Sperren des Bildschirms beendet weiterhin jede Freigabe.",
+  "remember-heading": "Bildschirmfreigabe merken",
+  "remember-is-off": "Bildschirmfreigabe merken: Aus",
+  "remember-is-on": "Bildschirmfreigabe merken: Ein",
+  "remember-detail": "Beim Ausschalten werden alle unten aufgeführten Programme vergessen.",
+  "loading": "Die gemerkten Programme werden gelesen…",
+  "unreadable": "Die gemerkten Programme können gerade nicht angezeigt werden.",
+  "none": "Noch ist kein Programm gemerkt.",
+  "displays": "Bildschirme: {displays}",
+  "forget": "Vergessen",
+  "refresh": "Aktualisieren",
+  "unavailable": "Die Einstellungen zur Bildschirmfreigabe sind nicht erreichbar. Aktualisieren Sie, um es erneut zu versuchen.",
+  "unconfirmed": "Der Desktop hat nicht rechtzeitig geantwortet, daher ist unbekannt, ob Ihre letzte Änderung übernommen wurde. Aktualisieren Sie, um den aktuellen Stand zu sehen.",
+  "invalid-reply": "Die Antwort des Desktops konnte nicht gelesen werden. Aktualisieren Sie, um es erneut zu versuchen.",
+  "invalid-selection": "Diese Auswahl passt nicht mehr zu dem, was der Desktop anzeigt. Aktualisieren Sie und wählen Sie erneut.",
+  "desktop-problem": "Der Desktop hat ein Problem mit der Bildschirmfreigabe gemeldet:"
+}

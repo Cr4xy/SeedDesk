@@ -1,0 +1,72 @@
+{
+  "content_fit.rs": {
+    "jobs": [
+      "fmt-seeddesk-window-policy",
+      "clippy-seeddesk-window-policy",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-window-policy"
+    ]
+  },
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-window-policy",
+      "clippy-seeddesk-window-policy",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-window-policy"
+    ]
+  },
+  "placement.rs": {
+    "jobs": [
+      "fmt-seeddesk-window-policy",
+      "clippy-seeddesk-window-policy",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-window-policy"
+    ]
+  },
+  "tiling.rs": {
+    "jobs": [
+      "fmt-seeddesk-window-policy",
+      "clippy-seeddesk-window-policy",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-window-policy"
+    ]
+  },
+  "virtual_desktops.rs": {
+    "jobs": [
+      "fmt-seeddesk-window-policy",
+      "clippy-seeddesk-window-policy",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-window-policy"
+    ]
+  }
+}

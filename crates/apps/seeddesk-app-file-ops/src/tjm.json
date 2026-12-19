@@ -1,0 +1,193 @@
+{
+  "archive.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-ops",
+      "@app-test-builds-using-seeddesk-app-file-ops",
+      "py-desktop-scenarios",
+      "@app-tests-of-seeddesk-app-file-ops",
+      "@app-payloads-using-seeddesk-app-file-ops",
+      "doctests-seeddesk-app-file-ops",
+      "py-gate-records",
+      "@app-checks-exercising-seeddesk-app-file-ops",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "clippy-seeddesk-app-file-ops"
+    ]
+  },
+  "bulk_rename.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-ops",
+      "@app-test-builds-using-seeddesk-app-file-ops",
+      "tests-shared-seeddesk-app-file-ops",
+      "@app-payloads-using-seeddesk-app-file-ops",
+      "@app-checks-exercising-seeddesk-app-file-ops",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "clippy-seeddesk-app-file-ops"
+    ]
+  },
+  "deletion.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-ops",
+      "@app-test-builds-using-seeddesk-app-file-ops",
+      "@app-tests-of-seeddesk-app-file-ops",
+      "@app-payloads-using-seeddesk-app-file-ops",
+      "@app-checks-exercising-seeddesk-app-file-ops",
+      "doctests-seeddesk-app-file-ops",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "clippy-seeddesk-app-file-ops"
+    ]
+  },
+  "file_permissions.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-ops",
+      "@app-test-builds-using-seeddesk-app-file-ops",
+      "tests-shared-seeddesk-app-file-ops",
+      "@app-payloads-using-seeddesk-app-file-ops",
+      "@app-checks-exercising-seeddesk-app-file-ops",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "clippy-seeddesk-app-file-ops"
+    ]
+  },
+  "file_properties.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-ops",
+      "@app-test-builds-using-seeddesk-app-file-ops",
+      "@app-tests-of-seeddesk-app-file-ops",
+      "@app-payloads-using-seeddesk-app-file-ops",
+      "@app-checks-exercising-seeddesk-app-file-ops",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "clippy-seeddesk-app-file-ops"
+    ]
+  },
+  "recovery.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-ops",
+      "vm-desktop-sshfs",
+      "@app-test-builds-using-seeddesk-app-file-ops",
+      "@app-tests-of-seeddesk-app-file-ops",
+      "@app-payloads-using-seeddesk-app-file-ops",
+      "doctests-seeddesk-app-file-ops",
+      "py-gate-records",
+      "@app-checks-exercising-seeddesk-app-file-ops",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "clippy-seeddesk-app-file-ops"
+    ]
+  },
+  "trash.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-ops",
+      "vm-desktop-sshfs",
+      "@app-test-builds-using-seeddesk-app-file-ops",
+      "@app-tests-of-seeddesk-app-file-ops",
+      "@app-payloads-using-seeddesk-app-file-ops",
+      "doctests-seeddesk-app-file-ops",
+      "py-gate-records",
+      "@app-checks-exercising-seeddesk-app-file-ops",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "clippy-seeddesk-app-file-ops",
+      "vm-desktop-removable-media"
+    ]
+  },
+  "copy_stage.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-ops",
+      "vm-desktop-sshfs-recovery",
+      "vm-desktop-removable-media",
+      "@app-test-builds-using-seeddesk-app-file-ops",
+      "@app-tests-of-seeddesk-app-file-ops",
+      "@app-payloads-using-seeddesk-app-file-ops",
+      "doctests-seeddesk-app-file-ops",
+      "py-gate-records",
+      "@app-checks-exercising-seeddesk-app-file-ops",
+      "vm-desktop-transfer-devices",
+      "vm-desktop-network-shares",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "clippy-seeddesk-app-file-ops"
+    ]
+  },
+  "copy_stage_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-ops",
+      "@app-tests-of-seeddesk-app-file-ops",
+      "clippy-seeddesk-app-file-ops"
+    ],
+    "flake": true
+  },
+  "copy_security_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-ops",
+      "@app-tests-of-seeddesk-app-file-ops",
+      "clippy-seeddesk-app-file-ops"
+    ],
+    "flake": true
+  },
+  "space_reserve.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-ops",
+      "@app-test-builds-using-seeddesk-app-file-ops",
+      "py-desktop-scenarios",
+      "@app-tests-of-seeddesk-app-file-ops",
+      "@app-payloads-using-seeddesk-app-file-ops",
+      "doctests-seeddesk-app-file-ops",
+      "py-gate-records",
+      "@app-checks-exercising-seeddesk-app-file-ops",
+      "vm-desktop-removable-media",
+      "vm-desktop-transfer-devices",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "clippy-seeddesk-app-file-ops"
+    ]
+  },
+  "file_permissions_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-ops",
+      "@app-tests-of-seeddesk-app-file-ops",
+      "clippy-seeddesk-app-file-ops"
+    ],
+    "flake": true
+  },
+  "trash_storage_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-ops",
+      "@app-tests-of-seeddesk-app-file-ops",
+      "clippy-seeddesk-app-file-ops"
+    ],
+    "flake": true
+  },
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-ops",
+      "@app-test-builds-using-seeddesk-app-file-ops",
+      "py-desktop-scenarios",
+      "@app-tests-of-seeddesk-app-file-ops",
+      "@app-payloads-using-seeddesk-app-file-ops",
+      "doctests-seeddesk-app-file-ops",
+      "py-gate-records",
+      "@app-checks-exercising-seeddesk-app-file-ops",
+      "@app-tests-of-seeddesk-app-network",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "clippy-seeddesk-app-file-ops"
+    ]
+  },
+  "files.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-ops",
+      "@app-test-builds-using-seeddesk-app-file-ops",
+      "@app-tests-of-seeddesk-app-file-ops",
+      "@app-payloads-using-seeddesk-app-file-ops",
+      "doctests-seeddesk-app-file-ops",
+      "py-gate-records",
+      "@app-checks-exercising-seeddesk-app-file-ops",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "clippy-seeddesk-app-file-ops",
+      "vm-desktop-removable-media"
+    ]
+  },
+  "vm_probe.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-ops",
+      "@app-tests-of-seeddesk-app-file-ops",
+      "clippy-seeddesk-app-file-ops",
+      "vm-desktop-removable-media"
+    ],
+    "flake": true
+  }
+}

@@ -1,0 +1,197 @@
+{
+  "form_press.rs": {
+    "jobs": [
+      "fmt-seeddesk-control-ui",
+      "vm-desktop-services",
+      "@app-test-builds-using-seeddesk-control-ui",
+      "@app-tests-of-seeddesk-control-ui",
+      "@app-payloads-using-seeddesk-control-ui",
+      "doctests-seeddesk-control-ui",
+      "py-gate-records",
+      "@app-checks-exercising-seeddesk-control-ui",
+      "theme-ratchet",
+      "clippy-seeddesk-control-ui"
+    ]
+  },
+  "form.rs": {
+    "jobs": [
+      "fmt-seeddesk-control-ui",
+      "vm-desktop-services",
+      "@app-test-builds-using-seeddesk-control-ui",
+      "@app-tests-of-seeddesk-control-ui",
+      "@app-payloads-using-seeddesk-control-ui",
+      "doctests-seeddesk-control-ui",
+      "py-gate-records",
+      "@app-checks-exercising-seeddesk-control-ui",
+      "theme-ratchet",
+      "clippy-seeddesk-control-ui"
+    ]
+  },
+  "inspect.rs": {
+    "jobs": [
+      "fmt-seeddesk-control-ui",
+      "vm-desktop-services",
+      "@app-test-builds-using-seeddesk-control-ui",
+      "@app-tests-of-seeddesk-control-ui",
+      "@app-payloads-using-seeddesk-control-ui",
+      "doctests-seeddesk-control-ui",
+      "py-gate-records",
+      "@app-checks-exercising-seeddesk-control-ui",
+      "clippy-seeddesk-control-ui"
+    ]
+  },
+  "leaving.rs": {
+    "jobs": [
+      "fmt-seeddesk-control-ui",
+      "@app-test-builds-using-seeddesk-control-ui",
+      "@app-tests-of-seeddesk-control-ui",
+      "@app-payloads-using-seeddesk-control-ui",
+      "doctests-seeddesk-control-ui",
+      "py-gate-records",
+      "@app-checks-exercising-seeddesk-control-ui",
+      "clippy-seeddesk-control-ui"
+    ]
+  },
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-control-ui",
+      "vm-desktop-services",
+      "@app-test-builds-using-seeddesk-control-ui",
+      "@app-tests-of-seeddesk-control-ui",
+      "@app-payloads-using-seeddesk-control-ui",
+      "doctests-seeddesk-control-ui",
+      "py-gate-records",
+      "@app-checks-exercising-seeddesk-control-ui",
+      "theme-ratchet",
+      "clippy-seeddesk-control-ui"
+    ]
+  },
+  "paint.rs": {
+    "jobs": [
+      "fmt-seeddesk-control-ui",
+      "vm-desktop-services",
+      "@app-test-builds-using-seeddesk-control-ui",
+      "@app-tests-of-seeddesk-control-ui",
+      "@app-payloads-using-seeddesk-control-ui",
+      "doctests-seeddesk-control-ui",
+      "py-gate-records",
+      "@app-checks-exercising-seeddesk-control-ui",
+      "theme-ratchet",
+      "clippy-seeddesk-control-ui"
+    ]
+  },
+  "picker.rs": {
+    "jobs": [
+      "fmt-seeddesk-control-ui",
+      "@app-test-builds-using-seeddesk-control-ui",
+      "@app-tests-of-seeddesk-control-ui",
+      "@app-payloads-using-seeddesk-control-ui",
+      "doctests-seeddesk-control-ui",
+      "py-gate-records",
+      "@app-checks-exercising-seeddesk-control-ui",
+      "clippy-seeddesk-control-ui"
+    ]
+  },
+  "theme.rs": {
+    "jobs": [
+      "fmt-seeddesk-control-ui",
+      "vm-desktop-services",
+      "@app-test-builds-using-seeddesk-control-ui",
+      "@app-tests-of-seeddesk-control-ui",
+      "@app-payloads-using-seeddesk-control-ui",
+      "doctests-seeddesk-control-ui",
+      "py-gate-records",
+      "@app-checks-exercising-seeddesk-control-ui",
+      "theme-ratchet",
+      "clippy-seeddesk-control-ui"
+    ]
+  },
+  "about.rs": {
+    "jobs": [
+      "fmt-seeddesk-control-ui",
+      "@app-test-builds-using-seeddesk-control-ui",
+      "@app-tests-of-seeddesk-control-ui",
+      "@app-payloads-using-seeddesk-control-ui",
+      "doctests-seeddesk-control-ui",
+      "@app-checks-exercising-seeddesk-control-ui",
+      "clippy-seeddesk-control-ui"
+    ]
+  },
+  "commands.rs": {
+    "jobs": [
+      "fmt-seeddesk-control-ui",
+      "@app-tests-of-seeddesk-control-ui",
+      "@app-test-builds-using-seeddesk-control-ui",
+      "@app-payloads-using-seeddesk-control-ui",
+      "@app-checks-exercising-seeddesk-control-ui",
+      "doctests-seeddesk-control-ui",
+      "clippy-seeddesk-control-ui"
+    ]
+  },
+  "style_gallery.rs": {
+    "jobs": [
+      "fmt-seeddesk-control-ui",
+      "build-rust-shared-seeddesk-control-ui",
+      "tests-shared-seeddesk-control-ui",
+      "clippy-seeddesk-control-ui"
+    ],
+    "flake": true
+  },
+  "localization.rs": {
+    "jobs": [
+      "fmt-seeddesk-control-ui",
+      "@app-tests-of-seeddesk-control-ui",
+      "@app-test-builds-using-seeddesk-control-ui",
+      "@app-payloads-using-seeddesk-control-ui",
+      "@app-checks-exercising-seeddesk-control-ui",
+      "doctests-seeddesk-control-ui",
+      "clippy-seeddesk-control-ui"
+    ]
+  },
+  "form_locale_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-control-ui",
+      "@app-test-builds-using-seeddesk-control-ui",
+      "@app-tests-of-seeddesk-control-ui",
+      "py-gate-records",
+      "clippy-seeddesk-control-ui"
+    ],
+    "flake": true
+  },
+  "form_pointer_assist.rs": {
+    "jobs": [
+      "fmt-seeddesk-control-ui",
+      "vm-desktop-services",
+      "@app-test-builds-using-seeddesk-control-ui",
+      "@app-tests-of-seeddesk-control-ui",
+      "@app-payloads-using-seeddesk-control-ui",
+      "doctests-seeddesk-control-ui",
+      "py-gate-records",
+      "@app-checks-exercising-seeddesk-control-ui",
+      "theme-ratchet",
+      "clippy-seeddesk-control-ui"
+    ]
+  },
+  "dropdown.rs": {
+    "jobs": [
+      "fmt-seeddesk-control-ui",
+      "@app-test-builds-using-seeddesk-control-ui",
+      "@app-tests-of-seeddesk-control-ui",
+      "@app-payloads-using-seeddesk-control-ui",
+      "doctests-seeddesk-control-ui",
+      "py-gate-records",
+      "@app-checks-exercising-seeddesk-control-ui",
+      "clippy-seeddesk-control-ui"
+    ]
+  },
+  "dropdown_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-control-ui",
+      "@app-test-builds-using-seeddesk-control-ui",
+      "@app-tests-of-seeddesk-control-ui",
+      "py-gate-records",
+      "clippy-seeddesk-control-ui"
+    ],
+    "flake": true
+  }
+}

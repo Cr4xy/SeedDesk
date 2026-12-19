@@ -1,0 +1,9 @@
+{
+  "read": "Notification choices apply to this session. Saved settings could not be read. Retry to read them before saving.",
+  "save": "Notification choices apply to this session but could not be saved. Retry to save them.",
+  "capacity": "There is no room to save this notification choice. Reset an unused choice first.",
+  "invalid-request": "Settings sent an invalid notification request. Close and reopen Settings.",
+  "edits-blocked": "Finish the open desktop question or unlock the desktop before changing notification choices.",
+  "missing-source": "That notification source is unavailable. Refresh the list and choose it again.",
+  "settings-only": "Only Settings may read or change notification choices."
+}

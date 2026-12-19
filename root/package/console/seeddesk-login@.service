@@ -1,0 +1,33 @@
+[Unit]
+Description=SeedDesk login on VT9 for %I
+After=systemd-logind.service systemd-user-sessions.service
+
+[Service]
+Type=notify
+NotifyAccess=main
+# systemd starts SeedDesk's services through the system's own env, so
+# SELinux gives them the service domain it gives every program in
+# /usr/bin (unconfined_service_t on Fedora) rather than leaving them in
+# systemd's own; env then runs the installed component in place.
+ExecStart=/usr/bin/env /usr/lib/seeddesk/spawner/seeddesk-spawner --console-login %I
+Environment=LANG=C.UTF-8
+Environment=PATH=/usr/sbin:/usr/bin:/sbin:/bin
+Environment=XDG_SEAT=seat0
+Environment=XDG_VTNR=9
+Environment=XDG_SESSION_TYPE=wayland
+Environment=XDG_SESSION_CLASS=user
+Environment=XDG_SESSION_DESKTOP=SeedDesk
+Environment=XDG_CURRENT_DESKTOP=SeedDesk
+Environment=DESKTOP_SESSION=SeedDesk
+StandardInput=null
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=seeddesk
+KillMode=control-group
+Restart=no
+# The start ends on events: READY=1 once the login's broker is ready, or the
+# opener's exit when its PAM child, supervisor or guard ends. A broker that
+# makes no progress while the machine is free is ended by its supervisor,
+# whose third unready start ends the login.
+TimeoutStartSec=infinity
+TimeoutStopSec=5s

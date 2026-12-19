@@ -1,0 +1,5 @@
+{
+  "unavailable": "Impossible de vérifier l'espace de stockage",
+  "home": "Impossible de vérifier l'espace libre dans votre dossier personnel. SeedDesk réessaiera.",
+  "state": "Impossible de vérifier l'espace libre pour l'état enregistré des applications. SeedDesk réessaiera."
+}

@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "source": "root/saved_builds/activate_v1.py",
+      "path": "usr/lib/seeddesk/root-state-activate",
+      "root": true,
+      "mode": 493,
+      "template": false
+    },
+    {
+      "source": "root/package/saved-builds/org.seeddesk.root-state-activate-v1.policy",
+      "path": "usr/share/polkit-1/actions/org.seeddesk.root-state-activate-v1.policy",
+      "root": true
+    },
+    {
+      "source": "root/saved_builds/cli.py",
+      "path": "usr/lib/seeddesk/seeddesk-saved-build",
+      "root": false,
+      "mode": 493,
+      "template": false
+    }
+  ]
+}

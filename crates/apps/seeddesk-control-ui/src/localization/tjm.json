@@ -1,0 +1,145 @@
+{
+  "en.json": {
+    "jobs": [
+      "@app-tests-of-seeddesk-control-ui",
+      "@app-test-builds-using-seeddesk-control-ui",
+      "@app-payloads-using-seeddesk-control-ui",
+      "@app-checks-exercising-seeddesk-control-ui",
+      "doctests-seeddesk-control-ui",
+      "clippy-seeddesk-control-ui"
+    ]
+  },
+  "de.json": {
+    "jobs": [
+      "@app-tests-of-seeddesk-control-ui",
+      "@app-test-builds-using-seeddesk-control-ui",
+      "@app-payloads-using-seeddesk-control-ui",
+      "@app-checks-exercising-seeddesk-control-ui",
+      "doctests-seeddesk-control-ui",
+      "clippy-seeddesk-control-ui"
+    ]
+  },
+  "fr.json": {
+    "jobs": [
+      "@app-tests-of-seeddesk-control-ui",
+      "@app-test-builds-using-seeddesk-control-ui",
+      "@app-payloads-using-seeddesk-control-ui",
+      "@app-checks-exercising-seeddesk-control-ui",
+      "doctests-seeddesk-control-ui",
+      "clippy-seeddesk-control-ui"
+    ]
+  },
+  "es.json": {
+    "jobs": [
+      "@app-tests-of-seeddesk-control-ui",
+      "@app-test-builds-using-seeddesk-control-ui",
+      "@app-payloads-using-seeddesk-control-ui",
+      "@app-checks-exercising-seeddesk-control-ui",
+      "doctests-seeddesk-control-ui",
+      "clippy-seeddesk-control-ui"
+    ]
+  },
+  "pt_BR.json": {
+    "jobs": [
+      "@app-tests-of-seeddesk-control-ui",
+      "@app-test-builds-using-seeddesk-control-ui",
+      "@app-payloads-using-seeddesk-control-ui",
+      "@app-checks-exercising-seeddesk-control-ui",
+      "doctests-seeddesk-control-ui",
+      "clippy-seeddesk-control-ui"
+    ]
+  },
+  "it.json": {
+    "jobs": [
+      "@app-tests-of-seeddesk-control-ui",
+      "@app-test-builds-using-seeddesk-control-ui",
+      "@app-payloads-using-seeddesk-control-ui",
+      "@app-checks-exercising-seeddesk-control-ui",
+      "doctests-seeddesk-control-ui",
+      "clippy-seeddesk-control-ui"
+    ]
+  },
+  "nl.json": {
+    "jobs": [
+      "@app-tests-of-seeddesk-control-ui",
+      "@app-test-builds-using-seeddesk-control-ui",
+      "@app-payloads-using-seeddesk-control-ui",
+      "@app-checks-exercising-seeddesk-control-ui",
+      "doctests-seeddesk-control-ui",
+      "clippy-seeddesk-control-ui"
+    ]
+  },
+  "pl.json": {
+    "jobs": [
+      "@app-tests-of-seeddesk-control-ui",
+      "@app-test-builds-using-seeddesk-control-ui",
+      "@app-payloads-using-seeddesk-control-ui",
+      "@app-checks-exercising-seeddesk-control-ui",
+      "doctests-seeddesk-control-ui",
+      "clippy-seeddesk-control-ui"
+    ]
+  },
+  "ru.json": {
+    "jobs": [
+      "@app-tests-of-seeddesk-control-ui",
+      "@app-test-builds-using-seeddesk-control-ui",
+      "@app-payloads-using-seeddesk-control-ui",
+      "@app-checks-exercising-seeddesk-control-ui",
+      "doctests-seeddesk-control-ui",
+      "clippy-seeddesk-control-ui"
+    ]
+  },
+  "uk.json": {
+    "jobs": [
+      "@app-tests-of-seeddesk-control-ui",
+      "@app-test-builds-using-seeddesk-control-ui",
+      "@app-payloads-using-seeddesk-control-ui",
+      "@app-checks-exercising-seeddesk-control-ui",
+      "doctests-seeddesk-control-ui",
+      "clippy-seeddesk-control-ui"
+    ]
+  },
+  "tr.json": {
+    "jobs": [
+      "@app-tests-of-seeddesk-control-ui",
+      "@app-test-builds-using-seeddesk-control-ui",
+      "@app-payloads-using-seeddesk-control-ui",
+      "@app-checks-exercising-seeddesk-control-ui",
+      "doctests-seeddesk-control-ui",
+      "clippy-seeddesk-control-ui"
+    ]
+  },
+  "zh_CN.json": {
+    "jobs": [
+      "@app-tests-of-seeddesk-control-ui",
+      "@app-test-builds-using-seeddesk-control-ui",
+      "@app-payloads-using-seeddesk-control-ui",
+      "@app-checks-exercising-seeddesk-control-ui",
+      "doctests-seeddesk-control-ui",
+      "clippy-seeddesk-control-ui"
+    ]
+  },
+  "ko.json": {
+    "jobs": [
+      "@app-tests-of-seeddesk-control-ui",
+      "@app-test-builds-using-seeddesk-control-ui",
+      "@app-payloads-using-seeddesk-control-ui",
+      "@app-checks-exercising-seeddesk-control-ui",
+      "doctests-seeddesk-control-ui",
+      "clippy-seeddesk-control-ui"
+    ]
+  },
+  "ja.json": {
+    "jobs": [
+      "@app-tests-of-seeddesk-control-ui",
+      "@app-test-builds-using-seeddesk-control-ui",
+      "@app-payloads-using-seeddesk-control-ui",
+      "@app-checks-exercising-seeddesk-control-ui",
+      "doctests-seeddesk-control-ui",
+      "clippy-seeddesk-control-ui"
+    ]
+  },
+  "translations.json": {
+    "jobs": []
+  }
+}

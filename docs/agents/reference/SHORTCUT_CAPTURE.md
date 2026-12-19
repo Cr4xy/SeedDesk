@@ -1,0 +1,17 @@
+# Keyboard capture by guest and remote-session clients
+
+- Focused native Wayland apps request ordinary desktop keys (e.g. `Alt+Tab`) via [keyboard-shortcuts-inhibit-v1](https://gitlab.freedesktop.org/wayland/wayland-protocols/-/blob/main/unstable/keyboard-shortcuts-inhibit/keyboard-shortcuts-inhibit-unstable-v1.xml); SeedDesk's private Xwayland translates X grabs via [xwayland-keyboard-grab-v1](https://gitlab.freedesktop.org/wayland/wayland-protocols/-/blob/main/unstable/xwayland-keyboard-grab/xwayland-keyboard-grab-unstable-v1.xml). Both request generation-owned policy; an X grab cannot pin physical focus.
+- Supports the local physical main seat and one mapped, presented, focused toplevel. The inline indicator shows authenticated app identity when known and actual applied state. **Enable** grants locally; **Release** turns it off; `Ctrl+Alt+Esc` toggles capture. Capture waits until held keys release; keyboard-focus controls require held Enter to enable and cancel if the request changes during that hold.
+- Approval belongs to that window and live request while actually focused; another window or replacement request needs new approval, and unmap retires it. Popup/input-method grabs, agent control, lock, authentication, and consent take precedence. Remote/injected input cannot approve or re-enable capture; no allowlist persists.
+- Permanent broker-owned escapes (`Super+W`, `Ctrl+Alt+F1–F12` where seat VT switching is available, `Ctrl+Alt+Shift+E`, and physical capture release) stay available even while the generation is stopped. Lock, hardware, and accessibility handling are generation-owned: available outside capture while a live generation runs, not when stopped. Emulated keys cannot establish local consent or invoke permanent physical escapes.
+
+## Delivery and lifetime
+
+- The broker owns protocol/focus facts and held delivery; generation policy ([capture policy](../../../crates/seeddesk-desktop/src/desktop/keyboard_capture.rs)) owns approval, capturable actions, release, and presentation. Queued decisions retain their exact route/revocation epoch, preventing stale delivery to another window. Overlapping physical keyboards yield one first press/last release; Wayland/X clients supply repeat; injected streams keep separate accounting.
+- **Release** retires earlier approvals, including queued enable gestures; refocus or request replacement cannot restore them. Focus loss, unmap, disconnect, keyboard continuity changes, protection, VT changes, and reload clean up delivered holds; remaining releases wait for fresh presses rather than leaking to another client. Raw XKB and other sources' holds remain intact. Both accepted and rejected reloads preserve protocol objects/windows but require renewed approval.
+- Native `active` follows effective activation; `inactive` covers explicit/policy suspension. Focus loss, unmap, and destruction are implicit and emit no `inactive`. Xwayland has no such events; use the desktop indicator.
+
+## Cost and validation
+
+- Capture has no idle timer, helper, or persistent write. The broker bounds requests to 128 and applies one delivery set. Physical modifier projection adds work only on input transitions; sticky/virtual/remote modifiers do not count as physical consent. These are structural limits, not measured performance.
+- Deterministic Rust and real-protocol `HeadlessSession` tests cover approval, Wayland/X grabs, multiple keyboards, revocation, stopped-generation escape, and reload continuity. Named VM-app interoperability remains unproven.

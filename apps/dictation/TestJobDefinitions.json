@@ -1,0 +1,54 @@
+{
+  "standard_jobs": {
+    "uses": [
+      "seeddesk-atomic-file",
+      "seeddesk-wait",
+      "seeddesk-app-network",
+      "seeddesk-test-seal",
+      "seeddesk-locale",
+      "seeddesk-app-media",
+      "seeddesk-app-services",
+      "seeddesk-app-storage",
+      "seeddesk-filesystem",
+      "seeddesk-host-paths",
+      "seeddesk-private-text",
+      "seeddesk-service-wire",
+      "seeddesk-sound",
+      "seeddesk-tool-sandbox"
+    ],
+    "formatted": [
+      {
+        "suffix": "",
+        "package": "dictation"
+      }
+    ],
+    "unit": [
+      "--all-targets",
+      "-p seeddesk-app-network"
+    ],
+    "tests": [
+      {
+        "suffix": "",
+        "package": "dictation",
+        "target": "bin:dictation"
+      }
+    ],
+    "host_needs": [
+      "locale-library",
+      "wayland-development",
+      "keyboard-development",
+      "native-library-discovery"
+    ]
+  },
+  "groups": {
+    "app-checks-exercising-seeddesk-app-speech": [
+      "tests-app-dictation"
+    ],
+    "app-payloads-using-seeddesk-app-speech": [
+      "build-app-dictation"
+    ],
+    "app-test-builds-using-seeddesk-app-speech": [
+      "build-rust-app-dictation"
+    ]
+  }
+}

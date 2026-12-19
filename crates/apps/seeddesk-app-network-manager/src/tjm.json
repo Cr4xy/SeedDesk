@@ -1,0 +1,342 @@
+{
+  "enterprise_client.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-network-manager",
+      "@app-test-builds-using-seeddesk-app-network-manager",
+      "@app-tests-of-seeddesk-app-network-manager",
+      "@app-payloads-using-seeddesk-app-network-manager",
+      "doctests-seeddesk-app-network-manager",
+      "@app-checks-exercising-seeddesk-app-network-manager",
+      "clippy-seeddesk-app-network-manager"
+    ]
+  },
+  "sharing_client.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-network-manager",
+      "@app-test-builds-using-seeddesk-app-network-manager",
+      "@app-tests-of-seeddesk-app-network-manager",
+      "@app-payloads-using-seeddesk-app-network-manager",
+      "doctests-seeddesk-app-network-manager",
+      "@app-checks-exercising-seeddesk-app-network-manager",
+      "clippy-seeddesk-app-network-manager"
+    ]
+  },
+  "sim_client.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-network-manager",
+      "@app-test-builds-using-seeddesk-app-network-manager",
+      "@app-tests-of-seeddesk-app-network-manager",
+      "@app-payloads-using-seeddesk-app-network-manager",
+      "doctests-seeddesk-app-network-manager",
+      "@app-checks-exercising-seeddesk-app-network-manager",
+      "clippy-seeddesk-app-network-manager"
+    ]
+  },
+  "nm.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-network-manager",
+      "@app-test-builds-using-seeddesk-app-network-manager",
+      "@app-tests-of-seeddesk-app-network-manager",
+      "@app-payloads-using-seeddesk-app-network-manager",
+      "doctests-seeddesk-app-network-manager",
+      "@app-checks-exercising-seeddesk-app-network-manager",
+      "vm-desktop-network",
+      "clippy-seeddesk-app-network-manager"
+    ]
+  },
+  "dbus_util.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-network-manager",
+      "@app-test-builds-using-seeddesk-app-network-manager",
+      "@app-tests-of-seeddesk-app-network-manager",
+      "@app-payloads-using-seeddesk-app-network-manager",
+      "doctests-seeddesk-app-network-manager",
+      "@app-checks-exercising-seeddesk-app-network-manager",
+      "vm-desktop-network",
+      "clippy-seeddesk-app-network-manager"
+    ]
+  },
+  "vpn_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-network-manager",
+      "@app-tests-of-seeddesk-app-network-manager",
+      "clippy-seeddesk-app-network-manager"
+    ],
+    "flake": true
+  },
+  "profile_client.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-network-manager",
+      "@app-test-builds-using-seeddesk-app-network-manager",
+      "@app-tests-of-seeddesk-app-network-manager",
+      "@app-payloads-using-seeddesk-app-network-manager",
+      "doctests-seeddesk-app-network-manager",
+      "@app-checks-exercising-seeddesk-app-network-manager",
+      "vm-desktop-network",
+      "clippy-seeddesk-app-network-manager"
+    ]
+  },
+  "radio.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-network-manager",
+      "@app-test-builds-using-seeddesk-app-network-manager",
+      "@app-tests-of-seeddesk-app-network-manager",
+      "@app-payloads-using-seeddesk-app-network-manager",
+      "doctests-seeddesk-app-network-manager",
+      "@app-checks-exercising-seeddesk-app-network-manager",
+      "clippy-seeddesk-app-network-manager"
+    ]
+  },
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-network-manager",
+      "@app-test-builds-using-seeddesk-app-network-manager",
+      "@app-tests-of-seeddesk-app-network-manager",
+      "@app-payloads-using-seeddesk-app-network-manager",
+      "doctests-seeddesk-app-network-manager",
+      "@app-checks-exercising-seeddesk-app-network-manager",
+      "clippy-seeddesk-app-network-manager"
+    ]
+  },
+  "sim_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-network-manager",
+      "@app-tests-of-seeddesk-app-network-manager",
+      "clippy-seeddesk-app-network-manager"
+    ],
+    "flake": true
+  },
+  "enterprise_custody.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-network-manager",
+      "@app-test-builds-using-seeddesk-app-network-manager",
+      "@app-tests-of-seeddesk-app-network-manager",
+      "@app-payloads-using-seeddesk-app-network-manager",
+      "doctests-seeddesk-app-network-manager",
+      "@app-checks-exercising-seeddesk-app-network-manager",
+      "clippy-seeddesk-app-network-manager"
+    ]
+  },
+  "vpn_client.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-network-manager",
+      "@app-test-builds-using-seeddesk-app-network-manager",
+      "@app-tests-of-seeddesk-app-network-manager",
+      "@app-payloads-using-seeddesk-app-network-manager",
+      "doctests-seeddesk-app-network-manager",
+      "@app-checks-exercising-seeddesk-app-network-manager",
+      "clippy-seeddesk-app-network-manager"
+    ]
+  },
+  "model.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-network-manager",
+      "@app-test-builds-using-seeddesk-app-network-manager",
+      "@app-tests-of-seeddesk-app-network-manager",
+      "@app-payloads-using-seeddesk-app-network-manager",
+      "doctests-seeddesk-app-network-manager",
+      "@app-checks-exercising-seeddesk-app-network-manager",
+      "clippy-seeddesk-app-network-manager"
+    ]
+  },
+  "captive.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-network-manager",
+      "@app-test-builds-using-seeddesk-app-network-manager",
+      "@app-tests-of-seeddesk-app-network-manager",
+      "@app-payloads-using-seeddesk-app-network-manager",
+      "doctests-seeddesk-app-network-manager",
+      "@app-checks-exercising-seeddesk-app-network-manager",
+      "clippy-seeddesk-app-network-manager"
+    ]
+  },
+  "hotspot_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-network-manager",
+      "@app-tests-of-seeddesk-app-network-manager",
+      "clippy-seeddesk-app-network-manager"
+    ],
+    "flake": true
+  },
+  "profile_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-network-manager",
+      "@app-tests-of-seeddesk-app-network-manager",
+      "clippy-seeddesk-app-network-manager"
+    ],
+    "flake": true
+  },
+  "profile_state.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-network-manager",
+      "@app-test-builds-using-seeddesk-app-network-manager",
+      "@app-tests-of-seeddesk-app-network-manager",
+      "@app-payloads-using-seeddesk-app-network-manager",
+      "doctests-seeddesk-app-network-manager",
+      "@app-checks-exercising-seeddesk-app-network-manager",
+      "vm-desktop-network",
+      "clippy-seeddesk-app-network-manager"
+    ]
+  },
+  "sharing_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-network-manager",
+      "@app-tests-of-seeddesk-app-network-manager",
+      "clippy-seeddesk-app-network-manager"
+    ],
+    "flake": true
+  },
+  "fixture.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-network-manager",
+      "@app-tests-of-seeddesk-app-network-manager",
+      "clippy-seeddesk-app-network-manager"
+    ],
+    "flake": true
+  },
+  "host.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-network-manager",
+      "@app-test-builds-using-seeddesk-app-network-manager",
+      "@app-tests-of-seeddesk-app-network-manager",
+      "@app-payloads-using-seeddesk-app-network-manager",
+      "doctests-seeddesk-app-network-manager",
+      "@app-checks-exercising-seeddesk-app-network-manager",
+      "vm-desktop-network",
+      "clippy-seeddesk-app-network-manager"
+    ]
+  },
+  "enterprise.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-network-manager",
+      "@app-test-builds-using-seeddesk-app-network-manager",
+      "@app-tests-of-seeddesk-app-network-manager",
+      "@app-payloads-using-seeddesk-app-network-manager",
+      "doctests-seeddesk-app-network-manager",
+      "@app-checks-exercising-seeddesk-app-network-manager",
+      "clippy-seeddesk-app-network-manager"
+    ]
+  },
+  "configuration.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-network-manager",
+      "@app-test-builds-using-seeddesk-app-network-manager",
+      "@app-tests-of-seeddesk-app-network-manager",
+      "@app-payloads-using-seeddesk-app-network-manager",
+      "doctests-seeddesk-app-network-manager",
+      "@app-checks-exercising-seeddesk-app-network-manager",
+      "vm-desktop-network",
+      "clippy-seeddesk-app-network-manager"
+    ]
+  },
+  "test_support.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-network-manager",
+      "@app-tests-of-seeddesk-app-network-manager",
+      "clippy-seeddesk-app-network-manager"
+    ],
+    "flake": true
+  },
+  "test_harness.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-network-manager",
+      "@app-tests-of-seeddesk-app-network-manager",
+      "clippy-seeddesk-app-network-manager"
+    ],
+    "flake": true
+  },
+  "vpn.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-network-manager",
+      "@app-test-builds-using-seeddesk-app-network-manager",
+      "@app-tests-of-seeddesk-app-network-manager",
+      "@app-payloads-using-seeddesk-app-network-manager",
+      "doctests-seeddesk-app-network-manager",
+      "@app-checks-exercising-seeddesk-app-network-manager",
+      "clippy-seeddesk-app-network-manager"
+    ]
+  },
+  "hotspot.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-network-manager",
+      "@app-test-builds-using-seeddesk-app-network-manager",
+      "@app-tests-of-seeddesk-app-network-manager",
+      "@app-payloads-using-seeddesk-app-network-manager",
+      "doctests-seeddesk-app-network-manager",
+      "@app-checks-exercising-seeddesk-app-network-manager",
+      "clippy-seeddesk-app-network-manager"
+    ]
+  },
+  "radio_client.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-network-manager",
+      "@app-test-builds-using-seeddesk-app-network-manager",
+      "@app-tests-of-seeddesk-app-network-manager",
+      "@app-payloads-using-seeddesk-app-network-manager",
+      "doctests-seeddesk-app-network-manager",
+      "@app-checks-exercising-seeddesk-app-network-manager",
+      "clippy-seeddesk-app-network-manager"
+    ]
+  },
+  "sharing.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-network-manager",
+      "@app-test-builds-using-seeddesk-app-network-manager",
+      "@app-tests-of-seeddesk-app-network-manager",
+      "@app-payloads-using-seeddesk-app-network-manager",
+      "doctests-seeddesk-app-network-manager",
+      "@app-checks-exercising-seeddesk-app-network-manager",
+      "clippy-seeddesk-app-network-manager"
+    ]
+  },
+  "sim.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-network-manager",
+      "@app-test-builds-using-seeddesk-app-network-manager",
+      "@app-tests-of-seeddesk-app-network-manager",
+      "@app-payloads-using-seeddesk-app-network-manager",
+      "doctests-seeddesk-app-network-manager",
+      "@app-checks-exercising-seeddesk-app-network-manager",
+      "clippy-seeddesk-app-network-manager"
+    ]
+  },
+  "traffic.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-network-manager",
+      "@app-test-builds-using-seeddesk-app-network-manager",
+      "@app-tests-of-seeddesk-app-network-manager",
+      "@app-payloads-using-seeddesk-app-network-manager",
+      "doctests-seeddesk-app-network-manager",
+      "@app-checks-exercising-seeddesk-app-network-manager",
+      "clippy-seeddesk-app-network-manager"
+    ]
+  },
+  "radio_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-network-manager",
+      "@app-tests-of-seeddesk-app-network-manager",
+      "clippy-seeddesk-app-network-manager"
+    ],
+    "flake": true
+  },
+  "enterprise_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-network-manager",
+      "@app-tests-of-seeddesk-app-network-manager",
+      "clippy-seeddesk-app-network-manager"
+    ],
+    "flake": true
+  },
+  "client.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-network-manager",
+      "@app-test-builds-using-seeddesk-app-network-manager",
+      "@app-tests-of-seeddesk-app-network-manager",
+      "@app-payloads-using-seeddesk-app-network-manager",
+      "doctests-seeddesk-app-network-manager",
+      "@app-checks-exercising-seeddesk-app-network-manager",
+      "vm-desktop-network",
+      "clippy-seeddesk-app-network-manager"
+    ]
+  }
+}

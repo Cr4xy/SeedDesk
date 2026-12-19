@@ -1,0 +1,235 @@
+{
+  "atlas.rs": {
+    "jobs": [
+      "fmt-seeddesk-render",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ]
+  },
+  "color.rs": {
+    "jobs": [
+      "fmt-seeddesk-render",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ]
+  },
+  "contour_chart.rs": {
+    "jobs": [
+      "fmt-seeddesk-render",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ]
+  },
+  "engine.rs": {
+    "jobs": [
+      "fmt-seeddesk-render",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ]
+  },
+  "gpu_common.rs": {
+    "jobs": [
+      "fmt-seeddesk-render",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ]
+  },
+  "group_layers.rs": {
+    "jobs": [
+      "fmt-seeddesk-render",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ]
+  },
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-render",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ]
+  },
+  "magnetic_field.rs": {
+    "jobs": [
+      "fmt-seeddesk-render",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ]
+  },
+  "optics.rs": {
+    "jobs": [
+      "fmt-seeddesk-render",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ]
+  },
+  "pipeline_builder.rs": {
+    "jobs": [
+      "fmt-seeddesk-render",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ]
+  },
+  "quality.rs": {
+    "jobs": [
+      "fmt-seeddesk-render",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ]
+  },
+  "readability.rs": {
+    "jobs": [
+      "fmt-seeddesk-render",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ]
+  },
+  "shaders.rs": {
+    "jobs": [
+      "fmt-seeddesk-render",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ]
+  },
+  "test_support.rs": {
+    "jobs": [
+      "fmt-seeddesk-render",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ],
+    "flake": true
+  },
+  "theme_readability.rs": {
+    "jobs": [
+      "fmt-seeddesk-render",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ]
+  },
+  "tier0_cpu.rs": {
+    "jobs": [
+      "fmt-seeddesk-render",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ]
+  },
+  "tier1_gles3.rs": {
+    "jobs": [
+      "fmt-seeddesk-render",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ]
+  },
+  "tier2_vulkan.rs": {
+    "jobs": [
+      "fmt-seeddesk-render",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ]
+  },
+  "tier_parity_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-render",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ],
+    "flake": true
+  },
+  "tiles.rs": {
+    "jobs": [
+      "fmt-seeddesk-render",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ]
+  },
+  "wave_field.rs": {
+    "jobs": [
+      "fmt-seeddesk-render",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ]
+  }
+}

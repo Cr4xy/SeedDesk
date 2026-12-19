@@ -1,0 +1,19 @@
+{
+  "proxy-https-cert.der": {
+    "jobs": [
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings-proxy-https",
+      "check-app-settings",
+      "py-vm-harness-runtime"
+    ]
+  },
+  "proxy-https-test-key.der": {
+    "jobs": [
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings-proxy-https",
+      "check-app-settings"
+    ]
+  }
+}

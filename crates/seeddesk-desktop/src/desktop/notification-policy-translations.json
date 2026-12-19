@@ -1,0 +1,110 @@
+{
+  "es": {
+    "capacity": "4253416fa4a439a4",
+    "edits-blocked": "868565d889af0d92",
+    "invalid-request": "661c31eebecaa722",
+    "missing-source": "c8be207b3425e8ba",
+    "read": "859cd85d2bf646d7",
+    "save": "552703d2ba9f9361",
+    "settings-only": "6273d310c3a47f1a"
+  },
+  "fr": {
+    "capacity": "4253416fa4a439a4",
+    "edits-blocked": "868565d889af0d92",
+    "invalid-request": "661c31eebecaa722",
+    "missing-source": "c8be207b3425e8ba",
+    "read": "859cd85d2bf646d7",
+    "save": "552703d2ba9f9361",
+    "settings-only": "6273d310c3a47f1a"
+  },
+  "it": {
+    "capacity": "4253416fa4a439a4",
+    "edits-blocked": "868565d889af0d92",
+    "invalid-request": "661c31eebecaa722",
+    "missing-source": "c8be207b3425e8ba",
+    "read": "859cd85d2bf646d7",
+    "save": "552703d2ba9f9361",
+    "settings-only": "6273d310c3a47f1a"
+  },
+  "ja": {
+    "capacity": "4253416fa4a439a4",
+    "edits-blocked": "868565d889af0d92",
+    "invalid-request": "661c31eebecaa722",
+    "missing-source": "c8be207b3425e8ba",
+    "read": "859cd85d2bf646d7",
+    "save": "552703d2ba9f9361",
+    "settings-only": "6273d310c3a47f1a"
+  },
+  "ko": {
+    "capacity": "4253416fa4a439a4",
+    "edits-blocked": "868565d889af0d92",
+    "invalid-request": "661c31eebecaa722",
+    "missing-source": "c8be207b3425e8ba",
+    "read": "859cd85d2bf646d7",
+    "save": "552703d2ba9f9361",
+    "settings-only": "6273d310c3a47f1a"
+  },
+  "nl": {
+    "capacity": "4253416fa4a439a4",
+    "edits-blocked": "868565d889af0d92",
+    "invalid-request": "661c31eebecaa722",
+    "missing-source": "c8be207b3425e8ba",
+    "read": "859cd85d2bf646d7",
+    "save": "552703d2ba9f9361",
+    "settings-only": "6273d310c3a47f1a"
+  },
+  "pl": {
+    "capacity": "4253416fa4a439a4",
+    "edits-blocked": "868565d889af0d92",
+    "invalid-request": "661c31eebecaa722",
+    "missing-source": "c8be207b3425e8ba",
+    "read": "859cd85d2bf646d7",
+    "save": "552703d2ba9f9361",
+    "settings-only": "6273d310c3a47f1a"
+  },
+  "pt_BR": {
+    "capacity": "4253416fa4a439a4",
+    "edits-blocked": "868565d889af0d92",
+    "invalid-request": "661c31eebecaa722",
+    "missing-source": "c8be207b3425e8ba",
+    "read": "859cd85d2bf646d7",
+    "save": "552703d2ba9f9361",
+    "settings-only": "6273d310c3a47f1a"
+  },
+  "ru": {
+    "capacity": "4253416fa4a439a4",
+    "edits-blocked": "868565d889af0d92",
+    "invalid-request": "661c31eebecaa722",
+    "missing-source": "c8be207b3425e8ba",
+    "read": "859cd85d2bf646d7",
+    "save": "552703d2ba9f9361",
+    "settings-only": "6273d310c3a47f1a"
+  },
+  "tr": {
+    "capacity": "4253416fa4a439a4",
+    "edits-blocked": "868565d889af0d92",
+    "invalid-request": "661c31eebecaa722",
+    "missing-source": "c8be207b3425e8ba",
+    "read": "859cd85d2bf646d7",
+    "save": "552703d2ba9f9361",
+    "settings-only": "6273d310c3a47f1a"
+  },
+  "uk": {
+    "capacity": "4253416fa4a439a4",
+    "edits-blocked": "868565d889af0d92",
+    "invalid-request": "661c31eebecaa722",
+    "missing-source": "c8be207b3425e8ba",
+    "read": "859cd85d2bf646d7",
+    "save": "552703d2ba9f9361",
+    "settings-only": "6273d310c3a47f1a"
+  },
+  "zh_CN": {
+    "capacity": "4253416fa4a439a4",
+    "edits-blocked": "868565d889af0d92",
+    "invalid-request": "661c31eebecaa722",
+    "missing-source": "c8be207b3425e8ba",
+    "read": "859cd85d2bf646d7",
+    "save": "552703d2ba9f9361",
+    "settings-only": "6273d310c3a47f1a"
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "Don't allow this time": "Deze keer niet toestaan",
+  "Always block": "Altijd blokkeren",
+  "Allow this time and enable login startup": "Deze keer toestaan en starten bij aanmelden inschakelen",
+  "Always allow and enable login startup": "Altijd toestaan en starten bij aanmelden inschakelen",
+  "Allow this time": "Deze keer toestaan",
+  "Always allow": "Altijd toestaan",
+  "Keep as it is": "Laten zoals het is",
+  "Start a separate instance at next login": "Bij de volgende aanmelding een aparte instantie starten",
+  "Confirm change": "Wijziging bevestigen",
+  "This app wants to keep working in the background.": "Deze app wil op de achtergrond blijven werken.",
+  "Reason given by the app:": "Reden opgegeven door de app:",
+  "Allowing also enables this app to start at login.": "Toestaan zorgt er ook voor dat deze app start bij het aanmelden.",
+  "Login startup is unavailable for this request and will not be enabled. Background access can be allowed independently.": "Starten bij aanmelden is voor dit verzoek niet beschikbaar en wordt niet ingeschakeld. Achtergrondtoegang kan los daarvan worden toegestaan.",
+  "This change will disable this app's existing login startup.": "Deze wijziging schakelt het bestaande starten bij aanmelden van deze app uit.",
+  "No change requested.": "Geen wijziging gevraagd.",
+  "Block background access and disable this app's login startup?": "Achtergrondtoegang blokkeren en starten bij aanmelden voor deze app uitschakelen?",
+  "Forget the remembered background choice and remove this app's login startup?": "De onthouden achtergrondkeuze vergeten en starten bij aanmelden voor deze app verwijderen?",
+  "Remove this app's login startup?": "Starten bij aanmelden voor deze app verwijderen?",
+  "Disable this app's login startup?": "Starten bij aanmelden voor deze app uitschakelen?",
+  "Start a separate instance at next login. This may start another copy even when a running instance cannot be detected.": "Bij de volgende aanmelding een aparte instantie starten. Hierdoor kan nog een exemplaar starten, ook als een actieve instantie niet kan worden gedetecteerd.",
+  "Scroll up": "Omhoog scrollen",
+  "Scroll down": "Omlaag scrollen",
+  "Allow background activity?": "Achtergrondactiviteit toestaan?",
+  "Change background access?": "Achtergrondtoegang wijzigen?",
+  "Background request": "Achtergrondverzoek",
+  "Background permission is cooperative. Revoking it does not stop or freeze an unrestricted app.": "Achtergrondtoestemming werkt alleen als de app meewerkt. Intrekken stopt of bevriest een onbeperkte app niet.",
+  "waiting": {
+    "one": "Nog {count} achtergrondverzoek wacht",
+    "other": "Nog {count} achtergrondverzoeken wachten"
+  }
+}

@@ -1,0 +1,70 @@
+{
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-seeddesk-app-ui",
+      "@app-test-builds-using-seeddesk-app-ui",
+      "app-catalog",
+      "py-apps-catalog",
+      "py-gate-lanes",
+      "py-test-job-coverage",
+      "@app-tests-of-seeddesk-app-ui",
+      "@app-payloads-using-seeddesk-app-ui",
+      "doctests-seeddesk-app-ui",
+      "tests-root-actual-clients",
+      "@app-checks-exercising-seeddesk-app-ui",
+      "@app-lockfiles-using-seeddesk-app-ui",
+      "osv-shared-seeddesk-app-commons",
+      "osv-shared-seeddesk-app-network",
+      "osv-shared-seeddesk-app-ui",
+      "osv-shared-seeddesk-app-toolkit",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-app-ui"
+    ]
+  },
+  "build.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-ui",
+      "@app-test-builds-using-seeddesk-app-ui",
+      "@app-payloads-using-seeddesk-app-ui",
+      "doctests-seeddesk-app-ui",
+      "py-gate-records",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-app-ui"
+    ]
+  },
+  "seeddesk-widget-inspector-v1.xml": {
+    "jobs": [
+      "@app-test-builds-using-seeddesk-app-ui",
+      "@app-payloads-using-seeddesk-app-ui",
+      "doctests-seeddesk-app-ui",
+      "app-catalog",
+      "py-apps-catalog",
+      "py-gate-lanes",
+      "tests-root-actual-clients",
+      "vm-desktop-services",
+      "vm-desktop-sshfs",
+      "vm-desktop-appearance",
+      "vm-desktop-autostart",
+      "vm-desktop-removable-media",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-window-control",
+      "vm-mutator-window-control-toolkits",
+      "vm-mutator-conversation-chain",
+      "vm-mutator-interactive-exchange",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-app-ui"
+    ]
+  },
+  "Cargo.lock": {
+    "jobs": [
+      "build-rust-shared-seeddesk-app-ui",
+      "tests-shared-seeddesk-app-ui",
+      "osv-shared-seeddesk-app-ui",
+      "py-apps-catalog",
+      "clippy-seeddesk-app-ui"
+    ]
+  }
+}

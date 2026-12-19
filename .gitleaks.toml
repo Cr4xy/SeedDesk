@@ -1,0 +1,36 @@
+# Settings for gitleaks (https://github.com/gitleaks/gitleaks), for anyone who
+# scans this repository for leaked secrets. SeedDesk's own gate refuses
+# real-shaped credentials with scripts/forbidden_text_check.py; this file only
+# keeps gitleaks' default rules from reporting material that is plainly not a
+# secret.
+
+title = "SeedDesk"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Translation catalogs and test fixtures, which hold words like 'password' and made-up keys, never real secrets"
+paths = [
+  '''(^|/)(catalogs|locales|localization|[a-z_]+_locales?)/[^/]+\.json$''',
+  '''(^|/)[^/]+[-.](de|en|es|fr|it|ja|ko|nl|pl|pt_BR|ru|tr|uk|zh_CN|translations)\.json$''',
+  # Test installations and their fixtures, whose accounts and passwords exist
+  # only inside throwaway virtual machines and test sandboxes.
+  '''^tools/fresh-install/''',
+  '''^tests/vm/vm_acceptance/''',
+  '''^root/tests/''',
+  # The made-up private key of the Settings proxy test's certificate.
+  '''^apps/settings/fixtures/proxy-https-test-key\.der$''',
+]
+# Made-up values in tests, a model's name and the public fingerprints of
+# release signing keys. Each pattern matches the whole value.
+regexes = [
+  '''^(0123456789abcdef){1,2}$''',
+  '''^(fedcba9876543210){2}$''',
+  '''^(fixture-secret|isolated-passphrase|removable-passphrase)-[0-9]+$''',
+  '''^sk-secret-foreign-99$''',
+  '''^desk-activation-1$''',
+  '''^claude-mythos52$''',
+  '''^4A193C06D35E7C670FA4EF0BA2FB9E081F2D130E$''',
+  '''^2F7DBCAD5B30E668BBD516C1CFDF148828C642A7$''',
+]

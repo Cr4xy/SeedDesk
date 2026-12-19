@@ -1,0 +1,26 @@
+#!/bin/sh
+set -eu
+if [ "$1" = configure ]; then
+    # The user manager discovers available controllers at process startup.
+    # Record the old view before reloading PID 1 makes io.stat appear.
+    seeddesk_manager=/sys/fs/cgroup/user.slice/user-__DESKTOP_UID__.slice/user@__DESKTOP_UID__.service
+    seeddesk_refresh_io=no
+    if [ -e /sys/fs/cgroup/io.stat ] && [ -e "$seeddesk_manager/cgroup.controllers" ] && [ ! -e "$seeddesk_manager/io.stat" ]; then
+        seeddesk_refresh_io=yes
+    fi
+    # Package removal masks the console login template at runtime; a
+    # configured package lifts that mask, and the reload below applies it.
+    systemctl unmask --runtime --no-reload seeddesk-login@.service || echo 'SeedDesk warning: new SeedDesk console logins stay switched off until the computer restarts; run sudo systemctl unmask --runtime seeddesk-login@.service.' >&2
+    systemctl daemon-reload || echo 'SeedDesk warning: systemd could not reload the host settings unit; check it after boot.' >&2
+    if [ "$seeddesk_refresh_io" = yes ] && [ -e "$seeddesk_manager/cgroup.controllers" ]; then
+        # Run as the selected account. Accounting on this temporary sibling
+        # makes I/O available before the manager rediscovers its controllers.
+        # Reexecution preserves running services and the manager's sockets.
+        systemd-run --quiet --wait --collect --unit=seeddesk-refresh-user-io.service --slice=user-__DESKTOP_UID__.slice \
+            --property=IOAccounting=yes --property=RuntimeMaxSec=30s --uid=__DESKTOP_UID__ --setenv=XDG_RUNTIME_DIR=/run/user/__DESKTOP_UID__ \
+            /usr/bin/systemctl --user daemon-reexec || echo 'SeedDesk warning: disk priority for running user services could not be refreshed. It will be available when the user manager next starts.' >&2
+    fi
+    udevadm control --reload-rules || echo 'SeedDesk warning: udev could not reload the NVMe rule; check it after boot.' >&2
+    /usr/lib/systemd/systemd-sysctl /usr/lib/sysctl.d/60-seeddesk-host-install.conf || echo 'SeedDesk warning: disk-wait accounting could not be configured; check it after boot.' >&2
+    systemctl restart seeddesk-host-kernel-settings.service || echo 'SeedDesk warning: host kernel settings could not be applied; run sudo systemctl restart seeddesk-host-kernel-settings.service after boot.' >&2
+fi

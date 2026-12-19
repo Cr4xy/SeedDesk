@@ -1,0 +1,219 @@
+{
+  "LICENSE-Apache-2.0.txt": {
+    "jobs": [
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "LICENSE-Codicons.txt": {
+    "jobs": [
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "LICENSE-Devicons.txt": {
+    "jobs": [
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "LICENSE-Font-Awesome-7.3.1.txt": {
+    "jobs": [
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "LICENSE-Font-Awesome-Extension.txt": {
+    "jobs": [
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "LICENSE-Font-Awesome.txt": {
+    "jobs": [
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "LICENSE-Font-Logos.txt": {
+    "jobs": [
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "LICENSE-Hack.txt": {
+    "jobs": [
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "LICENSE-IEC-Power-Symbols.txt": {
+    "jobs": [
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "LICENSE-JetBrainsMono.txt": {
+    "jobs": [
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "LICENSE-Material-Design.txt": {
+    "jobs": [
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "LICENSE-Nerd-Fonts.txt": {
+    "jobs": [
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "LICENSE-Octicons.txt": {
+    "jobs": [
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "LICENSE-Pomicons.txt": {
+    "jobs": [
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "LICENSE-Powerline-Extra.txt": {
+    "jobs": [
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "LICENSE-Powerline-Symbols.txt": {
+    "jobs": [
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "LICENSE-Seti.txt": {
+    "jobs": [
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "LICENSE-Weather-Icons.txt": {
+    "jobs": [
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "README-Codicons-Nerd-Fonts.md": {
+    "jobs": [
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "README-Codicons-upstream.md": {
+    "jobs": [
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "README-Devicons-legacy.md": {
+    "jobs": [
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "README-Devicons.md": {
+    "jobs": [
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "README-Font-Awesome-Extension.md": {
+    "jobs": [
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "README-Font-Awesome.md": {
+    "jobs": [
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "README-JetBrainsMono.md": {
+    "jobs": [
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "README-Material-Design.md": {
+    "jobs": [
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "README-Pomicons.md": {
+    "jobs": [
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "README-Powerline-Extra.md": {
+    "jobs": [
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "README-Powerline-Symbols.md": {
+    "jobs": [
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "README-Weather-Icons.md": {
+    "jobs": [
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "README-glyphs.md": {
+    "jobs": [
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  }
+}

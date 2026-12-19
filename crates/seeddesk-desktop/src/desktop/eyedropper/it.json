@@ -1,0 +1,17 @@
+{
+  "title": "Scegli un colore dello schermo",
+  "begin": "Scegli colore",
+  "confirm": "Usa colore",
+  "cancel": "Annulla",
+  "question.intro": "Questa app vuole leggere un colore dallo schermo.",
+  "question.freeze": "Scegli colore blocca l'immagine dello schermo. Non viene ancora condiviso nulla.",
+  "question.confirm": "Confermando un pixel se ne condivide solo il colore. Esc annulla.",
+  "selecting.point": "Spostare il puntatore per selezionare un pixel dello schermo bloccato.",
+  "selecting.keys": "I tasti freccia spostano di un pixel. Tab / Shift+Tab cambiano schermo.",
+  "selecting.confirm": "Fare clic su un pixel, Usa colore o Enter per condividerlo. Esc annulla.",
+  "requester.identified": "Richiesto da",
+  "requester.unidentified": "SeedDesk non può identificare il programma che ha fatto la richiesta.",
+  "target.coordinates": "{output}: {x}, {y}",
+  "target.none": "Puntare un pixel dello schermo per selezionarlo.",
+  "question.status": "È possibile annullare senza condividere alcun colore."
+}

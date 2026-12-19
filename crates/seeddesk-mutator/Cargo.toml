@@ -1,0 +1,133 @@
+# The Mutator is a bundled application: a preview publishes it beside the
+# desktop generation, and nothing a preview leaves standing is built from it.
+# Giving it its own package states that boundary in the build graph rather than
+# only in the preview closure — the broker and the privileged controller live
+# in the root package and the merge-manager daemon in a package of its own
+# built from it, while the independently replaceable desktop package must not
+# reach this one either. No edge runs from any of them to here.
+#
+# `tests/vm/test_mutator_package.py` proves that direction on the complete
+# gate. Cargo refuses an ordinary dependency cycle, but a dev-dependency cycle
+# is legal, so the rule is not guaranteed by the resolver alone.
+[package]
+name = "seeddesk-mutator"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+build = "build.rs"
+
+[[bin]]
+name = "seeddesk-mutator"
+path = "src/main.rs"
+required-features = ["mutator"]
+
+# VM-only helper installed exclusively into disposable VM guest images as
+# `/opt/seeddesk/seeddesk-mutator-seed`. It writes a valid retained Mutator chat
+# through the real backend store and transcript recorder so production
+# `seeddesk-mutator` / `mutator-cli` never ship a transcript-seeding command.
+[[bin]]
+name = "seeddesk_vm_mutator_seed"
+path = "src/vm_chat_seed_bin.rs"
+required-features = ["mutator"]
+test = false
+
+[features]
+default = ["mutator"]
+# The client halves of SeedDesk's own Wayland extensions are generated in
+# `crates/seeddesk-protocol-clients`, so asking for that crate here is the one
+# edge that carries them. Keeping the binary behind a feature of the same name
+# preserves what a `--no-default-features` build means: no client toolkit, no
+# generated client bindings, and no Mutator binary to build.
+mutator = [
+    "dep:seeddesk-client-input",
+    "dep:seeddesk-mutator-backend",
+    "dep:seeddesk-mutator-locale",
+    "dep:seeddesk-mutator-paint",
+    "dep:seeddesk-mutator-test-jobs",
+    "dep:seeddesk-protocol-clients",
+    "dep:smithay-client-toolkit",
+    "dep:wayland-client",
+]
+# This window's own injected failures. Deliberately not an edge to the root
+# crate's feature of the same name: that one instruments the broker and the
+# controller, neither of which the Mutator links. The gate's fault build for
+# this package is `--all-features` over this package alone, so it enables this
+# feature and leaves the root crate with exactly what the dependency below
+# asks for.
+fault-injection = ["seeddesk-mutator-backend?/fault-injection"]
+
+[dependencies]
+# The Asset Repositories configuration the guardian keeps a clone for each repository
+# of, and the status, locks and holds of those clones, shared with Settings.
+seeddesk-asset-repositories = { path = "../seeddesk-asset-repositories" }
+# Captured touch contacts, shared without an edge to app-only UI or the shell.
+seeddesk-client-input = { path = "../seeddesk-client-input", optional = true }
+seeddesk-atomic-file = { path = "../seeddesk-atomic-file" }
+seeddesk-wait = { path = "../seeddesk-wait" }
+anyhow = "1.0"
+libc = "0.2"
+# The frame-stall reporter of the Mutator's window and tray (`stalls`).
+seeddesk-stall-client = { path = "../seeddesk-stall-client" }
+# The code every SeedDesk program shares. The root package, whose `native`
+# feature holds the compositor, Smithay and the DRM, session and input
+# backends of the desktop this window talks to over a socket, is no
+# dependency of this one in any table: `tests/vm/test_mutator_package.py`
+# proves it.
+seeddesk-core = { path = "../seeddesk-core" }
+# The desktop contract key this build carries.
+seeddesk-desktop-contract = { path = "../seeddesk-desktop-contract" }
+seeddesk-mutator-backend = { path = "../seeddesk-mutator-backend", optional = true }
+seeddesk-mutator-locale = { path = "../seeddesk-mutator-locale", optional = true }
+seeddesk-mutator-paint = { path = "../seeddesk-mutator-paint", optional = true }
+seeddesk-mutator-test-jobs = { path = "../seeddesk-mutator-test-jobs", optional = true }
+seeddesk-protocol-clients = { path = "../seeddesk-protocol-clients", optional = true }
+# What only this window and the merge-manager daemon use: chat ranges, the
+# stable-boundary walk, the gate's records, the merge manager's protocol,
+# provider accounts and the chat and repair models.
+seeddesk-workflow = { path = "../seeddesk-workflow" }
+seeddesk-ui = { path = "../seeddesk-ui" }
+# The core's D-Bus connection as the accessibility engine's transport.
+seeddesk-accessibility-bus = { path = "../seeddesk-accessibility-bus" }
+seeddesk-locale = { path = "../seeddesk-locale" }
+serde = { version = "1.0", features = ["derive"] }
+# `float_roundtrip` for the same reason the root crate asks for it: a protocol
+# message and a usage snapshot must read back the numbers their sender wrote.
+serde_json = { version = "1.0", features = ["float_roundtrip", "raw_value"] }
+sha2 = "0.11"
+smithay-client-toolkit = { version = "=0.21.1", optional = true }
+# Private readiness IPC and captured startup errors for the flake supervisor.
+tempfile = "3.20"
+uuid = { version = "1.17", features = ["v4"] }
+wayland-client = { version = "=0.31.15", optional = true, features = ["system"] }
+raw-window-handle = "=0.6.2"
+
+[dev-dependencies]
+seeddesk-atomic-file = { path = "../seeddesk-atomic-file", features = ["test-support"] }
+# The tests run the window, its chat hosts and its guardian on the headless
+# harness's mocked clock (`seeddesk_core::clock::harness`), and meet the seeded
+# lock contention a test run hands them
+# (`seeddesk_core::lock_diagnostics::contention`), both of which only a test
+# build of the core carries.
+seeddesk-core = { path = "../seeddesk-core", features = ["harness-clock", "lock-contention"] }
+# Seals every headless window test off from the host (frontend/headless.rs).
+seeddesk-test-seal = { path = "../seeddesk-test-seal" }
+# The measurement support of the ignored workload tests (scripts/performance.py).
+seeddesk-performance-support = { path = "../seeddesk-performance-support" }
+# The footage recorder's clock, which the window's footage role takes its
+# time from (frontend/headless/footage.rs). Only the test build selects it.
+seeddesk-protocol-clients = { path = "../seeddesk-protocol-clients", features = ["footage"] }
+# Test-support hooks for Mutator rendering and Test Jobs fixtures.
+seeddesk-mutator-backend = { path = "../seeddesk-mutator-backend", features = ["test-support"] }
+seeddesk-mutator-paint = { path = "../seeddesk-mutator-paint", features = ["test-support"] }
+seeddesk-mutator-test-jobs = { path = "../seeddesk-mutator-test-jobs", features = ["test-support"] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"

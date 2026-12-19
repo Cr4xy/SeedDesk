@@ -1,0 +1,43 @@
+# Mutator rendering, skins, theme, markdown, generic text shaping and GPU core.
+# Independent of Wayland/SCTK and fault-injection so frontend/host/gate edits
+# reuse its compiled outputs from the compiler cache.
+[package]
+name = "seeddesk-mutator-paint"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[features]
+default = []
+# Explicit test hooks (`skins::asked`, `gpu::test_readback`, `test_support`)
+# compiled only for downstream Mutator tests.
+test-support = []
+
+[dependencies]
+anyhow = "1.0"
+bytemuck = { version = "=1.25.2", features = ["derive"] }
+libc = "0.2"
+pollster = "=1.0.2"
+raw-window-handle = "=0.6.2"
+seeddesk-core = { path = "../seeddesk-core" }
+seeddesk-gpu = { path = "../seeddesk-gpu" }
+seeddesk-locale = { path = "../seeddesk-locale" }
+seeddesk-ui = { path = "../seeddesk-ui" }
+seeddesk-wait = { path = "../seeddesk-wait" }
+wgpu = { version = "=30.0.2", default-features = false, features = ["std", "vulkan", "wgsl"] }
+
+[dev-dependencies]
+naga = { version = "=30.0.2", features = ["wgsl-in"] }
+seeddesk-core = { path = "../seeddesk-core", features = ["harness-clock", "lock-contention"] }
+seeddesk-test-seal = { path = "../seeddesk-test-seal" }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"

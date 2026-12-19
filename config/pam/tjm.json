@@ -1,0 +1,119 @@
+{
+  "seeddesk-unlock-arch": {
+    "jobs": [
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk",
+      "tests-root-nd-lib-seeddesk",
+      "tests-core"
+    ]
+  },
+  "seeddesk-unlock": {
+    "jobs": [
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk",
+      "tests-root-nd-lib-seeddesk",
+      "tests-core"
+    ]
+  },
+  "seeddesk-unlock-fedora": {
+    "jobs": [
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk",
+      "tests-root-nd-lib-seeddesk",
+      "tests-core"
+    ]
+  },
+  "seeddesk-unlock-fingerprint": {
+    "jobs": [
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk",
+      "tests-root-nd-lib-seeddesk",
+      "tests-core"
+    ]
+  },
+  "seeddesk-unlock-fingerprint-arch": {
+    "jobs": [
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk",
+      "tests-root-nd-lib-seeddesk",
+      "tests-core"
+    ]
+  },
+  "seeddesk-unlock-fingerprint-fedora": {
+    "jobs": [
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk",
+      "tests-root-nd-lib-seeddesk",
+      "tests-core"
+    ]
+  },
+  "seeddesk-unlock-security-key": {
+    "jobs": [
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk",
+      "tests-root-nd-lib-seeddesk",
+      "tests-core"
+    ]
+  },
+  "seeddesk-unlock-security-key-arch": {
+    "jobs": [
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk",
+      "tests-root-nd-lib-seeddesk",
+      "tests-core"
+    ]
+  },
+  "seeddesk-unlock-security-key-fedora": {
+    "jobs": [
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk",
+      "tests-root-nd-lib-seeddesk",
+      "tests-core"
+    ]
+  }
+}

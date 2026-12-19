@@ -1,0 +1,50 @@
+[package]
+name = "seeddesk-root-controller"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+build = "controller/build.rs"
+
+[workspace]
+members = ["support/atomic-file", "support/wait", "support/spawner-interface", "support/lock-diagnostics", "spawner", "census"]
+resolver = "2"
+
+[[bin]]
+name = "seeddeskctl-root"
+path = "controller/main.rs"
+
+[lib]
+path = "controller/lib.rs"
+
+[dependencies]
+anyhow = "1.0"
+clap = { version = "4.5", features = ["derive"] }
+libc = "0.2"
+rustix = { version = "=1.1.6", features = ["fs", "process", "thread"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
+sha2 = "0.11"
+uuid = { version = "1.17", features = ["v4"] }
+seeddesk-root-atomic-file = { path = "support/atomic-file" }
+seeddesk-root-wait = { path = "support/wait" }
+# The framing and launch mode record the spawner reads and speaks too.
+seeddesk-root-spawner-interface = { path = "support/spawner-interface" }
+# Typed lock acquisitions and their published advisory records.
+seeddesk-root-lock-diagnostics = { path = "support/lock-diagnostics" }
+
+[dev-dependencies]
+tempfile = "3.20"
+
+[build-dependencies]
+anyhow = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
+seeddesk-root-atomic-file = { path = "support/atomic-file" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 16
+strip = true

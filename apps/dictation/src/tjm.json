@@ -1,0 +1,32 @@
+{
+  "main.rs": {
+    "jobs": [
+      "fmt-app-dictation",
+      "build-rust-app-dictation",
+      "clippy-app-dictation",
+      "tests-app-dictation",
+      "build-app-dictation",
+      "check-app-dictation"
+    ]
+  },
+  "pipeline.rs": {
+    "jobs": [
+      "fmt-app-dictation",
+      "build-rust-app-dictation",
+      "clippy-app-dictation",
+      "tests-app-dictation",
+      "build-app-dictation",
+      "check-app-dictation"
+    ]
+  },
+  "protocol.rs": {
+    "jobs": [
+      "fmt-app-dictation",
+      "build-rust-app-dictation",
+      "clippy-app-dictation",
+      "tests-app-dictation",
+      "build-app-dictation",
+      "check-app-dictation"
+    ]
+  }
+}

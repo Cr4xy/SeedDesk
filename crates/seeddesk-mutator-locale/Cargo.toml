@@ -1,0 +1,25 @@
+# Owned localization catalogs, notices and progress labels for the Mutator.
+# Kept separate from `seeddesk-mutator-paint` so UI copy updates do not
+# invalidate the rendering/markdown/GPU library cache.
+[package]
+name = "seeddesk-mutator-locale"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[dependencies]
+libc = "0.2"
+seeddesk-core = { path = "../seeddesk-core" }
+seeddesk-locale = { path = "../seeddesk-locale" }
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"

@@ -1,0 +1,42 @@
+# The Asset Repositories configuration and the clones kept for it, for everything that
+# reads or changes them.
+#
+# A person lists Git repositories of apps on the Asset Repositories page of Settings;
+# the Mutator keeps one clone of each; later, chats, installs and landings use
+# those clones. All of them have to agree on where the configuration and the
+# clones are, what the files say, which locks guard them and how a clone is
+# kept from being retired while something still uses it, so that knowledge
+# lives here once. It depends on nothing of SeedDesk's but the atomic writer
+# and the approvals format, which is what lets an app's own workspace and the
+# root workspace both reach it.
+[package]
+name = "seeddesk-asset-repositories"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+publish = false
+
+[dependencies]
+libc = "0.2"
+seeddesk-atomic-file = { path = "../seeddesk-atomic-file" }
+# The approvals record's format, the capability types it is written in and the
+# comparison with it, which the broker shares; re-exported whole.
+seeddesk-asset-approvals = { path = "../seeddesk-asset-approvals" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+toml = { version = "=1.2.1+spec-1.1.0", default-features = false, features = ["parse", "serde"] }
+
+[features]
+# The in-memory user application layer (`fake_layer`) the tests of every
+# crate that reaches the layer share.
+test-support = []
+
+[dev-dependencies]
+tempfile = "3.20"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

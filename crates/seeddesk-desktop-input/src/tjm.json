@@ -1,0 +1,77 @@
+{
+  "dwell_policy.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop-input",
+      "clippy-seeddesk-desktop-input",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-desktop-input",
+      "tests-root-headless-session",
+      "theme-ratchet"
+    ]
+  },
+  "dwell_policy_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop-input",
+      "clippy-seeddesk-desktop-input",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "tests-desktop-lib-seeddesk-desktop-input",
+      "build-runtime-desktop",
+      "tests-root-headless-session",
+      "theme-ratchet"
+    ],
+    "flake": true
+  },
+  "global_shortcuts.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop-input",
+      "clippy-seeddesk-desktop-input",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-desktop-input",
+      "vm-desktop-application-shortcuts",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "theme-ratchet"
+    ]
+  },
+  "keyboard_capture.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop-input",
+      "clippy-seeddesk-desktop-input",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-desktop-input"
+    ]
+  },
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop-input",
+      "clippy-seeddesk-desktop-input",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-desktop-input"
+    ]
+  }
+}

@@ -1,0 +1,82 @@
+{
+  "cases": [
+    {
+      "id": "hardware-inspector.compact-frame",
+      "package": "app:hardware-inspector",
+      "test": "performance::compact_frame",
+      "component": "app:hardware-inspector",
+      "units": "device pixels; render scale is floor(sqrt(workload scale)), 1/4/16 = 100/200/400%",
+      "description": "Paint a warmed synthetic device report at 960x508 logical pixels, alternating hovered controls",
+      "sources": [
+        "src/paint.rs",
+        "src/performance.rs"
+      ],
+      "shared_sources": {
+        "seeddesk-app-drawing": [
+          "src/canvas.rs",
+          "src/text.rs"
+        ]
+      },
+      "tags": [
+        "hardware-inspector",
+        "drawing",
+        "raster",
+        "frame-stalls",
+        "hover",
+        "fill"
+      ]
+    },
+    {
+      "id": "hardware-inspector.large-frame",
+      "package": "app:hardware-inspector",
+      "test": "performance::large_frame",
+      "component": "app:hardware-inspector",
+      "units": "device pixels; render scale is floor(sqrt(workload scale)), 1/4/16 = 100/200/400%",
+      "description": "Paint a warmed synthetic device report at 1920x1016 logical pixels, alternating hovered controls",
+      "sources": [
+        "src/paint.rs",
+        "src/performance.rs"
+      ],
+      "shared_sources": {
+        "seeddesk-app-drawing": [
+          "src/canvas.rs",
+          "src/text.rs"
+        ]
+      },
+      "tags": [
+        "hardware-inspector",
+        "drawing",
+        "raster",
+        "frame-stalls",
+        "hover",
+        "fill"
+      ]
+    },
+    {
+      "id": "hardware-inspector.fill",
+      "package": "app:hardware-inspector",
+      "test": "performance::fill",
+      "component": "app:hardware-inspector",
+      "units": "device pixels; render scale is floor(sqrt(workload scale)), 1/4/16 = 100/200/400%",
+      "description": "Fill a clipped 1920x1016 rectangle using the production canvas",
+      "sources": [
+        "src/paint.rs",
+        "src/performance.rs"
+      ],
+      "shared_sources": {
+        "seeddesk-app-drawing": [
+          "src/canvas.rs",
+          "src/text.rs"
+        ]
+      },
+      "tags": [
+        "hardware-inspector",
+        "drawing",
+        "raster",
+        "frame-stalls",
+        "hover",
+        "fill"
+      ]
+    }
+  ]
+}

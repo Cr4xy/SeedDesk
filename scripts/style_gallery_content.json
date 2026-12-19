@@ -1,0 +1,60 @@
+{
+  "schema": 1,
+  "content": [
+    {
+      "surface": "widgets/printing-*",
+      "colour": "#ffffff",
+      "reason": "the paper a print preview shows is the document's"
+    },
+    {
+      "surface": "apps/paint/*",
+      "colour": "#ffffff",
+      "reason": "the picture being painted"
+    },
+    {
+      "surface": "apps/paint/*",
+      "colour": "#000000",
+      "reason": "Paint's palette and the picture being painted"
+    },
+    {
+      "surface": "apps/paint/*",
+      "colour": "#3a3a3a",
+      "reason": "Paint's palette"
+    },
+    {
+      "surface": "apps/paint/*",
+      "colour": "#d0d0d0",
+      "reason": "Paint's palette"
+    },
+    {
+      "surface": "apps/seedterm/*",
+      "colour": "#1b1e24",
+      "reason": "the terminal's own background, part of its terminal palette"
+    },
+    {
+      "surface": "apps/seedterm/*",
+      "colour": "#e8edf5",
+      "reason": "the terminal's own foreground and cursor, part of its terminal palette"
+    },
+    {
+      "surface": "apps/settings/*",
+      "colour": "#2b3444",
+      "reason": "the Settings pages' icons are pictures (apps/settings/icons)"
+    },
+    {
+      "surface": "apps/settings/*",
+      "colour": "#e8ecf4",
+      "reason": "the Settings pages' icons are pictures (apps/settings/icons)"
+    },
+    {
+      "surface": "apps/settings/sidebar*",
+      "colour": "#161920",
+      "reason": "the Keyrings page icon is a picture (apps/settings/icons/keyrings.argb)"
+    },
+    {
+      "surface": "apps/settings/sidebar*",
+      "colour": "#171b22",
+      "reason": "the Keyrings page icon is a picture (apps/settings/icons/keyrings.argb)"
+    }
+  ]
+}

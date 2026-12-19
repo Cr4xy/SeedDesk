@@ -1,0 +1,75 @@
+{
+  "schema": 1,
+  "packages": {
+    "seeddesk-desktop": "runtime",
+    "seeddesk-portal-service": "domain",
+    "seeddesk-shell-paint": "domain",
+    "seeddesk-shell-workspace": "domain",
+    "seeddesk-window-policy": "domain",
+    "seeddesk-shell-status": "domain",
+    "seeddesk-session-policy": "domain",
+    "seeddesk-shell-accessibility": "domain",
+    "seeddesk-shell-notifications": "domain",
+    "seeddesk-shell-capture": "domain",
+    "seeddesk-storage-services": "domain",
+    "seeddesk-private-bus": "domain",
+    "seeddesk-desktop-applications": "domain",
+    "seeddesk-portal-policy": "domain",
+    "seeddesk-desktop-input": "domain",
+    "seeddesk-portal-contract": "contract"
+  },
+  "dependencies": {
+    "seeddesk-portal-service": [
+      "seeddesk-portal-contract",
+      "seeddesk-desktop-input",
+      "seeddesk-desktop-applications",
+      "seeddesk-private-bus"
+    ],
+    "seeddesk-shell-paint": [],
+    "seeddesk-shell-workspace": [],
+    "seeddesk-window-policy": [],
+    "seeddesk-shell-status": [
+      "seeddesk-portal-contract"
+    ],
+    "seeddesk-session-policy": [],
+    "seeddesk-shell-accessibility": [],
+    "seeddesk-shell-notifications": [
+      "seeddesk-portal-contract"
+    ],
+    "seeddesk-shell-capture": [],
+    "seeddesk-storage-services": [
+      "seeddesk-private-bus"
+    ],
+    "seeddesk-private-bus": [
+      "seeddesk-desktop-applications",
+      "seeddesk-portal-contract"
+    ],
+    "seeddesk-desktop-applications": [],
+    "seeddesk-portal-policy": [
+      "seeddesk-portal-contract",
+      "seeddesk-desktop-input",
+      "seeddesk-desktop-applications"
+    ],
+    "seeddesk-desktop-input": [
+      "seeddesk-portal-contract"
+    ],
+    "seeddesk-portal-contract": [],
+    "seeddesk-desktop": [
+      "seeddesk-portal-service",
+      "seeddesk-shell-paint",
+      "seeddesk-shell-workspace",
+      "seeddesk-window-policy",
+      "seeddesk-shell-status",
+      "seeddesk-session-policy",
+      "seeddesk-shell-accessibility",
+      "seeddesk-shell-notifications",
+      "seeddesk-shell-capture",
+      "seeddesk-storage-services",
+      "seeddesk-private-bus",
+      "seeddesk-desktop-applications",
+      "seeddesk-portal-policy",
+      "seeddesk-desktop-input",
+      "seeddesk-portal-contract"
+    ]
+  }
+}

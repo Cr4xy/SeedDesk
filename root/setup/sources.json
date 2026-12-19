@@ -1,0 +1,80 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "source": "root/setup/main.py",
+      "name": "main.py",
+      "root": true
+    },
+    {
+      "source": "root/setup/artifact_transfer.py",
+      "name": "artifact_transfer.py",
+      "root": true
+    },
+    {
+      "source": "root/setup/package_transactions.py",
+      "name": "package_transactions.py",
+      "root": true
+    },
+    {
+      "source": "root/setup/publication.py",
+      "name": "publication.py",
+      "root": true
+    },
+    {
+      "source": "root/setup/device_groups.py",
+      "name": "device_groups.py",
+      "root": true
+    },
+    {
+      "source": "root/setup/providers.py",
+      "name": "providers.py",
+      "root": true
+    },
+    {
+      "source": "root/setup/profiles.py",
+      "name": "profiles.py",
+      "root": true
+    },
+    {
+      "source": "root/setup/lock_context.py",
+      "name": "lock_context.py",
+      "root": true
+    },
+    {
+      "source": "root/package/power/lock_context.py",
+      "name": "lock_context_core.py",
+      "root": true
+    },
+    {
+      "source": "root/config/host-requirements.json",
+      "name": "requirements.json",
+      "root": true
+    },
+    {
+      "source": "root/setup/channel.py",
+      "name": "channel.py",
+      "root": true
+    },
+    {
+      "source": "root/setup/dependency_provenance.py",
+      "name": "dependency_provenance.py",
+      "root": true
+    },
+    {
+      "source": "root/setup/fresh.py",
+      "name": "fresh.py",
+      "root": true
+    },
+    {
+      "source": "root/setup/hardware_fixes.py",
+      "name": "hardware_fixes.py",
+      "root": true
+    },
+    {
+      "source": "root/setup/root_states.py",
+      "name": "root_states.py",
+      "root": true
+    }
+  ]
+}

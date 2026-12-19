@@ -1,0 +1,36 @@
+{
+  "looks.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-paint",
+      "clippy-seeddesk-mutator-paint",
+      "build-rust-mutator-libraries",
+      "tests-mutator-lib-seeddesk-mutator-paint",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-ui",
+      "tests-mutator-frontend",
+      "theme-ratchet",
+      "build-rust-mutator-backend",
+      "clippy-seeddesk-mutator-backend"
+    ]
+  },
+  "motion.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-paint",
+      "clippy-seeddesk-mutator-paint",
+      "build-rust-mutator-libraries",
+      "tests-mutator-lib-seeddesk-mutator-paint",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-ui",
+      "tests-mutator-frontend",
+      "theme-ratchet",
+      "build-rust-mutator-backend",
+      "clippy-seeddesk-mutator-backend"
+    ]
+  }
+}

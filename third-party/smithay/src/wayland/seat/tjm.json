@@ -1,0 +1,39 @@
+{
+  "keyboard.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-rust-root-all-features",
+      "py-apps-catalog",
+      "py-gate-records",
+      "tests-smithay-robustness"
+    ]
+  },
+  "mod.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-rust-root-all-features",
+      "py-apps-catalog",
+      "py-gate-records",
+      "tests-smithay-robustness",
+      "tests-root-headless-session"
+    ]
+  },
+  "pointer.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-rust-root-all-features",
+      "py-apps-catalog",
+      "py-gate-records",
+      "tests-smithay-robustness"
+    ]
+  },
+  "touch.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-rust-root-all-features",
+      "py-apps-catalog",
+      "py-gate-records",
+      "tests-smithay-robustness"
+    ]
+  }
+}

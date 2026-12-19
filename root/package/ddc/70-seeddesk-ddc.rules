@@ -1,0 +1,3 @@
+# Only live external DRM connector-associated DDC nodes are considered.
+ACTION=="add", SUBSYSTEM=="i2c-dev", RUN+="/usr/bin/python3 -I -B /usr/lib/seeddesk/ddc/access.py device"
+ACTION=="add|change|remove", SUBSYSTEM=="drm", RUN+="/usr/bin/python3 -I -B /usr/lib/seeddesk/ddc/access.py device"

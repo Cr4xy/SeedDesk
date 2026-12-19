@@ -1,0 +1,38 @@
+{
+  "jumps.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-ui",
+      "py-gate-records",
+      "theme-ratchet"
+    ]
+  },
+  "marks.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-ui",
+      "py-gate-records",
+      "theme-ratchet"
+    ]
+  },
+  "mod.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-ui",
+      "py-gate-records",
+      "theme-ratchet"
+    ]
+  }
+}

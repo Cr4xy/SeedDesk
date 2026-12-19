@@ -1,0 +1,57 @@
+{
+  "Cargo.lock": {
+    "jobs": [
+      "build-rust-app-dictation",
+      "osv-app-dictation",
+      "clippy-app-dictation",
+      "tests-app-dictation",
+      "build-app-dictation",
+      "check-app-dictation",
+      "tests-shared-seeddesk-app-network",
+      "tests-shared-seeddesk-locale",
+      "tests-shared-seeddesk-app-media",
+      "tests-shared-seeddesk-app-services",
+      "tests-shared-seeddesk-app-storage",
+      "py-apps-catalog",
+      "tests-shared-seeddesk-app-speech"
+    ]
+  },
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-app-dictation",
+      "build-rust-app-dictation",
+      "osv-app-dictation",
+      "clippy-app-dictation",
+      "tests-app-dictation",
+      "build-app-dictation",
+      "check-app-dictation",
+      "tests-shared-seeddesk-app-network",
+      "tests-shared-seeddesk-locale",
+      "tests-shared-seeddesk-app-media",
+      "tests-shared-seeddesk-app-services",
+      "tests-shared-seeddesk-app-storage",
+      "py-apps-catalog",
+      "tests-shared-seeddesk-app-speech"
+    ]
+  },
+  "Makefile": {
+    "jobs": [
+      "clippy-app-dictation",
+      "build-app-dictation",
+      "check-app-dictation"
+    ]
+  },
+  "seeddesk-app.toml": {
+    "jobs": [
+      "py-vm-harness-runtime",
+      "build-app-dictation",
+      "check-app-dictation",
+      "app-catalog"
+    ]
+  },
+  "theme-ratchet.json": {
+    "jobs": [
+      "check-app-dictation"
+    ]
+  }
+}

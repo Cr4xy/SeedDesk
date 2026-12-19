@@ -1,0 +1,131 @@
+{
+  "host-requirements.json": {
+    "jobs": [
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-bin-seeddeskctl",
+      "tests-root-nd-bin-seeddeskctl",
+      "tests-root-lib-seeddesk",
+      "tests-root-nd-lib-seeddesk",
+      "host-preflight",
+      "py-gate-lanes",
+      "py-test-job-coverage",
+      "py-vm-harness-runtime",
+      "py-desktop-scenarios",
+      "vm-desktop-transfer-devices",
+      "vm-desktop-network-shares",
+      "check-production-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "tests-root-controller",
+      "build-rust-core",
+      "tests-core",
+      "py-root-boundary"
+    ]
+  },
+  "host-kernel-settings.json": {
+    "jobs": [
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-desktop-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "tests-root-lib-seeddesk",
+      "tests-root-nd-lib-seeddesk",
+      "py-gate-lanes",
+      "py-vm-harness",
+      "vm-vkms-rendering",
+      "tests-root-headless-session"
+    ]
+  },
+  "test-capabilities.json": {
+    "jobs": [
+      "tests-root-headless-session",
+      "py-gate-lanes",
+      "py-test-job-gate",
+      "vm-desktop-services",
+      "tests-shared-seeddesk-app-toolkit"
+    ]
+  },
+  "test-exclusions.json": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-job-coverage"
+    ]
+  },
+  "host-profile-validation-corpus.json": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-root-bin-seeddeskctl",
+      "tests-root-nd-bin-seeddeskctl",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "tests-root-controller",
+      "build-rust-core",
+      "tests-core"
+    ]
+  },
+  "user-namespace-policy.json": {
+    "jobs": [
+      "build-runtime-root",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-bin-seeddeskctl",
+      "tests-root-nd-bin-seeddeskctl",
+      "py-gate-lanes",
+      "tests-workflow"
+    ]
+  },
+  "theme-ratchet.json": {
+    "jobs": [
+      "theme-ratchet"
+    ]
+  },
+  "rustup-selector.json": {
+    "jobs": [
+      "build-runtime",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "clippy-seeddesk-merge-manager",
+      "tests-merge-manager-others",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "tests-mutator-others",
+      "py-dependency-updates",
+      "py-test-jobs",
+      "py-gate-lanes",
+      "build-rust-core",
+      "tests-core",
+      "build-runtime-root",
+      "tests-root-bin-seeddeskctl",
+      "host-preflight",
+      "tests-sdscheduler"
+    ]
+  },
+  "programs.json": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-job-coverage",
+      "tests-workflow",
+      "fmt-root-controller",
+      "check-production-root-controller",
+      "clippy-root-controller",
+      "tests-root-controller"
+    ]
+  },
+  "release_checks.json": {
+    "jobs": [
+      "py-release-checks"
+    ]
+  }
+}

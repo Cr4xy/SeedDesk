@@ -1,0 +1,5 @@
+{
+  "inotify_instances_floor": 1024,
+  "delay_accounting": 1,
+  "io_cost_qos": "enable=1 ctrl=user rpct=95.00 rlat=5000 wpct=95.00 wlat=5000 min=100.00"
+}

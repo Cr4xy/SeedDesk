@@ -1,0 +1,10 @@
+{
+  "id": "session.sandbox-start",
+  "kind": "command",
+  "component": "session",
+  "description": "Fresh auxiliary command containment (user and PID namespace, no mount namespace) and immediate exit; unchanged by scale",
+  "sources": ["crates/seeddesk-mutator-backend/src/workspace/command.rs", "performance/sandbox_start.py"],
+  "tags": ["git", "sandbox", "namespace", "unshare", "startup", "launch"],
+  "argv": ["/usr/bin/python3", "{root}/performance/sandbox_start.py"],
+  "prepare": []
+}

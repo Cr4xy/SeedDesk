@@ -1,0 +1,22 @@
+{
+  "job": "Yazdırma işi {id}",
+  "unavailable": "Durum kullanılamıyor; incelemek için Ayarlar'da Yazıcılar'ı açın. SeedDesk yeniden denetleyecek.",
+  "ready": "Hazır",
+  "queued": "Kuyrukta",
+  "held": "Bekletiliyor",
+  "printing": "Yazdırılıyor",
+  "stopped": "Durduruldu",
+  "queue_stopped": "Kuyruk durduruldu",
+  "cancelled": "İptal edildi",
+  "failed": "Başarısız",
+  "completed": "Tamamlandı",
+  "with_reason": "{state}. {reason}",
+  "offline": "Yazıcı çevrimdışı veya erişilemiyor. Gücünü ve bağlantısını denetleyin.",
+  "authentication": "Yazıcı kimlik doğrulaması gerektiriyor. Kuyruğun yöneticisinden erişim isteyin.",
+  "paper_empty": "Yazıcıya kağıt yükleyin.",
+  "paper_jam": "Yazıcıdaki kağıt sıkışmasını giderin.",
+  "supply_empty": "Biten mürekkebi veya toneri değiştirin.",
+  "unsupported": "Belge biçimi veya seçenekler desteklenmiyor. Desteklenen bir kuyruk ve ayarlar seçin.",
+  "resume": "Kuyruğun yöneticisinden yazıcıyı sürdürmesini isteyin.",
+  "failure_detail": "Hizmet bu işi yazdıramadı. Yeniden yazdırmadan önce Ayarlar'da Yazıcılar'ı denetleyin."
+}

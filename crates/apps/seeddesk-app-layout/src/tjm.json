@@ -1,0 +1,107 @@
+{
+  "controls.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-layout",
+      "@app-test-builds-using-seeddesk-app-layout",
+      "@app-tests-of-seeddesk-app-layout",
+      "@app-payloads-using-seeddesk-app-layout",
+      "doctests-seeddesk-app-layout",
+      "@app-checks-exercising-seeddesk-app-layout",
+      "theme-ratchet",
+      "clippy-seeddesk-app-layout"
+    ]
+  },
+  "hit.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-layout",
+      "@app-test-builds-using-seeddesk-app-layout",
+      "@app-tests-of-seeddesk-app-layout",
+      "@app-payloads-using-seeddesk-app-layout",
+      "doctests-seeddesk-app-layout",
+      "@app-checks-exercising-seeddesk-app-layout",
+      "theme-ratchet",
+      "clippy-seeddesk-app-layout"
+    ]
+  },
+  "host.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-layout",
+      "@app-test-builds-using-seeddesk-app-layout",
+      "@app-tests-of-seeddesk-app-layout",
+      "@app-payloads-using-seeddesk-app-layout",
+      "doctests-seeddesk-app-layout",
+      "@app-checks-exercising-seeddesk-app-layout",
+      "theme-ratchet",
+      "clippy-seeddesk-app-layout"
+    ]
+  },
+  "inspect.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-layout",
+      "@app-test-builds-using-seeddesk-app-layout",
+      "@app-tests-of-seeddesk-app-layout",
+      "@app-payloads-using-seeddesk-app-layout",
+      "doctests-seeddesk-app-layout",
+      "@app-checks-exercising-seeddesk-app-layout",
+      "theme-ratchet",
+      "clippy-seeddesk-app-layout"
+    ]
+  },
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-layout",
+      "@app-test-builds-using-seeddesk-app-layout",
+      "@app-tests-of-seeddesk-app-layout",
+      "@app-payloads-using-seeddesk-app-layout",
+      "doctests-seeddesk-app-layout",
+      "@app-checks-exercising-seeddesk-app-layout",
+      "theme-ratchet",
+      "clippy-seeddesk-app-layout"
+    ]
+  },
+  "paint.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-layout",
+      "@app-test-builds-using-seeddesk-app-layout",
+      "@app-tests-of-seeddesk-app-layout",
+      "@app-payloads-using-seeddesk-app-layout",
+      "doctests-seeddesk-app-layout",
+      "@app-checks-exercising-seeddesk-app-layout",
+      "theme-ratchet",
+      "clippy-seeddesk-app-layout"
+    ]
+  },
+  "place.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-layout",
+      "@app-test-builds-using-seeddesk-app-layout",
+      "@app-tests-of-seeddesk-app-layout",
+      "@app-payloads-using-seeddesk-app-layout",
+      "doctests-seeddesk-app-layout",
+      "@app-checks-exercising-seeddesk-app-layout",
+      "theme-ratchet",
+      "clippy-seeddesk-app-layout"
+    ]
+  },
+  "tree.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-layout",
+      "@app-test-builds-using-seeddesk-app-layout",
+      "@app-tests-of-seeddesk-app-layout",
+      "@app-payloads-using-seeddesk-app-layout",
+      "doctests-seeddesk-app-layout",
+      "@app-checks-exercising-seeddesk-app-layout",
+      "theme-ratchet",
+      "clippy-seeddesk-app-layout"
+    ]
+  },
+  "tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-layout",
+      "@app-test-builds-using-seeddesk-app-layout",
+      "@app-tests-of-seeddesk-app-layout",
+      "clippy-seeddesk-app-layout"
+    ],
+    "flake": true
+  }
+}

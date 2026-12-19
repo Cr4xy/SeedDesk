@@ -1,0 +1,12 @@
+{
+  "pages": "Pages:",
+  "all_pages": "All (or enter 1, 3-5)",
+  "range_error": "Enter pages such as 1, 3-5, or leave blank for all pages.",
+  "orientation": "Orientation: {orientation}",
+  "landscape": "Landscape",
+  "portrait": "Portrait",
+  "rendered_orientation": "Orientation: Already rendered by the application",
+  "rendered_pages": "Pages: Already rendered by the application",
+  "page_value": "Pages: {pages}",
+  "prepare_detail": "The application renders this layout once before sending the PDF to CUPS."
+}

@@ -1,0 +1,33 @@
+{
+  "title": "Notifiche",
+  "dnd-heading": "Non disturbare",
+  "dnd-is-off": "Non disturbare: disattivato",
+  "dnd-is-on": "Non disturbare: attivato",
+  "dnd-detail": "Con Non disturbare attivo, le notifiche delle app non compaiono in sovrimpressione, nemmeno quelle urgenti. La scelta di ogni app qui sotto decide comunque cosa resta nella cronologia.",
+  "modes": "Scegli come ti raggiungono le notifiche di ogni app. Avviso mostra un popup e conserva la notifica nella cronologia. Solo cronologia la conserva nella cronologia senza popup. Disattivato non conserva nuove notifiche di quell'app. Le notifiche urgenti seguono la stessa scelta e ogni scelta si applica subito.",
+  "alert": "Avviso",
+  "history-only": "Solo cronologia",
+  "off": "Disattivato",
+  "app-missing": "SeedDesk non trova i dettagli di questa app al momento. La sua scelta resta memorizzata e continua a valere.",
+  "loading": "Lettura delle scelte di notifica del desktop…",
+  "unreadable": "Impossibile mostrare le scelte di notifica del desktop al momento.",
+  "empty": "Nessuna app ancora elencata.",
+  "saving": "Salvataggio delle scelte…",
+  "page-range": "App da {first} a {last}",
+  "previous": "App precedenti",
+  "next": "App successive",
+  "system-notices": "Gli avvisi di SeedDesk stesso e dei dispositivi seguono regole proprie e non sono elencati qui.",
+  "unclassified": {
+    "one": "SeedDesk non ha potuto verificare quale app ha inviato una notifica nella cronologia. A quel programma non si può assegnare una scelta propria qui.",
+    "many": "SeedDesk non ha potuto verificare quali app hanno inviato {count} di notifiche nella cronologia. A quei programmi non si possono assegnare scelte proprie qui.",
+    "other": "SeedDesk non ha potuto verificare quali app hanno inviato {count} notifiche nella cronologia. A quei programmi non si possono assegnare scelte proprie qui."
+  },
+  "retry-saving": "Riprova a salvare",
+  "refresh": "Aggiorna",
+  "unsaved": "Le ultime scelte valgono in questa sessione, ma il desktop non ha potuto salvarle. Andranno perse al riavvio di SeedDesk. Scegli Riprova a salvare per conservarle.",
+  "unavailable": "Le scelte di notifica del desktop non sono raggiungibili. Aggiorna per riprovare.",
+  "unconfirmed": "Il desktop non ha risposto in tempo, quindi non si sa se l'ultima modifica è stata applicata. Aggiorna per vedere cosa vale ora.",
+  "invalid-reply": "Impossibile leggere la risposta del desktop. Aggiorna per riprovare.",
+  "invalid-selection": "Questa scelta non corrisponde più a ciò che mostra il desktop. Aggiorna, poi scegli di nuovo.",
+  "desktop-problem": "Il desktop ha segnalato un problema con le scelte di notifica:"
+}

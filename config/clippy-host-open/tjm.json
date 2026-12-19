@@ -1,0 +1,9 @@
+{
+  "clippy.toml": {
+    "jobs": [
+      "clippy-seeddesk-merge-manager",
+      "clippy-seeddesk-workflow",
+      "py-gate-lanes-4"
+    ]
+  }
+}

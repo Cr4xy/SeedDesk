@@ -1,0 +1,92 @@
+schema = 1
+id = "task-manager"
+title = "Task Manager"
+description = "Watch what this machine is running and end a task that has stopped behaving"
+keywords = [
+    "task",
+    "manager",
+    "processes",
+    "process",
+    "cpu",
+    "memory",
+    "gpu",
+    "vram",
+    "network",
+    "performance",
+    "monitor",
+    "kill",
+    "end task",
+    "system",
+]
+binary = "task-manager"
+width = 1000
+height = 760
+icon = "icon.png"
+# Started at session start because CPU load is a delta between two readings and users open the window to inspect prior minutes.
+# The desktop starts the background half early while the window acts as its frontend.
+background = true
+
+[locales.de]
+title = "Task-Manager"
+description = "Zeigt Prozesse, Systemleistung, Frame-Verzögerungen und Laufwerkslebensdauer"
+keywords = ["Task-Manager", "Prozesse", "Systemmonitor", "Leistung", "CPU", "Speicher", "GPU", "Datenträger", "Frame-Verzögerungen"]
+
+[locales.fr]
+title = "Gestionnaire des tâches"
+description = "Surveiller ce que cet ordinateur exécute et arrêter une tâche qui ne répond plus"
+keywords = ["processus", "moniteur système", "performances", "CPU", "processeur", "mémoire", "GPU", "carte graphique", "disque", "réseau", "tuer", "forcer à quitter"]
+
+[locales.es]
+title = "Administrador de tareas"
+description = "Ver lo que está ejecutando este equipo y finalizar una tarea que ha dejado de responder"
+keywords = ["procesos", "monitor del sistema", "rendimiento", "CPU", "memoria", "GPU", "disco", "red", "matar proceso", "forzar cierre"]
+
+[locales.pt_BR]
+title = "Gerenciador de tarefas"
+description = "Acompanhar o que este computador está executando e encerrar uma tarefa que parou de responder"
+keywords = ["processos", "monitor do sistema", "desempenho", "CPU", "memória", "GPU", "disco", "rede", "matar processo", "forçar encerramento"]
+
+[locales.it]
+title = "Gestione attività"
+description = "Osservare ciò che questo computer sta eseguendo e terminare un'attività che non risponde più"
+keywords = ["task manager", "processi", "monitor di sistema", "prestazioni", "CPU", "memoria", "GPU", "disco", "rete", "termina processo", "chiusura forzata"]
+
+[locales.nl]
+title = "Taakbeheer"
+description = "Bekijken wat deze computer uitvoert en een taak beëindigen die niet meer goed werkt"
+keywords = ["taakbeheerder", "processen", "systeemmonitor", "prestaties", "CPU", "geheugen", "GPU", "schijf", "netwerk", "proces afsluiten", "geforceerd afsluiten"]
+
+[locales.pl]
+title = "Menedżer zadań"
+description = "Podgląd tego, co działa na komputerze, i kończenie zadania, które przestało działać poprawnie"
+keywords = ["procesy", "monitor systemu", "wydajność", "CPU", "procesor", "pamięć", "GPU", "dysk", "sieć", "zabij proces", "wymuś zamknięcie"]
+
+[locales.ru]
+title = "Диспетчер задач"
+description = "Показывает, что запущено на компьютере, и позволяет завершить задачу, которая перестала работать как надо"
+keywords = ["процессы", "системный монитор", "производительность", "ЦП", "процессор", "память", "видеокарта", "диск", "сеть", "убить процесс", "снять задачу"]
+
+[locales.uk]
+title = "Диспетчер завдань"
+description = "Показує, що запущено на комп'ютері, і дає змогу завершити завдання, яке перестало працювати як слід"
+keywords = ["процеси", "системний монітор", "продуктивність", "ЦП", "процесор", "пам'ять", "відеокарта", "диск", "мережа", "вбити процес", "зняти завдання"]
+
+[locales.tr]
+title = "Görev Yöneticisi"
+description = "Bu bilgisayarda nelerin çalıştığını izleyin ve düzgün çalışmayı bırakan bir görevi sonlandırın"
+keywords = ["işlemler", "süreçler", "sistem izleyici", "performans", "CPU", "işlemci", "bellek", "GPU", "disk", "ağ", "zorla kapat", "işlemi öldür"]
+
+[locales.zh_CN]
+title = "任务管理器"
+description = "查看这台计算机正在运行的内容，并结束行为异常的任务"
+keywords = ["进程", "系统监视器", "性能", "CPU", "处理器", "内存", "GPU", "显卡", "磁盘", "网络", "强制结束", "杀死进程"]
+
+[locales.ko]
+title = "작업 관리자"
+description = "이 컴퓨터에서 실행 중인 항목을 확인하고 제대로 작동하지 않는 작업을 끝냅니다"
+keywords = ["프로세스", "시스템 모니터", "성능", "CPU", "프로세서", "메모리", "GPU", "디스크", "네트워크", "강제 종료", "작업 끝내기"]
+
+[locales.ja]
+title = "タスクマネージャー"
+description = "このコンピューターで実行中のものを確認し、正常に動かなくなったタスクを終了します"
+keywords = ["プロセス", "システムモニター", "パフォーマンス", "CPU", "プロセッサー", "メモリ", "GPU", "ディスク", "ネットワーク", "強制終了"]

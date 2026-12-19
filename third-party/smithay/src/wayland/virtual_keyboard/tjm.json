@@ -1,0 +1,21 @@
+{
+  "mod.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-rust-root-all-features",
+      "py-apps-catalog",
+      "py-gate-records",
+      "tests-root-headless-session"
+    ]
+  },
+  "virtual_keyboard_handle.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-rust-root-all-features",
+      "py-apps-catalog",
+      "py-gate-records",
+      "tests-smithay-robustness",
+      "tests-root-headless-session"
+    ]
+  }
+}

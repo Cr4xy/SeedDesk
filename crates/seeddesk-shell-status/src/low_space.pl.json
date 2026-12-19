@@ -1,0 +1,5 @@
+{
+  "unavailable": "Nie udało się sprawdzić miejsca na dysku",
+  "home": "Nie udało się sprawdzić wolnego miejsca w katalogu domowym. SeedDesk spróbuje ponownie.",
+  "state": "Nie udało się sprawdzić wolnego miejsca na zapisany stan aplikacji. SeedDesk spróbuje ponownie."
+}

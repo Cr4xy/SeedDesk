@@ -1,0 +1,12 @@
+{
+  "persistence.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "tests-desktop-bin-seeddesk-desktop"
+    ]
+  }
+}

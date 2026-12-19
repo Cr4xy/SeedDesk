@@ -1,0 +1,37 @@
+{
+  "decoration.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-rust-root-all-features",
+      "py-apps-catalog",
+      "py-gate-records"
+    ]
+  },
+  "dialog.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-rust-root-all-features",
+      "py-apps-catalog",
+      "py-gate-records",
+      "tests-root-headless-session"
+    ]
+  },
+  "handlers.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-rust-root-all-features",
+      "py-apps-catalog",
+      "py-gate-records"
+    ]
+  },
+  "mod.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-rust-root-all-features",
+      "py-apps-catalog",
+      "py-gate-records",
+      "tests-smithay-robustness",
+      "tests-root-headless-session"
+    ]
+  }
+}

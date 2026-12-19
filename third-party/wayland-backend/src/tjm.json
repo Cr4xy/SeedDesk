@@ -1,0 +1,68 @@
+{
+  "client_api.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-root-all-features",
+      "py-gate-records",
+      "py-apps-catalog"
+    ]
+  },
+  "core_interfaces.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-root-all-features",
+      "py-gate-records",
+      "py-apps-catalog"
+    ]
+  },
+  "debug.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-root-all-features",
+      "py-gate-records",
+      "py-apps-catalog"
+    ]
+  },
+  "lib.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-root-all-features",
+      "py-gate-records",
+      "py-apps-catalog"
+    ]
+  },
+  "protocol.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-root-all-features",
+      "py-gate-records",
+      "py-apps-catalog"
+    ]
+  },
+  "server_api.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-root-all-features",
+      "py-gate-records",
+      "py-apps-catalog"
+    ]
+  }
+}

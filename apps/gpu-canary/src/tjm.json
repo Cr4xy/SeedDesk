@@ -1,0 +1,22 @@
+{
+  "main.rs": {
+    "jobs": [
+      "fmt-app-gpu-canary",
+      "vm-desktop-services",
+      "build-rust-app-gpu-canary",
+      "clippy-app-gpu-canary",
+      "tests-app-gpu-canary",
+      "build-app-gpu-canary",
+      "check-app-gpu-canary"
+    ]
+  },
+  "style_gallery.rs": {
+    "jobs": [
+      "fmt-app-gpu-canary",
+      "build-rust-app-gpu-canary",
+      "clippy-app-gpu-canary",
+      "tests-app-gpu-canary"
+    ],
+    "flake": true
+  }
+}

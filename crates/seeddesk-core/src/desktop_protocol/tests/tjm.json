@@ -1,0 +1,29 @@
+{
+  "window-api48-schema33.json": {
+    "jobs": [
+      "tests-core",
+      "tests-root-lib-seeddesk",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-core",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager"
+    ]
+  },
+  "window-wire.json": {
+    "jobs": [
+      "build-rust-core",
+      "tests-core"
+    ],
+    "flake": true
+  },
+  "executable-wire.json": {
+    "jobs": [
+      "build-rust-core",
+      "tests-core"
+    ],
+    "flake": true
+  }
+}

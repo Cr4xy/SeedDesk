@@ -1,0 +1,113 @@
+{
+  "Cargo.lock": {
+    "jobs": [
+      "build-rust-app-settings",
+      "osv-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings",
+      "tests-shared-seeddesk-app-ui",
+      "tests-shared-seeddesk-control-ui",
+      "build-app-settings",
+      "tests-shared-seeddesk-locale",
+      "tests-shared-seeddesk-printing",
+      "tests-shared-seeddesk-printing-spooler",
+      "check-app-settings",
+      "doctests-seeddesk-control-ui",
+      "doctests-seeddesk-locale",
+      "doctests-seeddesk-printing",
+      "tests-shared-seeddesk-app-toolkit",
+      "tests-app-settings-proxy-https",
+      "tests-shared-seeddesk-app-network",
+      "tests-shared-seeddesk-app-bluetooth",
+      "tests-shared-seeddesk-app-obex",
+      "tests-shared-seeddesk-app-network-manager",
+      "tests-shared-seeddesk-app-documents",
+      "tests-shared-seeddesk-app-drawing",
+      "tests-shared-seeddesk-app-media",
+      "tests-shared-seeddesk-app-services",
+      "tests-shared-seeddesk-app-storage",
+      "tests-shared-seeddesk-app-widgets",
+      "tests-shared-seeddesk-app-window",
+      "clippy-seeddesk-locale",
+      "clippy-seeddesk-printing"
+    ]
+  },
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-app-settings",
+      "build-rust-app-settings",
+      "osv-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings",
+      "tests-shared-seeddesk-app-ui",
+      "tests-shared-seeddesk-control-ui",
+      "build-app-settings",
+      "tests-shared-seeddesk-locale",
+      "tests-shared-seeddesk-printing",
+      "tests-shared-seeddesk-printing-spooler",
+      "check-app-settings",
+      "doctests-seeddesk-control-ui",
+      "doctests-seeddesk-locale",
+      "doctests-seeddesk-printing",
+      "tests-shared-seeddesk-app-toolkit",
+      "tests-app-settings-proxy-https",
+      "tests-shared-seeddesk-app-network",
+      "tests-shared-seeddesk-app-bluetooth",
+      "tests-shared-seeddesk-app-obex",
+      "tests-shared-seeddesk-app-network-manager",
+      "tests-shared-seeddesk-app-documents",
+      "tests-shared-seeddesk-app-drawing",
+      "tests-shared-seeddesk-app-media",
+      "tests-shared-seeddesk-app-services",
+      "tests-shared-seeddesk-app-storage",
+      "tests-shared-seeddesk-app-widgets",
+      "tests-shared-seeddesk-app-window",
+      "clippy-seeddesk-locale",
+      "clippy-seeddesk-printing"
+    ]
+  },
+  "Makefile": {
+    "jobs": [
+      "clippy-app-settings",
+      "build-app-settings",
+      "check-app-settings"
+    ]
+  },
+  "icon.png": {
+    "jobs": [
+      "build-app-settings",
+      "check-app-settings",
+      "app-catalog",
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings"
+    ]
+  },
+  "performance.json": {
+    "jobs": [
+      "check-app-settings",
+      "build-rust-app-settings",
+      "app-catalog"
+    ]
+  },
+  "seeddesk-app.toml": {
+    "jobs": [
+      "build-rust-app-settings",
+      "tests-app-settings",
+      "build-app-settings",
+      "check-app-settings",
+      "app-catalog",
+      "clippy-app-settings"
+    ]
+  },
+  "third-party-licenses.json": {
+    "jobs": [
+      "check-app-settings"
+    ]
+  },
+  "theme-ratchet.json": {
+    "jobs": [
+      "check-app-settings"
+    ]
+  }
+}

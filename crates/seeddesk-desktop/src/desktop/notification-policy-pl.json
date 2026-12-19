@@ -1,0 +1,9 @@
+{
+  "read": "Wybory dotyczące powiadomień obowiązują w tej sesji. Nie udało się odczytać zapisanych ustawień. Przed zapisaniem ponów próbę ich odczytu.",
+  "save": "Wybory dotyczące powiadomień obowiązują w tej sesji, ale nie udało się ich zapisać. Ponów próbę zapisu.",
+  "capacity": "Brak miejsca na zapisanie tego wyboru dotyczącego powiadomień. Najpierw zresetuj nieużywany wybór.",
+  "invalid-request": "Ustawienia wysłały nieprawidłowe żądanie dotyczące powiadomień. Zamknij Ustawienia i otwórz je ponownie.",
+  "edits-blocked": "Przed zmianą wyborów dotyczących powiadomień odpowiedz na otwarte pytanie pulpitu lub odblokuj pulpit.",
+  "missing-source": "To źródło powiadomień jest niedostępne. Odśwież listę i wybierz je ponownie.",
+  "settings-only": "Tylko Ustawienia mogą odczytywać i zmieniać wybory dotyczące powiadomień."
+}

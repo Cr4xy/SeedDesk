@@ -1,0 +1,106 @@
+{
+  "background.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-footage",
+      "tests-root-footage-clients",
+      "tests-root-footage-mutator"
+    ]
+  },
+  "clock.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-footage",
+      "tests-root-footage-clients",
+      "tests-root-footage-mutator"
+    ]
+  },
+  "encoder.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-footage"
+    ]
+  },
+  "internet.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-footage"
+    ]
+  },
+  "keyboard.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-footage",
+      "tests-root-footage-clients",
+      "tests-root-footage-mutator"
+    ]
+  },
+  "machine.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-footage",
+      "tests-root-footage-clients",
+      "tests-root-footage-mutator"
+    ]
+  },
+  "mod.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-footage"
+    ],
+    "flake": true
+  },
+  "player.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-footage",
+      "tests-root-footage-clients",
+      "tests-root-footage-mutator"
+    ]
+  },
+  "script.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-footage",
+      "tests-root-footage-clients",
+      "tests-root-footage-mutator"
+    ]
+  },
+  "sidecar.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-footage",
+      "tests-root-footage-clients",
+      "tests-root-footage-mutator"
+    ]
+  },
+  "tests.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-footage"
+    ],
+    "flake": true
+  }
+}

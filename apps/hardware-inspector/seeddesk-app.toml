@@ -1,0 +1,91 @@
+schema = 1
+id = "hardware-inspector"
+title = "Hardware Inspector"
+description = "Everything this machine can say about its own hardware, from the processor down to one USB plug"
+keywords = [
+    "device",
+    "devices",
+    "device manager",
+    "hardware",
+    "cpu",
+    "processor",
+    "gpu",
+    "graphics",
+    "disk",
+    "drive",
+    "storage",
+    "usb",
+    "pci",
+    "network",
+    "sensors",
+    "system information",
+]
+binary = "hardware-inspector"
+width = 1040
+height = 700
+icon = "icon.png"
+
+[locales.de]
+title = "Hardware-Inspektion"
+description = "Zeigt Hardwaredaten, Geräte, Sensoren und technische Erläuterungen"
+keywords = ["Hardware", "Geräte", "Systeminformationen", "Sensoren", "Prozessor", "Grafik", "Speicher", "Firmware", "Temperatur"]
+
+[locales.fr]
+title = "Inspecteur matériel"
+description = "Tout ce que cet ordinateur peut dire de son propre matériel, du processeur jusqu'au moindre port USB"
+keywords = ["appareils", "périphériques", "gestionnaire de périphériques", "informations système", "capteurs", "carte graphique", "disque", "stockage", "réseau", "micrologiciel", "température"]
+
+[locales.es]
+title = "Inspector de hardware"
+description = "Todo lo que este equipo puede decir sobre su propio hardware, desde el procesador hasta un solo conector USB"
+keywords = ["dispositivos", "administrador de dispositivos", "información del sistema", "sensores", "gráficos", "tarjeta gráfica", "disco", "almacenamiento", "red", "firmware", "temperatura"]
+
+[locales.pt_BR]
+title = "Inspetor de hardware"
+description = "Tudo o que este computador pode dizer sobre o próprio hardware, do processador até um único conector USB"
+keywords = ["dispositivos", "gerenciador de dispositivos", "informações do sistema", "sensores", "gráficos", "placa de vídeo", "disco", "armazenamento", "rede", "firmware", "temperatura"]
+
+[locales.it]
+title = "Ispettore hardware"
+description = "Tutto ciò che questo computer può dire del proprio hardware, dal processore fino a una singola porta USB"
+keywords = ["dispositivi", "gestione dispositivi", "informazioni di sistema", "sensori", "grafica", "scheda video", "disco", "archiviazione", "rete", "firmware", "temperatura"]
+
+[locales.nl]
+title = "Hardware-inspectie"
+description = "Alles wat deze computer over zijn eigen hardware kan vertellen, van de processor tot één enkele USB-aansluiting"
+keywords = ["apparaten", "apparaatbeheer", "systeeminformatie", "sensoren", "grafische kaart", "videokaart", "schijf", "opslag", "netwerk", "firmware", "temperatuur"]
+
+[locales.pl]
+title = "Inspektor sprzętu"
+description = "Wszystko, co ten komputer może powiedzieć o swoim sprzęcie, od procesora po pojedyncze gniazdo USB"
+keywords = ["urządzenia", "menedżer urządzeń", "informacje o systemie", "czujniki", "grafika", "karta graficzna", "dysk", "pamięć masowa", "sieć", "oprogramowanie sprzętowe", "temperatura"]
+
+[locales.ru]
+title = "Инспектор оборудования"
+description = "Всё, что этот компьютер может сообщить о своём оборудовании, от процессора до отдельного USB-разъёма"
+keywords = ["устройства", "диспетчер устройств", "сведения о системе", "датчики", "сенсоры", "видеокарта", "графика", "диск", "накопитель", "сеть", "железо", "температура", "прошивка"]
+
+[locales.uk]
+title = "Інспектор обладнання"
+description = "Усе, що цей комп'ютер може повідомити про своє обладнання, від процесора до окремого USB-роз'єму"
+keywords = ["пристрої", "диспетчер пристроїв", "відомості про систему", "датчики", "сенсори", "відеокарта", "графіка", "диск", "накопичувач", "мережа", "залізо", "температура", "мікропрограма"]
+
+[locales.tr]
+title = "Donanım İnceleyici"
+description = "Bu bilgisayarın kendi donanımı hakkında söyleyebildiği her şey, işlemciden tek bir USB girişine kadar"
+keywords = ["cihazlar", "aygıtlar", "aygıt yöneticisi", "sistem bilgisi", "sensörler", "ekran kartı", "grafik", "disk", "depolama", "ağ", "ürün yazılımı", "sıcaklık"]
+
+[locales.zh_CN]
+title = "硬件检查器"
+description = "这台计算机能报告的关于自身硬件的一切，从处理器到每一个 USB 接口"
+keywords = ["设备", "设备管理器", "系统信息", "传感器", "显卡", "图形", "硬盘", "存储", "网络", "固件", "温度"]
+
+[locales.ko]
+title = "하드웨어 검사기"
+description = "프로세서부터 USB 포트 하나까지, 이 컴퓨터가 자신의 하드웨어에 대해 알려 줄 수 있는 모든 정보"
+keywords = ["장치", "장치 관리자", "시스템 정보", "센서", "그래픽", "그래픽 카드", "디스크", "드라이브", "저장소", "네트워크", "펌웨어", "온도"]
+
+[locales.ja]
+title = "ハードウェアインスペクター"
+description = "プロセッサーからUSB端子1つまで、このコンピューターが自身のハードウェアについて伝えられるすべての情報"
+keywords = ["デバイス", "デバイスマネージャー", "システム情報", "センサー", "グラフィックス", "グラフィックボード", "ディスク", "ドライブ", "ストレージ", "ネットワーク", "ファームウェア", "温度"]

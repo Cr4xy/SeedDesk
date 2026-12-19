@@ -1,0 +1,152 @@
+{
+  "adapter.rs": {
+    "jobs": [
+      "fmt-app-settings",
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings",
+      "build-app-settings",
+      "check-app-settings"
+    ]
+  },
+  "app.rs": {
+    "jobs": [
+      "fmt-app-settings",
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings",
+      "build-app-settings",
+      "check-app-settings"
+    ]
+  },
+  "fixture.rs": {
+    "jobs": [
+      "fmt-app-settings",
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings",
+      "check-app-settings"
+    ],
+    "flake": true
+  },
+  "format.rs": {
+    "jobs": [
+      "fmt-app-settings",
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings",
+      "build-app-settings",
+      "check-app-settings"
+    ]
+  },
+  "host.rs": {
+    "jobs": [
+      "fmt-app-settings",
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings",
+      "build-app-settings",
+      "check-app-settings"
+    ]
+  },
+  "inspect.rs": {
+    "jobs": [
+      "fmt-app-settings",
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings",
+      "build-app-settings",
+      "check-app-settings"
+    ]
+  },
+  "layout.rs": {
+    "jobs": [
+      "fmt-app-settings",
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings",
+      "build-app-settings",
+      "check-app-settings"
+    ]
+  },
+  "live.rs": {
+    "jobs": [
+      "fmt-app-settings",
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings",
+      "check-app-settings"
+    ],
+    "flake": true
+  },
+  "mod.rs": {
+    "jobs": [
+      "fmt-app-settings",
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings",
+      "build-app-settings",
+      "check-app-settings"
+    ]
+  },
+  "paint.rs": {
+    "jobs": [
+      "fmt-app-settings",
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings",
+      "build-app-settings",
+      "check-app-settings"
+    ]
+  },
+  "theme.rs": {
+    "jobs": [
+      "fmt-app-settings",
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings",
+      "build-app-settings",
+      "check-app-settings"
+    ]
+  },
+  "hardware.rs": {
+    "jobs": [
+      "fmt-app-settings",
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings",
+      "build-app-settings",
+      "check-app-settings"
+    ]
+  },
+  "hardware_tests.rs": {
+    "jobs": [
+      "fmt-app-settings",
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings",
+      "check-app-settings"
+    ],
+    "flake": true
+  },
+  "footage.rs": {
+    "jobs": [
+      "fmt-app-settings",
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings",
+      "build-app-settings",
+      "check-app-settings"
+    ]
+  },
+  "footage_tests.rs": {
+    "jobs": [
+      "fmt-app-settings",
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings",
+      "check-app-settings"
+    ],
+    "flake": true
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "source": "root/printing/admin_v1.py",
+      "path": "usr/lib/seeddesk/printing-admin-v1",
+      "root": true,
+      "mode": 493,
+      "template": false
+    },
+    {
+      "source": "root/package/printing/org.seeddesk.printing-admin-v1.policy",
+      "path": "usr/share/polkit-1/actions/org.seeddesk.printing-admin-v1.policy",
+      "root": true
+    }
+  ]
+}

@@ -1,0 +1,52 @@
+{
+  "snapshot_worker.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "tests-core",
+      "tests-root-lib-seeddesk",
+      "vm-full-media-reload",
+      "py-gate-records",
+      "build-rust-core"
+    ]
+  },
+  "background_io.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "tests-core",
+      "tests-root-lib-seeddesk",
+      "vm-full-session-chain",
+      "py-gate-records",
+      "build-rust-core"
+    ]
+  },
+  "stall_watch.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "tests-core",
+      "tests-root-lib-seeddesk",
+      "build-rust-core",
+      "tests-mutator-frontend"
+    ]
+  }
+}

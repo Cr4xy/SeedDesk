@@ -1,0 +1,9 @@
+# SeedDesk existing-session fingerprint unlock, for Ubuntu/Debian common-* policy.
+# SeedDesk maintains this private default under /var/lib/seeddesk/pam and runs
+# it beside the password service, never in front of it, so a reader waiting
+# for a finger never delays a typed passphrase. Fingers are enrolled through
+# fprintd, in Settings. Three unmatched scans end the attempt; the screen then
+# stops asking the reader until it is locked again, while the password and a
+# security key still unlock.
+auth required pam_fprintd.so max-tries=3 timeout=100
+account include /etc/pam.d/common-account

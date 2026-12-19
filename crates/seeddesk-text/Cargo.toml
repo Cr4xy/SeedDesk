@@ -1,0 +1,35 @@
+[package]
+name = "seeddesk-text"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[dependencies]
+# The input-method transactions and asset names the core shares.
+seeddesk-ui-contract = { path = "../seeddesk-ui-contract" }
+# Shape and rasterize the shared fonts without a native renderer.
+harfrust = "=0.16.0"
+skrifa = { version = "=0.50.0", default-features = false, features = ["std"] }
+unicode-bidi = "=0.3.18"
+unicode-segmentation = "=1.13.3"
+unicode-script = "=0.5.9"
+ab_glyph_rasterizer = "=0.1.10"
+# Decode each compressed bundled face once, into its shared process owner.
+miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }
+
+[build-dependencies]
+# Publish compressed font data atomically in Cargo's private output directory.
+seeddesk-atomic-file = { path = "../seeddesk-atomic-file" }
+miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }
+
+[dev-dependencies]
+# Font installation fixtures publish complete files.
+seeddesk-atomic-file = { path = "../seeddesk-atomic-file" }
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"

@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "files": [
+    {"source": "root/package/ddc/access.py", "path": "usr/lib/seeddesk/ddc/access.py", "root": true},
+    {"source": "root/package/ddc/account.json", "path": "usr/lib/seeddesk/ddc/account.json", "root": true},
+    {"source": "root/package/ddc/70-seeddesk-ddc.rules", "path": "usr/lib/udev/rules.d/70-seeddesk-ddc.rules", "root": true}
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "events.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk",
+      "vm-full-session-chain",
+      "py-gate-records",
+      "tests-root-headless-session"
+    ]
+  },
+  "host_limits.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk",
+      "vm-vkms-rendering",
+      "py-vm-harness",
+      "py-gate-records"
+    ]
+  },
+  "retained_intents.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk",
+      "tests-root-headless-session"
+    ]
+  }
+}

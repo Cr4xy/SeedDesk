@@ -1,0 +1,30 @@
+[package]
+name = "seeddesk-appearance"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[dependencies]
+# Target settling and font owners are shared with every consumer.
+seeddesk-interaction = { path = "../seeddesk-interaction" }
+seeddesk-text = { path = "../seeddesk-text" }
+# The owned background image the core shares.
+seeddesk-ui-contract = { path = "../seeddesk-ui-contract" }
+# Appearance/catalogue readers wait on the existing file and cancellation events.
+seeddesk-wait = { path = "../seeddesk-wait" }
+# Preserve the appearance and theme documents.
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.157"
+
+[dev-dependencies]
+# Store fixtures publish whole files and use the shared test hang guard.
+seeddesk-atomic-file = { path = "../seeddesk-atomic-file" }
+seeddesk-test-seal = { path = "../seeddesk-test-seal" }
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"

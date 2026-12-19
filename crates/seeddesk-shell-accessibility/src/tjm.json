@@ -1,0 +1,70 @@
+{
+  "accessibility.rs": {
+    "jobs": [
+      "fmt-seeddesk-shell-accessibility",
+      "clippy-seeddesk-shell-accessibility",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-shell-accessibility",
+      "py-gate-records",
+      "theme-ratchet"
+    ]
+  },
+  "accessibility_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-shell-accessibility",
+      "clippy-seeddesk-shell-accessibility",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "tests-desktop-lib-seeddesk-shell-accessibility",
+      "build-runtime-desktop",
+      "py-gate-records"
+    ],
+    "flake": true
+  },
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-shell-accessibility",
+      "clippy-seeddesk-shell-accessibility",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-shell-accessibility"
+    ]
+  },
+  "screen_reader.rs": {
+    "jobs": [
+      "fmt-seeddesk-shell-accessibility",
+      "clippy-seeddesk-shell-accessibility",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-shell-accessibility",
+      "tests-root-headless-session",
+      "theme-ratchet"
+    ]
+  },
+  "screen_reader_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-shell-accessibility",
+      "clippy-seeddesk-shell-accessibility",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "tests-desktop-lib-seeddesk-shell-accessibility"
+    ],
+    "flake": true
+  }
+}

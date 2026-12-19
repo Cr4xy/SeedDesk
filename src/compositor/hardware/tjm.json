@@ -1,0 +1,412 @@
+{
+  "background_steps.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-headless-session",
+      "vm-desktop-gpu-scene"
+    ]
+  },
+  "broker_frames.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk",
+      "tests-root-headless-session",
+      "vm-vkms-rendering",
+      "py-gate-records"
+    ]
+  },
+  "gpu.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk",
+      "vm-full-media-reload",
+      "vm-vkms-rendering",
+      "py-gate-records"
+    ]
+  },
+  "input.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk",
+      "vm-full-session-chain",
+      "vm-full-protocols",
+      "py-gate-records",
+      "tests-root-headless-session"
+    ]
+  },
+  "outputs.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk",
+      "vm-full-session-chain",
+      "vm-full-fault-lifecycle",
+      "vm-full-shutdown",
+      "vm-full-display-configuration",
+      "vm-vkms-rendering",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "tests-root-actual-clients",
+      "theme-ratchet"
+    ]
+  },
+  "power.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk",
+      "vm-desktop-power",
+      "py-gate-records",
+      "tests-root-headless-session"
+    ]
+  },
+  "power_service.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk",
+      "vm-desktop-power",
+      "py-gate-records",
+      "tests-root-headless-session"
+    ],
+    "flake": true
+  },
+  "seat.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk",
+      "vm-desktop-power",
+      "vm-full-media-reload",
+      "vm-full-display-configuration",
+      "py-gate-records",
+      "tests-root-headless-session"
+    ]
+  },
+  "state.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk",
+      "vm-full-media-reload",
+      "vm-full-display-configuration",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "vm-vkms-rendering"
+    ]
+  },
+  "hid.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk",
+      "vm-full-media-reload"
+    ]
+  },
+  "routing.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk",
+      "tests-root-headless-session"
+    ]
+  },
+  "touch.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk",
+      "tests-root-headless-session"
+    ]
+  },
+  "routing_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-lib-seeddesk"
+    ],
+    "flake": true
+  },
+  "eligible_keys.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk",
+      "tests-root-headless-session"
+    ]
+  },
+  "eligible_keys_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-lib-seeddesk"
+    ],
+    "flake": true
+  },
+  "power_results.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk",
+      "vm-desktop-power",
+      "py-gate-records",
+      "tests-root-headless-session"
+    ]
+  },
+  "power_controls.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk"
+    ]
+  },
+  "monitor_brightness.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk"
+    ]
+  },
+  "display_capabilities.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk",
+      "tests-root-headless-session"
+    ]
+  },
+  "display_capabilities_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-lib-seeddesk"
+    ],
+    "flake": true
+  },
+  "sdr_baseline.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk",
+      "tests-root-headless-session",
+      "vm-full-display-configuration",
+      "vm-full-session-chain"
+    ]
+  },
+  "output_enable.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-lib-seeddesk",
+      "build-runtime-root",
+      "tests-root-headless-session",
+      "vm-full-display-configuration"
+    ]
+  },
+  "display_crtc_mapper.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-lib-seeddesk",
+      "build-runtime-root",
+      "tests-root-headless-session",
+      "vm-full-display-configuration"
+    ]
+  },
+  "display_crtc_mapper_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-lib-seeddesk"
+    ],
+    "flake": true
+  },
+  "sensor_service.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk"
+    ]
+  },
+  "sensor_service_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-lib-seeddesk"
+    ],
+    "flake": true
+  },
+  "panel_brightness.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk"
+    ]
+  },
+  "panel_brightness_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-lib-seeddesk"
+    ],
+    "flake": true
+  },
+  "automatic_display_runtime.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk",
+      "tests-root-headless-session"
+    ]
+  },
+  "charge_threshold.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk"
+    ]
+  },
+  "charge_threshold_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-lib-seeddesk"
+    ],
+    "flake": true
+  },
+  "physical_modifiers.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk",
+      "tests-root-headless-session"
+    ]
+  },
+  "physical_modifiers_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-lib-seeddesk"
+    ],
+    "flake": true
+  },
+  "sdr_baseline_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-lib-seeddesk"
+    ],
+    "flake": true
+  },
+  "session_brightness.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk",
+      "vm-desktop-power",
+      "tests-root-headless-session"
+    ]
+  },
+  "adaptive_sync.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk",
+      "tests-root-headless-session"
+    ]
+  },
+  "jit_vblank.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk",
+      "tests-root-headless-session"
+    ]
+  },
+  "realtime_rest.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk"
+    ]
+  },
+  "render_mode.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk",
+      "tests-root-headless-session"
+    ]
+  }
+}

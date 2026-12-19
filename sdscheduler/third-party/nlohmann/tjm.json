@@ -1,0 +1,33 @@
+{
+  "LICENSE-Apache-2.0-Abseil.txt": {
+    "jobs": [
+      "build-runtime-root",
+      "py-apps-catalog",
+      "tests-root-nd-test-controller-licenses",
+      "tests-root-test-controller-licenses"
+    ]
+  },
+  "LICENSE-RFC7049-code.txt": {
+    "jobs": [
+      "build-runtime-root",
+      "py-apps-catalog",
+      "tests-root-nd-test-controller-licenses",
+      "tests-root-test-controller-licenses"
+    ]
+  },
+  "LICENSE.MIT": {
+    "jobs": [
+      "build-runtime-root",
+      "py-apps-catalog",
+      "tests-root-nd-test-controller-licenses",
+      "tests-root-test-controller-licenses"
+    ]
+  },
+  "json.hpp": {
+    "jobs": [
+      "build-sdscheduler",
+      "py-apps-catalog",
+      "tests-sdscheduler"
+    ]
+  }
+}

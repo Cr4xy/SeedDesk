@@ -1,0 +1,23 @@
+{
+  "preun": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  },
+  "post": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  },
+  "postun": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  }
+}

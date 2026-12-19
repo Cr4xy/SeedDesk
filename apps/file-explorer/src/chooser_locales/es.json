@@ -1,0 +1,20 @@
+{
+  "File Explorer could not answer. Confirm again.": "El Explorador de archivos no pudo responder. Vuelva a confirmar.",
+  "File Explorer could not confirm whether its answer reached the program.": "El Explorador de archivos no pudo confirmar si su respuesta llegó al programa.",
+  "File Explorer could not prepare its answer to this file request.": "El Explorador de archivos no pudo preparar su respuesta a esta solicitud de archivo.",
+  "File Explorer could not prepare this selection.": "El Explorador de archivos no pudo preparar esta selección.",
+  "Scroll the file list and questions": "Desplazar la lista de archivos y las preguntas",
+  "SeedDesk answered something else about this file request.": "SeedDesk respondió algo inesperado sobre esta solicitud de archivo.",
+  "SeedDesk answered this file request in a way File Explorer does not understand.": "SeedDesk respondió a esta solicitud de archivo de una forma que el Explorador de archivos no entiende.",
+  "SeedDesk could not be reached about this file request.": "No se pudo contactar con SeedDesk para esta solicitud de archivo.",
+  "SeedDesk did not answer in time; confirm again.": "SeedDesk no respondió a tiempo; vuelva a confirmar.",
+  "SeedDesk did not confirm this answer. It may still be working.": "SeedDesk no confirmó esta respuesta. Puede que aún esté trabajando en ella.",
+  "SeedDesk did not confirm this selection outcome.": "SeedDesk no confirmó el resultado de esta selección.",
+  "SeedDesk did not confirm this selection submission.": "SeedDesk no confirmó el envío de esta selección.",
+  "SeedDesk did not return the updated lists.": "SeedDesk no devolvió las listas actualizadas.",
+  "SeedDesk's list update could not be read.": "No se pudo leer la actualización de la lista de SeedDesk.",
+  "The list could not be updated.": "No se pudo actualizar la lista.",
+  "The list watch could not be prepared.": "No se pudo preparar la supervisión de la lista.",
+  "This SeedDesk answers file requests differently than File Explorer expects.": "Esta versión de SeedDesk responde a las solicitudes de archivo de forma distinta a la que espera el Explorador de archivos.",
+  "This selection is too large to hand to the program in one answer. Choose fewer files and try again.": "Esta selección es demasiado grande para entregarla al programa en una sola respuesta. Elija menos archivos y vuelva a intentarlo."
+}

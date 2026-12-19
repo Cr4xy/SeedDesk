@@ -1,0 +1,47 @@
+{
+  "postinst": {
+    "jobs": [
+      "py-gate-lanes",
+      "vm-vkms-rendering",
+      "vm-full-session-chain",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  },
+  "postrm": {
+    "jobs": [
+      "py-gate-lanes",
+      "vm-vkms-rendering",
+      "vm-full-session-chain",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  },
+  "prerm": {
+    "jobs": [
+      "py-gate-lanes",
+      "vm-vkms-rendering",
+      "vm-full-session-chain",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  },
+  "kernel-postinst": {
+    "jobs": [
+      "py-gate-lanes",
+      "vm-vkms-rendering",
+      "vm-full-session-chain",
+      "tests-workflow",
+      "py-root-components",
+      "vm-desktop-account-session"
+    ]
+  },
+  "access-postinst": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-workflow",
+      "vm-desktop-services",
+      "py-root-components"
+    ]
+  }
+}

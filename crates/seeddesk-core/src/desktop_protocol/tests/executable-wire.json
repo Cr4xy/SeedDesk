@@ -1,0 +1,22 @@
+{
+  "api_version": 188,
+  "state_schema": 127,
+  "prepared_executable": {
+    "request": "11111111111111111111111111111111",
+    "reference": {
+      "session": "22222222222222222222222222222222",
+      "serial": 7
+    },
+    "application_id": "future-command",
+    "source": {
+      "build_id": "fixture-build",
+      "device": 1,
+      "inode": 2
+    },
+    "expires_monotonic_micros": 1000,
+    "result": {
+      "state": "prepared",
+      "path": "/owned/7/executable"
+    }
+  }
+}

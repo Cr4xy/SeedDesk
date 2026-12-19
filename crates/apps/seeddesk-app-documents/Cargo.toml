@@ -1,0 +1,46 @@
+[package]
+name = "seeddesk-app-documents"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+# Shared application code; never a member or dependency of the root workspace.
+[workspace]
+
+[patch.crates-io]
+smithay-client-toolkit = { path = "../../../third-party/smithay-client-toolkit" }
+
+[features]
+# Print presentation and its IPP/mDNS client: only an app that prints
+# compiles them (`printing` and `commands::printing`).
+printing = ["dep:seeddesk-printing"]
+test-support = ["seeddesk-app-services/test-support", "seeddesk-app-storage/test-support", "seeddesk-printing?/test-support", "seeddesk-app-widgets/test-support"]
+
+[dependencies]
+seeddesk-app-ui = { path = "../seeddesk-app-ui" }
+smithay-client-toolkit = { version = "=0.21.1", default-features = false, features = ["xkbcommon"] }
+seeddesk-app-widgets = { path = "../seeddesk-app-widgets" }
+seeddesk-app-drawing = { path = "../seeddesk-app-drawing" }
+seeddesk-app-media = { path = "../seeddesk-app-media" }
+seeddesk-app-storage = { path = "../seeddesk-app-storage" }
+seeddesk-app-services = { path = "../seeddesk-app-services" }
+seeddesk-filesystem = { path = "../../seeddesk-filesystem" }
+seeddesk-printing = { path = "../../seeddesk-printing", optional = true }
+seeddesk-ui = { path = "../../seeddesk-ui" }
+seeddesk-atomic-file = { path = "../../seeddesk-atomic-file" }
+rustix = { version = "=1.1.6", features = ["fs", "net", "process", "thread", "mount", "pty", "termios", "time"] }
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.157"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+
+[dev-dependencies]
+seeddesk-app-storage = { path = "../seeddesk-app-storage", features = ["test-support"] }
+seeddesk-app-widgets = { path = "../seeddesk-app-widgets", features = ["test-support"] }
+seeddesk-app-services = { path = "../seeddesk-app-services", features = ["test-support"] }

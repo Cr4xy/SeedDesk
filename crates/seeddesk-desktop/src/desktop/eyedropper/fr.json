@@ -1,0 +1,17 @@
+{
+  "title": "Choisir une couleur à l'écran",
+  "begin": "Choisir la couleur",
+  "confirm": "Utiliser la couleur",
+  "cancel": "Annuler",
+  "question.intro": "Cette application souhaite lire une couleur de votre écran.",
+  "question.freeze": "Choisir la couleur fige l'écran. Rien n'est encore partagé.",
+  "question.confirm": "Confirmer un pixel ne partage que sa couleur. Échap pour annuler.",
+  "selecting.point": "Déplacez le pointeur pour sélectionner un pixel de l'écran figé.",
+  "selecting.keys": "Les flèches déplacent d'un pixel. Tab / Maj+Tab changent d'écran.",
+  "selecting.confirm": "Cliquez sur un pixel, sur Utiliser la couleur ou appuyez sur Entrée pour la partager. Échap pour annuler.",
+  "requester.identified": "Demandé par",
+  "requester.unidentified": "SeedDesk ne peut pas identifier le programme à l'origine de la demande.",
+  "target.coordinates": "{output} : {x}, {y}",
+  "target.none": "Pointez sur un pixel de l'écran pour le sélectionner.",
+  "question.status": "Vous pouvez annuler sans partager de couleur."
+}

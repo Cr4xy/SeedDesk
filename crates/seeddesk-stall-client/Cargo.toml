@@ -1,0 +1,25 @@
+# Content-free frame diagnostics: the reporting half every SeedDesk-owned
+# client that draws links (the desktop generation, the Mutator and every app,
+# through seeddesk-app-ui), and the receiver's schema Task Manager reads.
+[package]
+name = "seeddesk-stall-client"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[dependencies]
+# The shared toolkit's measurement clock, which a headless test freezes.
+seeddesk-interaction = { path = "../seeddesk-interaction" }
+# The peer-credential read and the receiver's never-waiting liveness probe.
+rustix = { version = "=1.1.6", features = ["net"] }
+# Reports and persisted findings are bounded JSON documents.
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.157"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

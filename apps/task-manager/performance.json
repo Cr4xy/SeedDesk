@@ -1,0 +1,34 @@
+{
+  "cases": [
+    {
+      "id": "task-manager.refresh",
+      "package": "app:task-manager",
+      "test": "performance::refresh_cycle_with_screen_reader",
+      "component": "app:task-manager",
+      "units": "processes in the table",
+      "description": "Run one periodic refresh timer tick and worker snapshot arrival through Task Manager's window and shell while a screen reader asks for the window; scale multiplies the listed processes",
+      "sources": [
+        "src/main.rs",
+        "src/app.rs",
+        "src/paint.rs",
+        "src/inspect.rs"
+      ],
+      "shared_sources": {
+        "seeddesk-app-window": [
+          "src/shell.rs",
+          "src/shell/accessibility.rs",
+          "src/shell/due.rs",
+          "src/shell/draw.rs"
+        ]
+      },
+      "tags": [
+        "task-manager",
+        "refresh",
+        "paint",
+        "accessibility",
+        "frame",
+        "budget"
+      ]
+    }
+  ]
+}

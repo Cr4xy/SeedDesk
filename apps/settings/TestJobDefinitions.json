@@ -1,0 +1,109 @@
+{
+  "standard_jobs": {
+    "uses": [
+      "seeddesk-app-ui",
+      "seeddesk-control-ui",
+      "seeddesk-ui",
+      "seeddesk-atomic-file",
+      "seeddesk-wait",
+      "seeddesk-asset-repositories",
+      "seeddesk-locale",
+      "seeddesk-printing",
+      "seeddesk-test-seal",
+      "seeddesk-app-toolkit",
+      "seeddesk-app-network",
+      "seeddesk-app-bluetooth",
+      "seeddesk-app-obex",
+      "seeddesk-app-network-manager",
+      "seeddesk-app-documents",
+      "seeddesk-app-drawing",
+      "seeddesk-app-media",
+      "seeddesk-app-services",
+      "seeddesk-app-storage",
+      "seeddesk-app-widgets",
+      "seeddesk-app-window",
+      "seeddesk-appearance",
+      "seeddesk-text",
+      "seeddesk-interaction",
+      "seeddesk-accessibility"
+    ],
+    "formatted": [
+      {
+        "suffix": "",
+        "package": "settings"
+      },
+      {
+        "suffix": "-ui",
+        "package": "seeddesk-settings-ui"
+      },
+      {
+        "suffix": "-input",
+        "package": "seeddesk-settings-input"
+      },
+      {
+        "suffix": "-connections",
+        "package": "seeddesk-settings-connections"
+      }
+    ],
+    "unit": [
+      "--all-targets",
+      "-p seeddesk-app-ui",
+      "-p seeddesk-control-ui",
+      "-p seeddesk-app-toolkit",
+      "-p seeddesk-app-network",
+      "-p seeddesk-settings-ui",
+      "-p seeddesk-settings-input",
+      "-p seeddesk-settings-connections"
+    ],
+    "tests": [
+      {
+        "suffix": "",
+        "package": "settings",
+        "target": "bin:settings"
+      },
+      {
+        "suffix": "-proxy-https",
+        "package": "settings",
+        "target": "test:proxy_https"
+      },
+      {
+        "suffix": "-ui",
+        "package": "seeddesk-settings-ui",
+        "target": "lib:seeddesk_settings_ui"
+      },
+      {
+        "suffix": "-input",
+        "package": "seeddesk-settings-input",
+        "target": "lib:seeddesk_settings_input"
+      },
+      {
+        "suffix": "-connections",
+        "package": "seeddesk-settings-connections",
+        "target": "lib:seeddesk_settings_connections"
+      }
+    ],
+    "host_needs": [
+      "locale-library",
+      "wayland-development",
+      "keyboard-development",
+      "native-library-discovery"
+    ],
+    "test_host_needs": [
+      "test-python-dbus",
+      "test-python-gobject",
+      "test-network-manager-introspection"
+    ]
+  },
+  "groups": {
+    "app-checks-exercising-seeddesk-printing": [
+      "fmt-app-settings",
+      "clippy-app-settings"
+    ],
+    "account-profile-consumers": [
+      "build-rust-app-settings",
+      "tests-app-settings",
+      "clippy-app-settings",
+      "build-app-settings"
+    ]
+  }
+}

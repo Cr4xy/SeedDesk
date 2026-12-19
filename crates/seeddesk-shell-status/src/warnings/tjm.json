@@ -1,0 +1,80 @@
+{
+  "official_updates.rs": {
+    "jobs": [
+      "fmt-seeddesk-shell-status",
+      "clippy-seeddesk-shell-status",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-shell-status",
+      "tests-root-headless-session",
+      "theme-ratchet"
+    ]
+  },
+  "root_work.rs": {
+    "jobs": [
+      "fmt-seeddesk-shell-status",
+      "clippy-seeddesk-shell-status",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-shell-status",
+      "theme-ratchet"
+    ]
+  },
+  "rust_toolchain.rs": {
+    "jobs": [
+      "fmt-seeddesk-shell-status",
+      "clippy-seeddesk-shell-status",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-shell-status",
+      "tests-root-headless-session",
+      "theme-ratchet"
+    ]
+  },
+  "server_updates.rs": {
+    "jobs": [
+      "fmt-seeddesk-shell-status",
+      "clippy-seeddesk-shell-status",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-shell-status",
+      "theme-ratchet"
+    ]
+  },
+  "update_checks.rs": {
+    "jobs": [
+      "fmt-seeddesk-shell-status",
+      "clippy-seeddesk-shell-status",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-shell-status",
+      "tests-root-headless-session",
+      "theme-ratchet"
+    ]
+  }
+}

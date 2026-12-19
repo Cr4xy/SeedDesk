@@ -1,0 +1,19 @@
+{
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-seeddesk-app-gpu",
+      "@app-test-builds-using-seeddesk-app-gpu",
+      "app-catalog",
+      "py-apps-catalog",
+      "py-gate-lanes",
+      "py-test-job-coverage",
+      "@app-tests-of-seeddesk-app-gpu",
+      "@app-payloads-using-seeddesk-app-gpu",
+      "doctests-seeddesk-app-gpu",
+      "@app-checks-exercising-seeddesk-app-gpu",
+      "@app-lockfiles-using-seeddesk-app-gpu",
+      "build-calculator-footage",
+      "clippy-seeddesk-app-gpu"
+    ]
+  }
+}

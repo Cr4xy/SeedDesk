@@ -1,0 +1,2 @@
+# Runs under --all-features (currently fault-injection; no Desktop unit test needs broker/controller faults yet).
+# Register exact tests when justified; a test may also appear in normal.toml if explained beside it.

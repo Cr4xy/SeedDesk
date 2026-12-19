@@ -1,0 +1,358 @@
+{
+  "about": "Every model a Mutator chat or an automatic repair can run on. This file is the only place a model is declared: the Mutator's new-chat picker, mixed-chat handovers, prices, the merge manager's repair choices and the VM tests all read it. docs/agents/reference/AGENT_MODELS.md says how to add, replace or retire a model. Never delete or rename an entry in models: chats started on it record its key and must keep reading cleanly. To stop offering a model, take its key out of picker. The picker's rows, top to bottom, are also the only ranking automatic repairs climb when one fails, and the models of its top row are the Flagship models trusted to repair the broker and the gate's own harness unattended.",
+  "picker": [
+    {
+      "heading": "Flagship",
+      "models": ["codex-astra63", "claude-opus55", "claude-fable52", "gemini-neon"]
+    },
+    {
+      "heading": "Budget",
+      "models": ["codex-sol61", "codex-luna", "claude-sonnet"]
+    },
+    {
+      "heading": "Security Models",
+      "models": ["codex-astra-blue", "codex-sol61-blue", "codex-sol6-blue", "claude-mythos52"]
+    }
+  ],
+  "models": [
+    {
+      "key": "codex-astra",
+      "note": "The original gpt-6-astra, superseded by gpt-6.3-astra.",
+      "backend": "codex",
+      "provider_id": "gpt-6-astra",
+      "label": "gpt-6-astra",
+      "short_label": "Astra",
+      "rates": {
+        "input": 10.0,
+        "cached_input": 1.0,
+        "output": 50.0,
+        "cache_creation": 10.0,
+        "cache_creation_1h": 10.0
+      }
+    },
+    {
+      "key": "codex-sol",
+      "note": "The former Codex flagship, no longer offered.",
+      "backend": "codex",
+      "provider_id": "gpt-5.6-sol",
+      "label": "gpt-5.6-sol",
+      "short_label": "Sol",
+      "rates": {
+        "input": 5.0,
+        "cached_input": 0.5,
+        "output": 30.0,
+        "cache_creation": 5.0,
+        "cache_creation_1h": 5.0
+      }
+    },
+    {
+      "key": "claude-opus",
+      "note": "The original Opus 5, superseded by Opus 5.5.",
+      "backend": "claude",
+      "provider_id": "claude-opus-5",
+      "label": "Opus 5",
+      "short_label": "Opus 5",
+      "usage_family": "Opus",
+      "rates": {
+        "input": 5.0,
+        "cached_input": 0.5,
+        "output": 25.0,
+        "cache_creation": 6.25,
+        "cache_creation_1h": 10.0
+      },
+      "fast_rates": {
+        "input": 10.0,
+        "cached_input": 1.0,
+        "output": 50.0,
+        "cache_creation": 12.5,
+        "cache_creation_1h": 20.0
+      }
+    },
+    {
+      "key": "claude-opus55",
+      "backend": "claude",
+      "provider_id": "claude-opus-5-5",
+      "label": "Opus 5.5",
+      "short_label": "Opus 5.5",
+      "usage_family": "Opus",
+      "rates": {
+        "input": 4.0,
+        "cached_input": 0.2,
+        "output": 20.0,
+        "cache_creation": 5.0,
+        "cache_creation_1h": 8.0
+      },
+      "fast_rates": {
+        "input": 8.0,
+        "cached_input": 0.4,
+        "output": 40.0,
+        "cache_creation": 10.0,
+        "cache_creation_1h": 16.0
+      }
+    },
+    {
+      "key": "claude-fable",
+      "note": "The original Fable 5, superseded by Fable 5.1.",
+      "backend": "claude",
+      "provider_id": "claude-fable-5",
+      "label": "Fable 5",
+      "short_label": "Fable 5",
+      "usage_family": "Fable",
+      "may_bill_credits": true,
+      "rates": {
+        "input": 10.0,
+        "cached_input": 1.0,
+        "output": 50.0,
+        "cache_creation": 12.5,
+        "cache_creation_1h": 20.0
+      }
+    },
+    {
+      "key": "claude-fable51",
+      "note": "Fable 5.1, superseded by Fable 5.2.",
+      "backend": "claude",
+      "provider_id": "claude-fable-5-1",
+      "label": "Fable 5.1",
+      "short_label": "Fable 5.1",
+      "usage_family": "Fable",
+      "may_bill_credits": true,
+      "rates": {
+        "input": 10.0,
+        "cached_input": 0.25,
+        "output": 50.0,
+        "cache_creation": 12.5,
+        "cache_creation_1h": 20.0
+      }
+    },
+    {
+      "key": "cursor-sol",
+      "note": "Retired Cursor provider entry kept so existing records still read.",
+      "backend": "cursor",
+      "provider_id": "gpt-5.6-sol-max",
+      "label": "GPT-5.6 Sol 1M Max",
+      "short_label": "Sol"
+    },
+    {
+      "key": "cursor-opus",
+      "note": "Retired Cursor provider entry kept with its historical provider_id so existing records still read.",
+      "backend": "cursor",
+      "provider_id": "claude-opus-5-thinking-max",
+      "label": "Opus 5 1M High",
+      "short_label": "Opus"
+    },
+    {
+      "key": "cursor-grok46",
+      "note": "Retired Cursor provider entry kept so existing records still read.",
+      "backend": "cursor",
+      "provider_id": "cursor-grok-4.6-high-fast",
+      "label": "Grok 4.6 High Fast",
+      "short_label": "Grok 4.6"
+    },
+    {
+      "key": "codex-spark",
+      "note": "The former Codex budget choice. Sol 6.1 took its tile, and Codex no longer serves it on a ChatGPT login.",
+      "backend": "codex",
+      "provider_id": "gpt-5.3-codex-spark",
+      "label": "gpt-5.3-codex-spark",
+      "short_label": "Spark",
+      "rates": {
+        "input": 1.75,
+        "cached_input": 0.175,
+        "output": 14.0,
+        "cache_creation": 1.75,
+        "cache_creation_1h": 1.75
+      }
+    },
+    {
+      "key": "codex-sol61",
+      "note": "GPT-6.1 Sol pinned to xhigh reasoning. These are OpenAI's short-context rates: prompts over 272K input tokens cost more, which no rate here models.",
+      "backend": "codex",
+      "provider_id": "gpt-6.1-sol",
+      "codex_reasoning_effort": "xhigh",
+      "label": "gpt-6.1-sol xhigh",
+      "short_label": "Sol 6.1",
+      "rates": {
+        "input": 2.0,
+        "cached_input": 0.1,
+        "output": 10.0,
+        "cache_creation": 2.0,
+        "cache_creation_1h": 2.0
+      }
+    },
+    {
+      "key": "codex-luna",
+      "backend": "codex",
+      "provider_id": "gpt-5.6-luna",
+      "label": "gpt-5.6-luna",
+      "short_label": "Luna",
+      "rates": {
+        "input": 0.2,
+        "cached_input": 0.02,
+        "output": 1.2,
+        "cache_creation": 0.2,
+        "cache_creation_1h": 0.2
+      }
+    },
+    {
+      "key": "claude-sonnet",
+      "backend": "claude",
+      "provider_id": "claude-sonnet-5",
+      "label": "Sonnet 5",
+      "short_label": "Sonnet",
+      "rates": {
+        "input": 2.0,
+        "cached_input": 0.2,
+        "output": 10.0,
+        "cache_creation": 2.5,
+        "cache_creation_1h": 4.0
+      }
+    },
+    {
+      "key": "cursor-kimi",
+      "note": "Retired Cursor provider entry kept so existing records still read.",
+      "backend": "cursor",
+      "provider_id": "kimi-k3-max",
+      "label": "Kimi K3 Max",
+      "short_label": "Kimi"
+    },
+    {
+      "key": "cursor-grok",
+      "note": "Retired Cursor provider entry kept so existing records still read.",
+      "backend": "cursor",
+      "provider_id": "cursor-grok-4.5-high-fast",
+      "label": "Grok 4.5 High Fast",
+      "short_label": "Grok 4.5"
+    },
+    {
+      "key": "cursor-auto",
+      "note": "Retired Cursor provider entry kept so existing records still read.",
+      "backend": "cursor",
+      "provider_id": "auto",
+      "label": "Auto",
+      "short_label": "Auto"
+    },
+    {
+      "key": "codex-astra-blue",
+      "backend": "codex",
+      "provider_id": "gpt-6-astra",
+      "label": "gpt-6-astra \u00b7 Daybreak Blue",
+      "short_label": "Astra Blue",
+      "usage_family": "Astra",
+      "codex_access_program": "daybreakBlue",
+      "security_priority": 3,
+      "rates": {
+        "input": 10.0,
+        "cached_input": 1.0,
+        "output": 50.0,
+        "cache_creation": 10.0,
+        "cache_creation_1h": 10.0
+      },
+      "note": "Offered only with fresh account-specific model discovery confirming Daybreak Blue. The concrete model and access program remain fixed for existing chats."
+    },
+    {
+      "key": "codex-sol61-blue",
+      "backend": "codex",
+      "provider_id": "gpt-6.1-sol",
+      "label": "gpt-6.1-sol \u00b7 Daybreak Blue",
+      "short_label": "Sol 6.1 Blue",
+      "usage_family": "Sol 6.1",
+      "codex_access_program": "daybreakBlue",
+      "security_priority": 2,
+      "rates": {
+        "input": 2.0,
+        "cached_input": 0.1,
+        "output": 10.0,
+        "cache_creation": 2.0,
+        "cache_creation_1h": 2.0
+      },
+      "note": "Offered only with fresh account-specific model discovery confirming Daybreak Blue. The concrete model and access program remain fixed for existing chats."
+    },
+    {
+      "key": "codex-sol6-blue",
+      "backend": "codex",
+      "provider_id": "gpt-6-sol",
+      "label": "gpt-6-sol \u00b7 Daybreak Blue",
+      "short_label": "Sol 6 Blue",
+      "usage_family": "Sol 6",
+      "codex_access_program": "daybreakBlue",
+      "security_priority": 1,
+      "rates": {
+        "input": 2.0,
+        "cached_input": 0.2,
+        "output": 10.0,
+        "cache_creation": 2.0,
+        "cache_creation_1h": 2.0
+      },
+      "note": "Offered only with fresh account-specific model discovery confirming Daybreak Blue. The concrete model and access program remain fixed for existing chats."
+    },
+    {
+      "key": "gemini-neon",
+      "backend": "gemini",
+      "provider_id": "gemini-4-neon-xhigh",
+      "label": "4 Neon",
+      "short_label": "Neon",
+      "usage_family": "Gemini"
+    },
+    {
+      "key": "claude-fable52",
+      "backend": "claude",
+      "provider_id": "claude-fable-5-2",
+      "label": "Fable 5.2",
+      "short_label": "Fable 5.2",
+      "usage_family": "Fable",
+      "may_bill_credits": true,
+      "rates": {
+        "input": 8.0,
+        "cached_input": 0.2,
+        "output": 40.0,
+        "cache_creation": 10.0,
+        "cache_creation_1h": 16.0
+      },
+      "fast_rates": {
+        "input": 16.0,
+        "cached_input": 0.4,
+        "output": 80.0,
+        "cache_creation": 20.0,
+        "cache_creation_1h": 32.0
+      }
+    },
+    {
+      "key": "claude-mythos52",
+      "note": "Offered only while an enabled Claude account is marked as having Mythos in Settings. Its chats run on no other account.",
+      "backend": "claude",
+      "provider_id": "claude-mythos-5-2",
+      "label": "Mythos 5.2",
+      "short_label": "Mythos 5.2",
+      "usage_family": "Mythos",
+      "security_priority": 1,
+      "rates": {
+        "input": 8.0,
+        "cached_input": 0.2,
+        "output": 40.0,
+        "cache_creation": 10.0,
+        "cache_creation_1h": 16.0
+      },
+      "fast_rates": {
+        "input": 16.0,
+        "cached_input": 0.4,
+        "output": 80.0,
+        "cache_creation": 20.0,
+        "cache_creation_1h": 32.0
+      }
+    },
+    {
+      "key": "codex-astra63",
+      "backend": "codex",
+      "provider_id": "gpt-6.3-astra",
+      "label": "gpt-6.3-astra",
+      "short_label": "Astra 6.3",
+      "rates": {
+        "input": 10.0,
+        "cached_input": 1.0,
+        "output": 50.0,
+        "cache_creation": 10.0,
+        "cache_creation_1h": 10.0
+      }
+    }
+  ]
+}

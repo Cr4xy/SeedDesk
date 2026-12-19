@@ -1,0 +1,18 @@
+{
+  "agent.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-core",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "tests-root-headless-session",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features"
+    ]
+  }
+}

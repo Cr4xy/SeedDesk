@@ -1,0 +1,117 @@
+{
+  ".gitignore": {
+    "jobs": [
+      "py-apps-catalog"
+    ]
+  },
+  ".gitleaks.toml": {
+    "jobs": []
+  },
+  "AGENTS.md": {
+    "jobs": []
+  },
+  "CONTRIBUTING.md": {
+    "jobs": []
+  },
+  "Cargo.lock": {
+    "jobs": [
+      "@rust-root",
+      "vm-vkms-rendering",
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "osv-root",
+      "py-apps-catalog"
+    ]
+  },
+  "Cargo.toml": {
+    "jobs": [
+      "@rust-root",
+      "vm-vkms-rendering",
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "app-catalog",
+      "osv-root",
+      "py-apps-catalog",
+      "py-desktop-scenarios",
+      "py-gate-lanes",
+      "py-mutator-lane",
+      "py-release-builds",
+      "py-test-job-coverage"
+    ]
+  },
+  "LICENSE": {
+    "jobs": [
+      "app-catalog",
+      "build-runtime-root",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "py-apps-catalog",
+      "tests-root-nd-test-controller-licenses",
+      "tests-root-test-controller-licenses"
+    ]
+  },
+  "README.md": {
+    "jobs": []
+  },
+  "Makefile": {
+    "jobs": [
+      "py-build-caches",
+      "py-dependency-updates",
+      "py-gate-lanes",
+      "py-gate-records",
+      "py-mutator-lane",
+      "py-mutator-scenarios",
+      "tests-root-bin-seeddeskctl",
+      "tests-merge-manager-others",
+      "tests-root-nd-bin-seeddeskctl",
+      "vm-full-session-chain",
+      "py-flake-gate"
+    ]
+  },
+  "SECURITY.md": {
+    "jobs": []
+  },
+  "SUPPORT.md": {
+    "jobs": []
+  },
+  "THIRD_PARTY.md": {
+    "jobs": [
+      "build-runtime-root",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-nd-test-controller-licenses",
+      "tests-root-test-controller-licenses",
+      "py-gate-lanes"
+    ]
+  },
+  "build.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk",
+      "fmt-seeddesk",
+      "py-gate-records"
+    ]
+  },
+  "clippy.toml": {
+    "jobs": [
+      "@root-clippy",
+      "py-root-boundary",
+      "py-gate-lanes-4"
+    ]
+  },
+  "rust-toolchain.toml": {
+    "jobs": [
+      "py-dependency-updates",
+      "py-root-boundary"
+    ]
+  },
+  "third-party-licenses.json": {
+    "jobs": [
+      "py-apps-catalog"
+    ]
+  }
+}

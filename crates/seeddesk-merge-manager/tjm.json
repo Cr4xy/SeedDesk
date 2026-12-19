@@ -1,0 +1,22 @@
+{
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "build-runtime-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "clippy-seeddesk-merge-manager",
+      "tests-merge-manager-integration-recovery",
+      "tests-merge-manager-landing",
+      "tests-merge-manager-repair",
+      "tests-merge-manager-conflicts",
+      "tests-merge-manager-others",
+      "tests-mutator-merge-manager-daemon",
+      "py-release-builds",
+      "py-apps-catalog",
+      "py-gate-lanes",
+      "py-test-job-coverage",
+      "osv-root"
+    ]
+  }
+}

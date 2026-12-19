@@ -1,0 +1,21 @@
+# The one configuration every deterministic property test runs with: a fixed
+# seed, so a failure replays on the same revision, and no persisted failures,
+# which a sealed test could not write and which would change a later run's
+# inputs. A dev-dependency only: no program SeedDesk runs reaches it.
+[package]
+name = "seeddesk-proptest"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[dependencies]
+# The property-test runner whose configuration this crate fixes.
+proptest = "1.7"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

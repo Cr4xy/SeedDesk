@@ -1,0 +1,27 @@
+{
+  "calculator.footage": {
+    "jobs": [
+      "tests-root-footage"
+    ]
+  },
+  "desktop.footage": {
+    "jobs": [
+      "tests-root-footage"
+    ]
+  },
+  "mutator.footage": {
+    "jobs": [
+      "tests-root-footage"
+    ]
+  },
+  "notepad.footage": {
+    "jobs": [
+      "tests-root-footage"
+    ]
+  },
+  "spaceship.footage": {
+    "jobs": [
+      "tests-root-footage"
+    ]
+  }
+}

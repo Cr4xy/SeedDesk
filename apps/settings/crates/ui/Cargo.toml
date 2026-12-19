@@ -1,0 +1,44 @@
+[package]
+name = "seeddesk-settings-ui"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[features]
+test-support = ["seeddesk-app-drawing/test-support", "seeddesk-app-services/test-support", "seeddesk-app-ui/test-support", "seeddesk-app-widgets/test-support", "seeddesk-app-window/test-support"]
+
+[dependencies]
+# The shared app crates this app builds on: each one for what it uses
+# (docs/agents/reference/APPS.md, "Build on the shared crates first").
+seeddesk-app-drawing = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-services = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-widgets = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-window = { version = "*", registry = "seeddesk-app-api" }
+# Native cursor and input inventory values in the page contract.
+seeddesk-app-ui = { version = "*", registry = "seeddesk-app-api" }
+# Generic Settings form model and lifecycle.
+seeddesk-control-ui = { version = "*", registry = "seeddesk-app-api" }
+# Appearance, controls and accessibility value types.
+seeddesk-ui = { version = "*", registry = "seeddesk-app-api" }
+# Language identities used when refreshing retained messages.
+seeddesk-locale = { version = "*", registry = "seeddesk-app-api" }
+# Existing seat vocabulary; the page owns no native event loop.
+smithay-client-toolkit = { version = "=0.21.1", default-features = false, features = ["xkbcommon"] }
+# Published page inspection and inventory payloads.
+serde_json = "=1.0.157"
+
+[dev-dependencies]
+# The shared crates' test support: scratch directories, test windows and
+# fixtures, as every app's tests compile them.
+seeddesk-app-drawing = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-services = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-ui = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-widgets = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-window = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+[lints.clippy]
+all = { level = "deny", priority = -1 }

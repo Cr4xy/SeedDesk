@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="seeddesk_shell_v1">
+  <copyright>
+    Copyright (c) 2026 Brotcrunsher and SeedDesk contributors
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+  </copyright>
+
+  <description summary="surfaces the desktop shell places inside its own furniture">
+    A client surface is normally a window: the desktop lays it out, stacks it
+    among the others, and draws the shell over it. This extension is the other
+    kind. An inlay is a surface the desktop shell sets into its own furniture
+    — a tray icon on a bar, an applet, a readout — drawn above the shell art
+    rather than under it, at a place and a size the shell alone decides.
+
+    The client says only what kind of thing it is offering, as a role name the
+    desktop's shell interprets; the compositor carries that name without
+    reading it. A shell that has nowhere to put an inlay configures it to no
+    size at all and draws nothing, and the client keeps the object for as long
+    as it wants the offer to stand.
+  </description>
+
+  <interface name="seeddesk_shell_v1" version="1">
+    <description summary="offers surfaces to the desktop shell">
+      The factory a client binds to hand the shell surfaces of its own.
+      Destroying it does not destroy the inlays already made from it.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the factory">
+        Inlays created through this object are unaffected.
+      </description>
+    </request>
+
+    <request name="get_inlay">
+      <description summary="offer a surface to the shell">
+        Gives the surface the inlay role and offers it to the desktop shell
+        under a role name of the client's choosing.
+
+        The role name must be one to 64 bytes of ASCII letters, digits, '_',
+        '-', or '.', and names a kind of shell furniture rather than this one
+        surface; "tray_icon" is the name SeedDesk's shell reads as an icon for
+        its bar tray. An invalid role, a surface that already carries another
+        role, or an exhausted desktop inlay limit refuses this one offer: the
+        returned inlay object remains inert and receives no configure. It does
+        not terminate the client's connection, because an optional piece of
+        shell furniture must not take the application's other surfaces down.
+
+        The surface has no size until the shell configures one. A client
+        attaches its first buffer after that configure, and every later
+        configure states the size the shell is now showing it at.
+      </description>
+      <arg name="id" type="new_id" interface="seeddesk_inlay_v1"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+      <arg name="role" type="string" summary="what kind of inlay this is"/>
+    </request>
+  </interface>
+
+  <interface name="seeddesk_inlay_v1" version="1">
+    <description summary="one surface the shell places">
+      One offered surface, for as long as its client wants the offer to stand.
+      Destroying it withdraws the surface from the shell; the wl_surface keeps
+      its inlay role and may not be reused for anything else.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="withdraw the surface from the shell"/>
+    </request>
+
+    <event name="configure">
+      <description summary="the size the shell is showing this inlay at">
+        The box the shell has set aside for this inlay, in surface-local
+        coordinates. A client draws exactly this size; anything it paints
+        outside the box is clipped away.
+
+        A width and height of zero mean the shell is showing the inlay
+        nowhere at all — it has no room, or it is covering its whole desktop
+        with something else. The client keeps the object and draws again when
+        a later configure gives it a box back.
+      </description>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </event>
+  </interface>
+</protocol>

@@ -1,0 +1,12 @@
+{
+  "activate_v1.py": {
+    "jobs": [
+      "py-root-components"
+    ]
+  },
+  "cli.py": {
+    "jobs": [
+      "py-root-components"
+    ]
+  }
+}

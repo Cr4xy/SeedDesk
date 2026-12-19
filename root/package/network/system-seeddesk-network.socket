@@ -1,0 +1,12 @@
+[Unit]
+Description=SeedDesk fixed cgroup and read-only counter protocol
+
+[Socket]
+ListenStream=/run/seeddesk-network/control
+SocketUser=__DESKTOP_UID__
+SocketMode=0600
+DirectoryMode=0755
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

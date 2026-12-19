@@ -1,0 +1,127 @@
+[package]
+name = "text-from-picture"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.86"
+license = "MIT"
+publish = false
+
+# Repository-native apps own their lockfiles and acceptance gates independently
+# of SeedDesk's root workspace.
+[workspace]
+
+[[bin]]
+name = "text-from-picture"
+path = "src/main.rs"
+
+[dependencies]
+# The OCR engine: a convolutional text detector and a recognizer, both pure
+# Rust and both run entirely in this process. Nothing here is a language model
+# and nothing here opens a network connection.
+# Select RTen format explicitly: OCRS 0.13.1 adds unused ONNX support to its
+# defaults, which would enable RTen's second model parser despite the line below.
+ocrs = { version = "=0.13.1", default-features = false, features = ["rten"] }
+# The inference runtime ocrs runs its two models on. `rten_format` alone is
+# selected because the vendored models are in that format; ONNX support would
+# pull a second model parser this app can never reach. This must match OCRS's
+# runtime: OcrEngineParams exposes RTen's Model type, so use the 0.26 release
+# required by OCRS 0.13.
+rten = { version = "=0.26.0", default-features = false, features = ["rten_format"] }
+# Decoding whatever a copy put on the clipboard, through the picture reader
+# every SeedDesk app shares. PNG is what SeedDesk's own capture writes; BMP and
+# JPEG are what an old drawing program and a photograph offer. The media crate
+# draws nothing, so this filter links no window, font or toolkit crate.
+seeddesk-app-media = { version = "*", registry = "seeddesk-app-api" }
+# The person's Language & Region choices its messages and numbers follow.
+seeddesk-app-services = { version = "*", registry = "seeddesk-app-api" }
+# Staged detection shares OCRS geometry and feeds bounded floating-point lines
+# through its public tensor image interface. Keep these on OCRS's versions.
+rten-imageproc = "=0.26.0"
+rten-tensor = "=0.26.0"
+
+[dev-dependencies]
+# The tests draw their own fixtures rather than carrying picture files, with
+# the shared rasterizer every SeedDesk app draws text with and a vendored
+# DejaVu face. That is what keeps the OCR tests offline and readable: the
+# expected text is in the test beside the picture made from it.
+seeddesk-text = { version = "*", registry = "seeddesk-app-api" }
+# The measurement every app's opt-in performance workloads share.
+seeddesk-app-storage = { version = "*", registry = "seeddesk-app-api" }
+# Disk-backed decoder fixtures use the test harness's declared small store.
+seeddesk-test-seal = { version = "*", registry = "seeddesk-app-api" }
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 16
+# An overflow in model-derived sizes must end this disposable OCR process.
+# Libtest still unwinds, which lets the regression tests observe the panic.
+panic = "abort"
+
+# RTen 0.26 multiplies model-derived dimensions and strides without checked
+# arithmetic, then relies on those lengths before unchecked memory accesses.
+# This is shipped-runtime hardening, not the checked-test policy owned by
+# scripts/cargo.sh. Leave ThinLTO, codegen units and debug assertions alone.
+# Include every locked RTen crate and its OCR caller; keep the overrides in
+# step with the lockfile when updating the inference stack. Named overrides
+# also survive the performance recipe's global overflow-checks=false, so its
+# measurements include the hardening. Check the app's own instantiations too.
+[profile.release.package.text-from-picture]
+overflow-checks = true
+
+[profile.release.package.ocrs]
+overflow-checks = true
+
+[profile.release.package.rten]
+overflow-checks = true
+
+[profile.release.package.rten-base]
+overflow-checks = true
+
+[profile.release.package.rten-gemm]
+overflow-checks = true
+
+[profile.release.package.rten-imageproc]
+overflow-checks = true
+
+[profile.release.package.rten-model-file]
+overflow-checks = true
+
+[profile.release.package.rten-parallel]
+overflow-checks = true
+
+[profile.release.package.rten-shape-inference]
+overflow-checks = true
+
+[profile.release.package.rten-simd]
+overflow-checks = true
+
+[profile.release.package.rten-tensor]
+overflow-checks = true
+
+[profile.release.package.rten-vecmath]
+overflow-checks = true
+
+[profile.test]
+# Debug builds of ocrs and rten are, in upstream's own words, extremely slow —
+# slow enough that a recognition the release build finishes in a tenth of a
+# second takes minutes. The tests run the real engine over real pictures, so
+# the whole test profile is optimized rather than one package of it.
+opt-level = 2
+
+# The lockfile holds several transitive crates below their newest release —
+# bitflags, crc32fast, the crossbeam family, either, flate2, hermit-abi,
+# smallvec, syn and the wasm-bindgen family. That is deliberate and is not
+# staleness: SeedDesk's supply-chain precheck refuses any crates.io version
+# published less than thirty full days ago, and a fresh resolution of a new app
+# picks exactly those. Each is pinned to the version another lockfile in this
+# repository already carries, or to the newest release old enough to pass.
+# Regenerating the lockfile undoes it and fails the gate before anything is
+# compiled; `scripts/dependency_security.py --manifest apps/text-from-picture/Cargo.toml`
+# says which ones to bring back.
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

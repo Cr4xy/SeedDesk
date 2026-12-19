@@ -1,0 +1,11 @@
+{
+  "tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-printing",
+      "@app-test-builds-using-seeddesk-printing",
+      "@app-tests-of-seeddesk-printing",
+      "clippy-seeddesk-printing"
+    ],
+    "flake": true
+  }
+}

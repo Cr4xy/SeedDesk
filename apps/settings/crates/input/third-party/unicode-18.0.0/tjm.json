@@ -1,0 +1,62 @@
+{
+  "DerivedName.txt": {
+    "jobs": [
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings-input",
+      "build-app-settings",
+      "check-app-settings",
+      "fmt-app-settings-input"
+    ]
+  },
+  "NameAliases.txt": {
+    "jobs": [
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings-input",
+      "build-app-settings",
+      "check-app-settings",
+      "fmt-app-settings-input"
+    ]
+  },
+  "license.txt": {
+    "jobs": [
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings-input",
+      "build-app-settings",
+      "check-app-settings",
+      "fmt-app-settings-input"
+    ]
+  },
+  "DerivedName.txt.gz": {
+    "jobs": [
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings-input",
+      "build-app-settings",
+      "check-app-settings",
+      "fmt-app-settings-input"
+    ]
+  },
+  "NameAliases.txt.gz": {
+    "jobs": [
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings-input",
+      "build-app-settings",
+      "check-app-settings",
+      "fmt-app-settings-input"
+    ]
+  },
+  "README.md": {
+    "jobs": [
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings-input",
+      "build-app-settings",
+      "check-app-settings",
+      "fmt-app-settings-input"
+    ]
+  }
+}

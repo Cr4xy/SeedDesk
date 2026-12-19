@@ -1,0 +1,32 @@
+{
+  "Don't allow this time": "Don't allow this time",
+  "Always block": "Always block",
+  "Allow this time and enable login startup": "Allow this time and enable login startup",
+  "Always allow and enable login startup": "Always allow and enable login startup",
+  "Allow this time": "Allow this time",
+  "Always allow": "Always allow",
+  "Keep as it is": "Keep as it is",
+  "Start a separate instance at next login": "Start a separate instance at next login",
+  "Confirm change": "Confirm change",
+  "This app wants to keep working in the background.": "This app wants to keep working in the background.",
+  "Reason given by the app:": "Reason given by the app:",
+  "Allowing also enables this app to start at login.": "Allowing also enables this app to start at login.",
+  "Login startup is unavailable for this request and will not be enabled. Background access can be allowed independently.": "Login startup is unavailable for this request and will not be enabled. Background access can be allowed independently.",
+  "This change will disable this app's existing login startup.": "This change will disable this app's existing login startup.",
+  "No change requested.": "No change requested.",
+  "Block background access and disable this app's login startup?": "Block background access and disable this app's login startup?",
+  "Forget the remembered background choice and remove this app's login startup?": "Forget the remembered background choice and remove this app's login startup?",
+  "Remove this app's login startup?": "Remove this app's login startup?",
+  "Disable this app's login startup?": "Disable this app's login startup?",
+  "Start a separate instance at next login. This may start another copy even when a running instance cannot be detected.": "Start a separate instance at next login. This may start another copy even when a running instance cannot be detected.",
+  "Scroll up": "Scroll up",
+  "Scroll down": "Scroll down",
+  "Allow background activity?": "Allow background activity?",
+  "Change background access?": "Change background access?",
+  "Background request": "Background request",
+  "Background permission is cooperative. Revoking it does not stop or freeze an unrestricted app.": "Background permission is cooperative. Revoking it does not stop or freeze an unrestricted app.",
+  "waiting": {
+    "one": "{count} more background request waiting",
+    "other": "{count} more background requests waiting"
+  }
+}

@@ -1,0 +1,5 @@
+# Package-owned namespace entry; filesystem isolation is supplied by mounts.
+abi <abi/4.0>,
+profile seeddesk-host-userns /usr/lib/seeddesk/userns/seeddesk-userns-exec flags=(unconfined) {
+  userns,
+}

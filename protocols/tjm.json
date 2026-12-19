@@ -1,0 +1,104 @@
+{
+  "seeddesk-application-performance-v1.xml": {
+    "jobs": [
+      "app-catalog",
+      "build-runtime-root",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-root-all-features",
+      "clippy-seeddesk",
+      "py-apps-catalog"
+    ]
+  },
+  "seeddesk-footage-clock-v1.xml": {
+    "jobs": [
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-footage",
+      "clippy-seeddesk-protocol-clients",
+      "build-rust-protocol-clients",
+      "tests-root-footage-clients"
+    ]
+  },
+  "seeddesk-press-trigger-v1.xml": {
+    "jobs": [
+      "app-catalog",
+      "build-runtime-root",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-root-all-features",
+      "clippy-seeddesk",
+      "py-apps-catalog",
+      "tests-root-headless-session",
+      "tests-mutator-frontend"
+    ]
+  },
+  "seeddesk-host-card-v1.xml": {
+    "jobs": [
+      "app-catalog",
+      "build-runtime-root",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-protocol-clients",
+      "build-rust-root-all-features",
+      "clippy-seeddesk",
+      "clippy-seeddesk-protocol-clients",
+      "py-apps-catalog",
+      "tests-root-headless-session",
+      "tests-mutator-frontend"
+    ]
+  },
+  "seeddesk-hosted-content-v1.xml": {
+    "jobs": [
+      "app-catalog",
+      "build-runtime-root",
+      "build-rust-protocol-clients",
+      "build-rust-root-all-features",
+      "clippy-seeddesk",
+      "clippy-seeddesk-protocol-clients",
+      "py-apps-catalog",
+      "tests-root-headless-session"
+    ]
+  },
+  "seeddesk-shell-v1.xml": {
+    "jobs": [
+      "app-catalog",
+      "build-runtime-root",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-root-all-features",
+      "clippy-seeddesk",
+      "py-apps-catalog"
+    ]
+  },
+  "seeddesk-widget-inspector-v1.xml": {
+    "jobs": [
+      "app-catalog",
+      "build-runtime-root",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-root-all-features",
+      "clippy-seeddesk",
+      "py-apps-catalog"
+    ]
+  },
+  "seeddesk-window-menu-v1.xml": {
+    "jobs": [
+      "app-catalog",
+      "build-runtime-root",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-root-all-features",
+      "clippy-seeddesk",
+      "py-apps-catalog",
+      "tests-root-headless-session",
+      "tests-mutator-frontend"
+    ]
+  }
+}

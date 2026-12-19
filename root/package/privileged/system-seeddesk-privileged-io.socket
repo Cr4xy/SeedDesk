@@ -1,0 +1,9 @@
+[Unit]
+Description=SeedDesk content-free process I/O handoff
+PartOf=seeddesk-privileged.service
+
+[Socket]
+ListenStream=/run/seeddesk-privileged/process-io
+SocketMode=0600
+DirectoryMode=0755
+RemoveOnStop=yes

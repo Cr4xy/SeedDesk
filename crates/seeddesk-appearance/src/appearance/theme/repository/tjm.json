@@ -1,0 +1,12 @@
+{
+  "tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-appearance",
+      "build-runtime-renderer",
+      "clippy-seeddesk-appearance",
+      "tests-root-lib-seeddesk-appearance",
+      "tests-root-nd-lib-seeddesk-appearance"
+    ],
+    "flake": true
+  }
+}

@@ -1,0 +1,52 @@
+{
+  "seeddesk.desktop": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-workflow",
+      "clippy-seeddesk",
+      "tests-root-bin-seeddeskctl",
+      "tests-root-nd-bin-seeddeskctl",
+      "fmt-root-controller",
+      "check-production-root-controller",
+      "clippy-root-controller",
+      "tests-root-controller",
+      "build-rust-root-controller",
+      "py-root-components",
+      "tests-root-maintenance"
+    ]
+  },
+  "console-login": {
+    "jobs": [
+      "tests-root-lib-seeddesk",
+      "tests-root-nd-lib-seeddesk",
+      "py-gate-lanes",
+      "vm-full-session-chain",
+      "tests-workflow",
+      "tests-root-bin-seeddeskctl",
+      "tests-root-nd-bin-seeddeskctl",
+      "vm-desktop-account-session",
+      "py-root-components"
+    ]
+  },
+  "seeddesk-login@.service": {
+    "jobs": [
+      "tests-root-lib-seeddesk",
+      "tests-root-nd-lib-seeddesk",
+      "py-gate-lanes",
+      "vm-full-session-chain",
+      "tests-workflow",
+      "py-root-components",
+      "tests-root-spawner"
+    ]
+  },
+  "60-seeddesk-console-login.rules": {
+    "jobs": [
+      "tests-root-lib-seeddesk",
+      "tests-root-nd-lib-seeddesk",
+      "py-gate-lanes",
+      "vm-full-session-chain",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  }
+}

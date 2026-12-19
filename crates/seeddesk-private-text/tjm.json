@@ -1,0 +1,32 @@
+{
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-seeddesk-private-text",
+      "build-rust-private-text",
+      "clippy-seeddesk-private-text",
+      "tests-private-text",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-renderer",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-core",
+      "tests-core",
+      "@app-payloads-using-seeddesk-app-ui",
+      "@app-test-builds-using-seeddesk-app-ui",
+      "@app-checks-exercising-seeddesk-app-ui",
+      "@app-tests-of-seeddesk-app-ui",
+      "@app-tests-of-seeddesk-app-commons",
+      "osv-root",
+      "osv-shared-seeddesk-app-commons",
+      "osv-shared-seeddesk-app-ui",
+      "@app-lockfiles-using-seeddesk-app-ui",
+      "py-test-job-coverage",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "osv-shared-seeddesk-app-network",
+      "osv-shared-seeddesk-app-toolkit",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  }
+}

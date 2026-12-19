@@ -1,0 +1,92 @@
+{
+  "Cargo.lock": {
+    "jobs": [
+      "build-rust-app-stopwatch",
+      "osv-app-stopwatch",
+      "clippy-app-stopwatch",
+      "tests-app-stopwatch",
+      "tests-shared-seeddesk-app-ui",
+      "build-app-stopwatch",
+      "check-app-stopwatch",
+      "tests-shared-seeddesk-locale",
+      "tests-shared-seeddesk-app-documents",
+      "tests-shared-seeddesk-app-drawing",
+      "tests-shared-seeddesk-app-layout",
+      "tests-shared-seeddesk-app-media",
+      "tests-shared-seeddesk-app-services",
+      "tests-shared-seeddesk-app-storage",
+      "tests-shared-seeddesk-app-widgets",
+      "tests-shared-seeddesk-app-window"
+    ]
+  },
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-app-stopwatch",
+      "build-rust-app-stopwatch",
+      "osv-app-stopwatch",
+      "clippy-app-stopwatch",
+      "tests-app-stopwatch",
+      "tests-shared-seeddesk-app-ui",
+      "build-app-stopwatch",
+      "check-app-stopwatch",
+      "tests-shared-seeddesk-locale",
+      "tests-shared-seeddesk-app-documents",
+      "tests-shared-seeddesk-app-drawing",
+      "tests-shared-seeddesk-app-layout",
+      "tests-shared-seeddesk-app-media",
+      "tests-shared-seeddesk-app-services",
+      "tests-shared-seeddesk-app-storage",
+      "tests-shared-seeddesk-app-widgets",
+      "tests-shared-seeddesk-app-window"
+    ]
+  },
+  "Makefile": {
+    "jobs": [
+      "clippy-app-stopwatch",
+      "build-app-stopwatch",
+      "check-app-stopwatch"
+    ]
+  },
+  "build.rs": {
+    "jobs": [
+      "fmt-app-stopwatch",
+      "build-rust-app-stopwatch",
+      "clippy-app-stopwatch",
+      "build-app-stopwatch",
+      "check-app-stopwatch"
+    ]
+  },
+  "icon.png": {
+    "jobs": [
+      "build-app-stopwatch",
+      "check-app-stopwatch",
+      "app-catalog",
+      "build-rust-app-stopwatch",
+      "clippy-app-stopwatch",
+      "tests-app-stopwatch"
+    ]
+  },
+  "performance.json": {
+    "jobs": [
+      "check-app-stopwatch",
+      "build-rust-app-stopwatch",
+      "app-catalog"
+    ]
+  },
+  "seeddesk-app.toml": {
+    "jobs": [
+      "py-vm-harness-runtime",
+      "build-app-stopwatch",
+      "check-app-stopwatch",
+      "app-catalog",
+      "build-rust-app-stopwatch",
+      "clippy-app-stopwatch",
+      "tests-app-stopwatch"
+    ]
+  },
+  "theme-ratchet.json": {
+    "jobs": [
+      "check-app-stopwatch"
+    ]
+  }
+}

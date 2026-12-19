@@ -1,0 +1,13 @@
+# cargo-vet audits file for the independent privileged root/ workspace
+#
+# Audits that admit crates SeedDesk's dependency policy would otherwise refuse
+# because they are not established on crates.io (root/scripts/crate_standing.py).
+# No agent may add an entry without the person's explicit approval in the chat
+# ("New crates must be established" in docs/agents/dependencies.md). Once the
+# person approves in a chat, the agent writes the declaration, commits and
+# proposes; on a computer that keeps unestablished-crate approvals, the Merge
+# Manager asks the person to confirm the exact release and archive before it
+# lands.
+#
+# Every crate currently locked in root/Cargo.lock is established, so no
+# audit overrides are needed here.

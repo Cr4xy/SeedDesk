@@ -1,0 +1,130 @@
+{
+  "fixtures": [
+    {
+      "source": "apps/calculator/src/paint.rs",
+      "marker": "mod tests {",
+      "hook": "    include!(\"style_gallery.rs\");",
+      "fixture": "apps/calculator/src/style_gallery.rs"
+    },
+    {
+      "source": "apps/notepad/src/view.rs",
+      "marker": "mod tests {",
+      "hook": "    include!(\"style_gallery.rs\");",
+      "fixture": "apps/notepad/src/style_gallery.rs"
+    },
+    {
+      "source": "apps/paint/src/view.rs",
+      "marker": "mod tests {",
+      "hook": "    include!(\"style_gallery.rs\");",
+      "fixture": "apps/paint/src/style_gallery.rs"
+    },
+    {
+      "source": "apps/hardware-inspector/src/paint.rs",
+      "marker": "mod tests {",
+      "hook": "    include!(\"style_gallery.rs\");",
+      "fixture": "apps/hardware-inspector/src/style_gallery.rs"
+    },
+    {
+      "source": "apps/seedterm/src/paint.rs",
+      "marker": "mod tests {",
+      "hook": "    include!(\"style_gallery.rs\");",
+      "fixture": "apps/seedterm/src/style_gallery.rs"
+    },
+    {
+      "source": "apps/stopwatch/src/paint.rs",
+      "marker": "mod tests {",
+      "hook": "    include!(\"style_gallery.rs\");",
+      "fixture": "apps/stopwatch/src/style_gallery.rs"
+    },
+    {
+      "source": "apps/task-manager/src/paint.rs",
+      "marker": "mod tests {",
+      "hook": "    include!(\"style_gallery.rs\");",
+      "fixture": "apps/task-manager/src/style_gallery.rs"
+    },
+    {
+      "source": "apps/gpu-canary/src/main.rs",
+      "marker": "mod tests {",
+      "hook": "    include!(\"style_gallery.rs\");",
+      "fixture": "apps/gpu-canary/src/style_gallery.rs"
+    },
+    {
+      "source": "apps/file-explorer/src/main.rs",
+      "marker": "mod tests {",
+      "hook": "    include!(\"style_gallery.rs\");",
+      "fixture": "apps/file-explorer/src/style_gallery.rs"
+    },
+    {
+      "source": "apps/settings/src/shell/tests.rs",
+      "marker": "use super::search::Hit;",
+      "hook": "include!(\"style_gallery.rs\");",
+      "fixture": "apps/settings/src/shell/style_gallery.rs"
+    },
+    {
+      "source": "crates/apps/seeddesk-app-file-browser/src/lib.rs",
+      "marker": "pub use seeddesk_app_media::frame_png;",
+      "hook": "#[cfg(any(test, feature = \"test-support\"))]\npub mod style_gallery;",
+      "fixture": "crates/apps/seeddesk-app-file-browser/src/style_gallery.rs",
+      "previous_locations": [
+        {
+          "source": "crates/apps/seeddesk-app-toolkit/src/lib.rs",
+          "fixture": "crates/apps/seeddesk-app-toolkit/src/style_gallery.rs"
+        }
+      ],
+      "previous_markers": [
+        "pub mod frame_png;"
+      ],
+      "inline_helpers": [
+        {
+          "replace": "pub use seeddesk_app_widgets::style_gallery::*;",
+          "source": "crates/apps/seeddesk-app-widgets/src/style_gallery.rs"
+        }
+      ]
+    },
+    {
+      "source": "crates/seeddesk-desktop/src/tests/mod.rs",
+      "marker": "include!(\"access_aids.rs\");",
+      "hook": "mod style_gallery;",
+      "fixture": "crates/seeddesk-desktop/src/tests/style_gallery.rs"
+    },
+    {
+      "source": "crates/seeddesk-mutator/src/frontend/tests.rs",
+      "marker": "mod chat_row_gallery;",
+      "hook": "mod style_gallery;",
+      "fixture": "crates/seeddesk-mutator/src/frontend/tests/style_gallery.rs"
+    },
+    {
+      "source": "crates/apps/seeddesk-control-ui/src/paint.rs",
+      "marker": "mod tests {",
+      "hook": "    include!(\"style_gallery.rs\");",
+      "fixture": "crates/apps/seeddesk-control-ui/src/style_gallery.rs"
+    },
+    {
+      "source": "crates/apps/seeddesk-app-documents/src/printing/tests.rs",
+      "marker": "use super::*;",
+      "hook": "include!(\"style_gallery.rs\");",
+      "fixture": "crates/apps/seeddesk-app-documents/src/printing/style_gallery.rs",
+      "previous_locations": [
+        {
+          "source": "crates/apps/seeddesk-app-toolkit/src/printing/tests.rs",
+          "fixture": "crates/apps/seeddesk-app-toolkit/src/printing/style_gallery.rs"
+        }
+      ]
+    },
+    {
+      "source": "apps/settings/src/pages/mod.rs",
+      "marker": "mod appearance;",
+      "hook": "#[cfg(test)]\npub(crate) use appearance::app::App as GalleryAppearance;\n#[cfg(test)]\npub(crate) use appearance::paint::frame as paint_gallery_appearance;"
+    },
+    {
+      "source": "crates/apps/seeddesk-app-widgets/src/lib.rs",
+      "marker": "pub mod theme;",
+      "hook": "#[cfg(any(test, feature = \"test-support\"))]\npub mod style_gallery;",
+      "fixture": "crates/apps/seeddesk-app-widgets/src/style_gallery.rs",
+      "owner_absent_before": {
+        "source": "crates/apps/seeddesk-app-toolkit/src/lib.rs",
+        "marker": "pub mod frame_png;"
+      }
+    }
+  ]
+}

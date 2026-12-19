@@ -1,0 +1,195 @@
+diff --git a/hw/xwayland/xwayland.c b/hw/xwayland/xwayland.c
+index 81b8a7e..5f92941 100644
+--- a/hw/xwayland/xwayland.c
++++ b/hw/xwayland/xwayland.c
+@@ -31,6 +31,9 @@
+ 
+ #include <stdio.h>
+ #include <errno.h>
++#include <sys/socket.h>
++#include <sys/stat.h>
++#include <unistd.h>
+ 
+ #include <X11/Xatom.h>
+ 
+@@ -105,6 +108,7 @@ ddxUseMsg(void)
+     ErrorF("-initfd fd             add given fd as a listen socket for initialization clients\n");
+     ErrorF("-listenfd fd           add given fd as a listen socket\n");
+     ErrorF("-listen fd             deprecated, use \"-listenfd\" instead\n");
++    ErrorF("-handofffd fd          adopt client sockets received on given fd\n");
+     ErrorF("-shm                   use shared memory for passing buffers\n");
+ #ifdef XWL_HAS_GLAMOR
+     ErrorF("-glamor [gl|es|off]    use given API for Glamor acceleration. Incompatible with -shm option\n");
+@@ -125,6 +129,7 @@ static int init_fd = -1;
+ static int wm_fd = -1;
+ static int listen_fds[5] = { -1, -1, -1, -1, -1 };
+ static int listen_fd_count = 0;
++static int handoff_fd = -1;
+ static int verbosity = 0;
+ 
+ static void
+@@ -206,6 +211,11 @@ ddxProcessArgument(int argc, char *argv[], int i)
+         wm_fd = atoi(argv[i + 1]);
+         return 2;
+     }
++    else if (strcmp(argv[i], "-handofffd") == 0) {
++        CHECK_FOR_REQUIRED_ARGUMENTS(1);
++        handoff_fd = atoi(argv[i + 1]);
++        return 2;
++    }
+     else if (strcmp(argv[i], "-initfd") == 0) {
+         CHECK_FOR_REQUIRED_ARGUMENTS(1);
+         init_fd = atoi(argv[i + 1]);
+@@ -288,6 +298,79 @@ add_client_fd(OsTimerPtr timer, CARD32 time, void *arg)
+     return 0;
+ }
+ 
++/* The most descriptors one handoff message is read with. A message must
++ * carry exactly one; room for more lets a malformed message be read whole
++ * and every descriptor it carried be closed. */
++#define HANDOFF_MAX_FDS 4
++
++static void
++stop_handoff(void)
++{
++    RemoveNotifyFd(handoff_fd);
++    close(handoff_fd);
++    handoff_fd = -1;
++}
++
++/* One SOCK_SEQPACKET message on the handoff socket carries one client
++ * socket that the process which started this server accepted on this
++ * server's behalf. Anything else is closed and ignored; the end of the
++ * handoff socket stops adoption without ending the server. */
++static void
++handoff_ready(int fd, int ready, void *data)
++{
++    char byte;
++    struct iovec iov = { .iov_base = &byte, .iov_len = sizeof(byte) };
++    union {
++        struct cmsghdr header;
++        char buffer[CMSG_SPACE(HANDOFF_MAX_FDS * sizeof(int))];
++    } control;
++    struct msghdr message = {
++        .msg_iov = &iov,
++        .msg_iovlen = 1,
++        .msg_control = control.buffer,
++        .msg_controllen = sizeof(control.buffer),
++    };
++    struct cmsghdr *header;
++    struct stat metadata;
++    int received_fds[HANDOFF_MAX_FDS];
++    int received_count = 0;
++    ssize_t received;
++    int i;
++
++    received = recvmsg(fd, &message, MSG_DONTWAIT | MSG_CMSG_CLOEXEC);
++    if (received < 0) {
++        if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
++            return;
++        ErrorF("Failed to receive a handed-over client: %s\n", strerror(errno));
++        stop_handoff();
++        return;
++    }
++    for (header = CMSG_FIRSTHDR(&message); header != NULL;
++         header = CMSG_NXTHDR(&message, header)) {
++        size_t count;
++
++        if (header->cmsg_level != SOL_SOCKET || header->cmsg_type != SCM_RIGHTS)
++            continue;
++        count = (header->cmsg_len - CMSG_LEN(0)) / sizeof(int);
++        for (i = 0; i < (int) count && received_count < HANDOFF_MAX_FDS; i++)
++            memcpy(&received_fds[received_count++],
++                   CMSG_DATA(header) + i * sizeof(int), sizeof(int));
++    }
++    if (received == 0 && received_count == 0) {
++        stop_handoff();
++        return;
++    }
++    if (received_count != 1 || (message.msg_flags & MSG_CTRUNC) ||
++        fstat(received_fds[0], &metadata) != 0 || !S_ISSOCK(metadata.st_mode)) {
++        for (i = 0; i < received_count; i++)
++            close(received_fds[i]);
++        ErrorF("Ignored a malformed client handoff\n");
++        return;
++    }
++    if (!AddClientOnHandedOverFD(received_fds[0]))
++        ErrorF("Failed to adopt a handed-over client\n");
++}
++
+ static void
+ listen_on_fds(void)
+ {
+@@ -295,6 +378,8 @@ listen_on_fds(void)
+ 
+     for (i = 0; i < listen_fd_count; i++)
+         ListenOnOpenFD(listen_fds[i], FALSE);
++    if (handoff_fd >= 0)
++        SetNotifyFd(handoff_fd, handoff_ready, X_NOTIFY_READ, NULL);
+ }
+ 
+ static void
+@@ -467,7 +552,7 @@ InitOutput(ScreenInfo * screen_info, int argc, char **argv)
+             ListenOnOpenFD(init_fd, FALSE);
+         AddCallback(&SelectionCallback, wm_selection_callback, NULL);
+     }
+-    else if (listen_fd_count > 0) {
++    else if (listen_fd_count > 0 || handoff_fd >= 0) {
+         listen_on_fds();
+     }
+ }
+diff --git a/include/os.h b/include/os.h
+index 24ab2ba..fea9b11 100644
+--- a/include/os.h
++++ b/include/os.h
+@@ -167,6 +167,8 @@ extern _X_EXPORT void ListenOnOpenFD(int /* fd */ , int /* noxauth */ );
+ 
+ extern _X_EXPORT Bool AddClientOnOpenFD(int /* fd */ );
+ 
++extern _X_EXPORT Bool AddClientOnHandedOverFD(int /* fd */ );
++
+ #ifdef MONOTONIC_CLOCK
+ extern void ForceClockId(clockid_t /* forced_clockid */);
+ #endif
+diff --git a/os/connection.c b/os/connection.c
+index 8a28df6..a050a7d 100644
+--- a/os/connection.c
++++ b/os/connection.c
+@@ -1079,6 +1079,37 @@ AddClientOnOpenFD(int fd)
+     return TRUE;
+ }
+ 
++/* Adopt a client connection another process accepted on one of this
++ * server's sockets and handed over. Unlike AddClientOnOpenFD, the client
++ * is authorized exactly like a client this server accepted itself: the
++ * socket's peer is still the original client, so host and local-user
++ * access control judge that client. Takes ownership of fd. */
++Bool
++AddClientOnHandedOverFD(int fd)
++{
++    XtransConnInfo ciptr;
++    CARD32 connect_time;
++    char port[20];
++
++    snprintf(port, sizeof(port), ":%d", atoi(display));
++    ciptr = _XSERVTransReopenCOTSServer(5, fd, port);
++    if (ciptr == NULL) {
++        close(fd);
++        return FALSE;
++    }
++
++    _XSERVTransSetOption(ciptr, TRANS_NONBLOCKING, 1);
++
++    connect_time = GetTimeInMillis();
++
++    if (!AllocNewConnection(ciptr, fd, connect_time)) {
++        ErrorConnMax(ciptr);
++        return FALSE;
++    }
++
++    return TRUE;
++}
++
+ Bool
+ listen_to_client(ClientPtr client)
+ {

@@ -1,0 +1,51 @@
+[Unit]
+Description=SeedDesk fixed privileged operations
+# Process I/O and priority run in their own unprivileged units; this root
+# service hands them their authenticated connections.
+Wants=seeddesk-privileged-io.socket seeddesk-privileged-priority.socket
+After=systemd-logind.service seeddesk-privileged-io.socket seeddesk-privileged-priority.socket
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I -B /usr/lib/seeddesk/privileged-service.py
+Environment=PATH=/usr/bin:/bin
+User=root
+Group=root
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_SYS_RESOURCE
+SystemCallFilter=@system-service
+# Ptrace authority must never write: deny the syscalls that alter another
+# process through it, even those @system-service never grants.
+SystemCallFilter=~process_vm_writev process_vm_readv ptrace pidfd_getfd
+SystemCallErrorNumber=EPERM
+SystemCallArchitectures=native
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+PrivateDevices=yes
+ProtectHostname=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+RestrictSUIDSGID=yes
+TasksMax=32
+LimitNOFILE=256
+MemoryMax=256M
+RestrictAddressFamilies=AF_UNIX
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/sys/fs/cgroup
+ReadOnlyPaths=-/sys/fs/cgroup/system.slice -/sys/fs/cgroup/init.scope -/sys/fs/cgroup/machine.slice
+PrivateTmp=yes
+RuntimeDirectory=seeddesk-privileged/hidraw seeddesk-privileged/dedicated-cores
+RuntimeDirectoryMode=0700
+# Broker exit records (operation 6) and root-state heartbeats (operation 8);
+# only these fixed directories are writable.
+StateDirectory=seeddesk/crashes seeddesk/root-state-heartbeats
+StateDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+Restart=on-failure
+RestartSec=2s

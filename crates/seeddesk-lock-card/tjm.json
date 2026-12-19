@@ -1,0 +1,19 @@
+{
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-seeddesk-lock-card",
+      "clippy-seeddesk-lock-card",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "clippy-seeddesk-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "@app-payloads-using-seeddesk-lock-card",
+      "@app-test-builds-using-seeddesk-lock-card",
+      "py-test-job-coverage",
+      "@app-lockfiles-using-seeddesk-lock-card",
+      "osv-root",
+      "@app-checks-exercising-seeddesk-lock-card"
+    ]
+  }
+}

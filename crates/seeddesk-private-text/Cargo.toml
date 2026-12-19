@@ -1,0 +1,15 @@
+# The owned-buffer wipe shared by the desktop core and application libraries.
+# It has no dependencies, so callers need neither a desktop nor a UI crate.
+[package]
+name = "seeddesk-private-text"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+publish = false
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

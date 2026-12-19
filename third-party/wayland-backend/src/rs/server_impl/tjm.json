@@ -1,0 +1,57 @@
+{
+  "client.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-root-all-features",
+      "py-gate-records",
+      "py-apps-catalog"
+    ]
+  },
+  "common_poll.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-root-all-features",
+      "py-gate-records",
+      "py-apps-catalog"
+    ]
+  },
+  "handle.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-root-all-features",
+      "py-gate-records",
+      "py-apps-catalog"
+    ]
+  },
+  "mod.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-root-all-features",
+      "py-gate-records",
+      "py-apps-catalog"
+    ]
+  },
+  "registry.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-root-all-features",
+      "py-gate-records",
+      "py-apps-catalog"
+    ]
+  }
+}

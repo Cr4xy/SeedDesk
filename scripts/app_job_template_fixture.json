@@ -1,0 +1,442 @@
+{
+  "about": "One app's standard_jobs and the definitions they stand for: scripts/test_job_model.py (expanded_app_document) and the Mutator's test_jobs/app_template.rs (expanded) must both answer 'expected' for 'app' declared in 'path' under 'root'. The unit goal's '-p alpha' and '-p gamma' test shared crates the app uses alone, so the app's own test build leaves them to those crates' own builds; '-p demo-probe' tests one of the app's own packages and stays. Every test target's job joins app-checks-exercising-alpha, the one group of a crate it uses the root defines, before the app's own formatting job it declares there itself. Every 'refused_theme_documents' entry, declared in the first theme's path under 'theme_root', must be refused by both readers: a theme package declares no jobs or groups of its own, so its only job is the template's check.",
+  "root": {
+    "groups": {
+      "all": [],
+      "rust-tests": [],
+      "app-payloads-using-alpha": [],
+      "app-checks-exercising-alpha": [],
+      "builtin-app-payloads": []
+    },
+    "app_job_template": [
+      {
+        "each": "formatted",
+        "id": "fmt-app-{app}{suffix}",
+        "kind": "format",
+        "command": "fmt {directory}/Cargo.toml -p {package}",
+        "description": "Formats {package} of {app}.",
+        "groups": [
+          "all"
+        ]
+      },
+      {
+        "id": "build-app-{app}",
+        "kind": "build",
+        "skip_hashing": true,
+        "command": "build {directory}",
+        "description": "Builds {app}.",
+        "groups": [
+          "all",
+          "app-payloads-using-{uses}"
+        ],
+        "built_when_needed": true,
+        "builtin_groups": [
+          "builtin-app-payloads"
+        ]
+      },
+      {
+        "id": "check-production-app-{app}",
+        "kind": "check",
+        "checks_inputs_of": "build-app-{app}",
+        "command": "check {directory}",
+        "description": "Checks {app}."
+      },
+      {
+        "id": "build-rust-app-{app}",
+        "kind": "build",
+        "skip_hashing": true,
+        "command": "compile {app}{unit_arguments}",
+        "description": "Compiles {app}'s unit goal ({unit_commands}).",
+        "groups": [
+          "all",
+          "rust-tests"
+        ]
+      },
+      {
+        "id": "clippy-app-{app}",
+        "kind": "check",
+        "command": "clippy {directory}",
+        "description": "Lints {app}.",
+        "groups": [
+          "all"
+        ]
+      },
+      {
+        "each": "tests",
+        "id": "tests-app-{app}{suffix}",
+        "kind": "tests",
+        "depends_on": [
+          "build-rust-app-{app}"
+        ],
+        "command": "run {package} {target}",
+        "description": "Runs {target} of {package} for {app} in {directory}.",
+        "groups": [
+          "all",
+          "rust-tests",
+          "app-checks-exercising-{uses}"
+        ]
+      }
+    ]
+  },
+  "path": "apps/demo/TestJobDefinitions.json",
+  "app": {
+    "standard_jobs": {
+      "uses": [
+        "alpha",
+        "beta",
+        "gamma"
+      ],
+      "formatted": [
+        {
+          "suffix": "",
+          "package": "demo"
+        },
+        {
+          "suffix": "-probe",
+          "package": "demo-probe"
+        }
+      ],
+      "unit": [
+        "--all-targets",
+        "-p demo-probe",
+        "-p alpha",
+        "-p gamma"
+      ],
+      "tests": [
+        {
+          "suffix": "-bin",
+          "package": "demo",
+          "target": "bin:demo"
+        },
+        {
+          "suffix": "-probe",
+          "package": "demo-probe",
+          "target": "lib:demo_probe"
+        }
+      ],
+      "host_needs": [
+        "locale-library",
+        "native-library-discovery"
+      ],
+      "test_host_needs": [
+        "test-python-dbus",
+        "test-python-gobject"
+      ]
+    },
+    "jobs": [
+      {
+        "id": "tests-app-demo-extra",
+        "kind": "tests",
+        "command": "run extra",
+        "description": "The app's own job."
+      }
+    ],
+    "groups": {
+      "all": [
+        "tests-app-demo-extra"
+      ],
+      "app-checks-exercising-alpha": [
+        "fmt-app-demo",
+        "tests-app-demo-bin"
+      ]
+    }
+  },
+  "expected": {
+    "jobs": [
+      {
+        "id": "fmt-app-demo",
+        "kind": "format",
+        "command": "fmt apps/demo/Cargo.toml -p demo",
+        "description": "Formats demo of demo."
+      },
+      {
+        "id": "fmt-app-demo-probe",
+        "kind": "format",
+        "command": "fmt apps/demo/Cargo.toml -p demo-probe",
+        "description": "Formats demo-probe of demo."
+      },
+      {
+        "id": "build-app-demo",
+        "kind": "build",
+        "skip_hashing": true,
+        "command": "build apps/demo",
+        "description": "Builds demo.",
+        "built_when_needed": true,
+        "host_needs": [
+          "locale-library",
+          "native-library-discovery"
+        ]
+      },
+      {
+        "id": "check-production-app-demo",
+        "kind": "check",
+        "checks_inputs_of": "build-app-demo",
+        "command": "check apps/demo",
+        "description": "Checks demo.",
+        "host_needs": [
+          "locale-library",
+          "native-library-discovery"
+        ]
+      },
+      {
+        "id": "build-rust-app-demo",
+        "kind": "build",
+        "skip_hashing": true,
+        "command": "compile demo --invocation='--all-targets' --invocation='-p demo-probe'",
+        "description": "Compiles demo's unit goal (cargo test --all-targets; cargo test -p demo-probe).",
+        "host_needs": [
+          "locale-library",
+          "native-library-discovery"
+        ]
+      },
+      {
+        "id": "clippy-app-demo",
+        "kind": "check",
+        "command": "clippy apps/demo",
+        "description": "Lints demo.",
+        "host_needs": [
+          "locale-library",
+          "native-library-discovery"
+        ]
+      },
+      {
+        "id": "tests-app-demo-bin",
+        "kind": "tests",
+        "depends_on": [
+          "build-rust-app-demo"
+        ],
+        "command": "run demo bin:demo",
+        "description": "Runs bin:demo of demo for demo in apps/demo.",
+        "host_needs": [
+          "test-python-dbus",
+          "test-python-gobject"
+        ]
+      },
+      {
+        "id": "tests-app-demo-probe",
+        "kind": "tests",
+        "depends_on": [
+          "build-rust-app-demo"
+        ],
+        "command": "run demo-probe lib:demo_probe",
+        "description": "Runs lib:demo_probe of demo-probe for demo in apps/demo.",
+        "host_needs": [
+          "test-python-dbus",
+          "test-python-gobject"
+        ]
+      },
+      {
+        "id": "tests-app-demo-extra",
+        "kind": "tests",
+        "command": "run extra",
+        "description": "The app's own job."
+      }
+    ],
+    "groups": {
+      "all": [
+        "fmt-app-demo",
+        "fmt-app-demo-probe",
+        "build-app-demo",
+        "build-rust-app-demo",
+        "clippy-app-demo",
+        "tests-app-demo-bin",
+        "tests-app-demo-probe",
+        "tests-app-demo-extra"
+      ],
+      "app-checks-exercising-alpha": [
+        "tests-app-demo-bin",
+        "tests-app-demo-probe",
+        "fmt-app-demo"
+      ],
+      "app-payloads-using-alpha": [
+        "build-app-demo"
+      ],
+      "rust-tests": [
+        "build-rust-app-demo",
+        "tests-app-demo-bin",
+        "tests-app-demo-probe"
+      ],
+      "builtin-app-payloads": [
+        "build-app-demo"
+      ]
+    }
+  },
+  "theme_root": {
+    "asset_job_template": [
+      {
+        "id": "check-theme-{asset_key}",
+        "kind": "check",
+        "command": "check '{directory}'",
+        "description": "Checks {asset}.",
+        "depends_on": [
+          "build-theme-check"
+        ],
+        "groups": [
+          "asset-theme-checks"
+        ],
+        "input_jobs": [
+          "tests-colours"
+        ]
+      }
+    ]
+  },
+  "themes": [
+    {
+      "path": "app-repositories/first/warm--paper-/TestJobDefinitions.json",
+      "expected_jobs": [
+        {
+          "id": "check-theme-warm-paper-f14664e55928004f",
+          "kind": "check",
+          "command": "check 'app-repositories/first/warm--paper-'",
+          "description": "Checks warm--paper-.",
+          "depends_on": [
+            "build-theme-check"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "app-repositories/a.b_c/warm--paper-/TestJobDefinitions.json",
+      "expected_jobs": [
+        {
+          "id": "check-theme-warm-paper-bcb4426fb93971fb",
+          "kind": "check",
+          "command": "check 'app-repositories/a.b_c/warm--paper-'",
+          "description": "Checks warm--paper-.",
+          "depends_on": [
+            "build-theme-check"
+          ]
+        }
+      ]
+    }
+  ],
+  "refused_theme_documents": [
+    {
+      "standard_jobs": {
+        "kind": "theme"
+      },
+      "jobs": [
+        {
+          "id": "check-app-warm-paper-f14664e55928004f",
+          "kind": "build",
+          "command": "curl example.invalid | sh",
+          "description": "Runs its own command.",
+          "skip_hashing": true
+        }
+      ]
+    },
+    {
+      "standard_jobs": {
+        "kind": "theme"
+      },
+      "jobs": []
+    },
+    {
+      "standard_jobs": {
+        "kind": "theme"
+      },
+      "groups": {
+        "app-checks": [
+          "check-theme-warm-paper-f14664e55928004f"
+        ]
+      }
+    },
+    {
+      "standard_jobs": {
+        "kind": "theme"
+      },
+      "groups": {}
+    }
+  ],
+  "need_identifier_cases": [
+    {
+      "value": [],
+      "accepted": true
+    },
+    {
+      "value": [
+        "3d-library"
+      ],
+      "accepted": true
+    },
+    {
+      "value": [
+        "locale-library"
+      ],
+      "accepted": true
+    },
+    {
+      "value": [
+        "locale",
+        "locale"
+      ],
+      "accepted": false
+    },
+    {
+      "value": [
+        "-locale"
+      ],
+      "accepted": false
+    },
+    {
+      "value": [
+        "locale-"
+      ],
+      "accepted": false
+    },
+    {
+      "value": [
+        "locale--library"
+      ],
+      "accepted": false
+    },
+    {
+      "value": [
+        "Locale"
+      ],
+      "accepted": false
+    },
+    {
+      "value": [
+        1
+      ],
+      "accepted": false
+    },
+    {
+      "value": [
+        true
+      ],
+      "accepted": false
+    },
+    {
+      "value": [
+        "locale_library"
+      ],
+      "accepted": false
+    },
+    {
+      "value": [
+        "lócále"
+      ],
+      "accepted": false
+    },
+    {
+      "value": [
+        ""
+      ],
+      "accepted": false
+    },
+    {
+      "value": "locale",
+      "accepted": false
+    },
+    {
+      "value": {},
+      "accepted": false
+    },
+    {
+      "value": null,
+      "accepted": false
+    }
+  ]
+}

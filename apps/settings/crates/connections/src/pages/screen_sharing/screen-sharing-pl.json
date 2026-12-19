@@ -1,0 +1,19 @@
+{
+  "title": "Udostępnianie ekranu",
+  "explanation": "Niektóre programy, np. serwery strumieniowania gier, muszą udostępniać ekran, gdy nikogo nie ma przy komputerze, aby to zatwierdzić. Gdy ta opcja jest włączona, program, który prosi o zapamiętanie, przy następnym zatwierdzeniu zaproponuje „Udostępnij i zapamiętaj”. Zapamiętywane są tylko całe ekrany, nigdy sterowanie komputerem. Zablokowanie ekranu nadal przerywa każde udostępnianie.",
+  "remember-heading": "Zapamiętuj udostępnianie ekranu",
+  "remember-is-off": "Zapamiętuj udostępnianie ekranu: wyłączone",
+  "remember-is-on": "Zapamiętuj udostępnianie ekranu: włączone",
+  "remember-detail": "Wyłączenie tej opcji usuwa z pamięci wszystkie programy poniżej.",
+  "loading": "Odczytywanie zapamiętanych programów…",
+  "unreadable": "Nie można teraz wyświetlić zapamiętanych programów.",
+  "none": "Nie zapamiętano jeszcze żadnego programu.",
+  "displays": "Ekrany: {displays}",
+  "forget": "Zapomnij",
+  "refresh": "Odśwież",
+  "unavailable": "Ustawienia udostępniania ekranu są nieosiągalne. Odśwież, aby spróbować ponownie.",
+  "unconfirmed": "Pulpit nie odpowiedział na czas, więc nie wiadomo, czy ostatnia zmiana została wprowadzona. Odśwież, aby zobaczyć bieżący stan.",
+  "invalid-reply": "Nie można odczytać odpowiedzi pulpitu. Odśwież, aby spróbować ponownie.",
+  "invalid-selection": "Ten wybór nie odpowiada już temu, co pokazuje pulpit. Odśwież i wybierz ponownie.",
+  "desktop-problem": "Pulpit zgłosił problem z udostępnianiem ekranu:"
+}

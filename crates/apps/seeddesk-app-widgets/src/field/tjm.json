@@ -1,0 +1,10 @@
+{
+  "composition_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-widgets",
+      "@app-tests-of-seeddesk-app-widgets",
+      "clippy-seeddesk-app-widgets"
+    ],
+    "flake": true
+  }
+}

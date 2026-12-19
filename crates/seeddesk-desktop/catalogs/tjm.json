@@ -1,0 +1,146 @@
+{
+  "de.json": {
+    "jobs": [
+      "build-runtime-desktop",
+      "vm-desktop-services",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "py-desktop-scenarios"
+    ]
+  },
+  "en.json": {
+    "jobs": [
+      "build-runtime-desktop",
+      "vm-desktop-services",
+      "tests-root-headless-session",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "py-desktop-scenarios"
+    ]
+  },
+  "es.json": {
+    "jobs": [
+      "build-runtime-desktop",
+      "vm-desktop-services",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "py-desktop-scenarios"
+    ]
+  },
+  "fr.json": {
+    "jobs": [
+      "build-runtime-desktop",
+      "vm-desktop-services",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "py-desktop-scenarios"
+    ]
+  },
+  "it.json": {
+    "jobs": [
+      "build-runtime-desktop",
+      "vm-desktop-services",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "py-desktop-scenarios"
+    ]
+  },
+  "ja.json": {
+    "jobs": [
+      "build-runtime-desktop",
+      "vm-desktop-services",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "py-desktop-scenarios"
+    ]
+  },
+  "ko.json": {
+    "jobs": [
+      "build-runtime-desktop",
+      "vm-desktop-services",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "py-desktop-scenarios"
+    ]
+  },
+  "nl.json": {
+    "jobs": [
+      "build-runtime-desktop",
+      "vm-desktop-services",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "py-desktop-scenarios"
+    ]
+  },
+  "pl.json": {
+    "jobs": [
+      "build-runtime-desktop",
+      "vm-desktop-services",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "py-desktop-scenarios"
+    ]
+  },
+  "pt_BR.json": {
+    "jobs": [
+      "build-runtime-desktop",
+      "vm-desktop-services",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "py-desktop-scenarios"
+    ]
+  },
+  "ru.json": {
+    "jobs": [
+      "build-runtime-desktop",
+      "vm-desktop-services",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "py-desktop-scenarios"
+    ]
+  },
+  "tr.json": {
+    "jobs": [
+      "build-runtime-desktop",
+      "vm-desktop-services",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "py-desktop-scenarios"
+    ]
+  },
+  "translations.json": {
+    "jobs": []
+  },
+  "uk.json": {
+    "jobs": [
+      "build-runtime-desktop",
+      "vm-desktop-services",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "py-desktop-scenarios"
+    ]
+  },
+  "zh_CN.json": {
+    "jobs": [
+      "build-runtime-desktop",
+      "vm-desktop-services",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "py-desktop-scenarios"
+    ]
+  }
+}

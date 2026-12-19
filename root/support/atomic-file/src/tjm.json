@@ -1,0 +1,11 @@
+{
+  "lib.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "check-production-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "tests-root-atomic-file"
+    ]
+  }
+}

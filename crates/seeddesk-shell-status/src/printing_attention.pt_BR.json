@@ -1,0 +1,22 @@
+{
+  "job": "Trabalho de impressão {id}",
+  "unavailable": "Status indisponível; abra Impressoras em Configurações para verificar. O SeedDesk verificará novamente.",
+  "ready": "Pronto",
+  "queued": "Na fila",
+  "held": "Retido",
+  "printing": "Imprimindo",
+  "stopped": "Parado",
+  "queue_stopped": "Fila parada",
+  "cancelled": "Cancelado",
+  "failed": "Falhou",
+  "completed": "Concluído",
+  "with_reason": "{state}. {reason}",
+  "offline": "A impressora está offline ou inacessível. Verifique a alimentação e a conexão.",
+  "authentication": "A impressora exige autenticação. Peça acesso ao administrador da fila.",
+  "paper_empty": "Coloque papel na impressora.",
+  "paper_jam": "Remova o papel atolado na impressora.",
+  "supply_empty": "Substitua a tinta ou o toner vazio.",
+  "unsupported": "O formato do documento ou as opções não são compatíveis. Escolha uma fila e configurações compatíveis.",
+  "resume": "Peça ao administrador da fila para retomar a impressora.",
+  "failure_detail": "O serviço não conseguiu imprimir este trabalho. Verifique Impressoras em Configurações antes de imprimir novamente."
+}

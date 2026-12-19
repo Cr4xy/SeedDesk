@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "source": "root/package/console/seeddesk-login@.service",
+      "path": "usr/lib/systemd/system/seeddesk-login@.service",
+      "root": true
+    },
+    {
+      "source": "root/package/console/console-login",
+      "path": "usr/lib/seeddesk/console-login",
+      "root": false,
+      "template": false
+    },
+    {
+      "source": "root/package/console/60-seeddesk-console-login.rules",
+      "path": "usr/share/polkit-1/rules.d/60-seeddesk-console-login.rules",
+      "root": true
+    },
+    {
+      "source": "root/package/console/seeddesk.desktop",
+      "path": "usr/share/wayland-sessions/seeddesk.desktop",
+      "root": true
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+# SeedDesk existing-session security-key unlock, for traditional Unix accounts on Arch.
+# SeedDesk maintains this private default under /var/lib/seeddesk/pam and runs
+# it beside the password service. pam_u2f reads the keys this account
+# registered, in Settings, from its own ~/.config/Yubico/u2f_keys. The account
+# check is the password service's own direct pam_unix rule.
+auth required pam_u2f.so cue
+account required pam_unix.so

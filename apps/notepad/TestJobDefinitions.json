@@ -1,0 +1,51 @@
+{
+  "standard_jobs": {
+    "uses": [
+      "seeddesk-app-gpu",
+      "seeddesk-gpu",
+      "seeddesk-atomic-file",
+      "seeddesk-wait",
+      "seeddesk-app-ui",
+      "seeddesk-ui",
+      "seeddesk-test-seal",
+      "seeddesk-printing",
+      "seeddesk-locale",
+      "seeddesk-app-documents",
+      "seeddesk-app-drawing",
+      "seeddesk-app-media",
+      "seeddesk-app-services",
+      "seeddesk-app-storage",
+      "seeddesk-app-widgets",
+      "seeddesk-app-window",
+      "seeddesk-appearance",
+      "seeddesk-text",
+      "seeddesk-interaction",
+      "seeddesk-accessibility"
+    ],
+    "formatted": [
+      {
+        "suffix": "",
+        "package": "notepad"
+      }
+    ],
+    "unit": [
+      "--all-targets",
+      "-p seeddesk-app-gpu",
+      "-p seeddesk-app-window",
+      "-p seeddesk-app-ui"
+    ],
+    "tests": [
+      {
+        "suffix": "",
+        "package": "notepad",
+        "target": "bin:notepad"
+      }
+    ],
+    "host_needs": [
+      "locale-library",
+      "wayland-development",
+      "keyboard-development",
+      "native-library-discovery"
+    ]
+  }
+}

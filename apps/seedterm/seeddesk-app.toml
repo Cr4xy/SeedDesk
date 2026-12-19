@@ -1,0 +1,91 @@
+schema = 1
+id = "seedterm"
+title = "SeedTerm"
+description = "Run a shell in tabs, with scrollback, selection and colour"
+keywords = [
+    "terminal",
+    "shell",
+    "console",
+    "command line",
+    "prompt",
+    "bash",
+    "tty",
+    "pty",
+    "xterm",
+    "cli",
+]
+binary = "seedterm"
+width = 940
+height = 620
+icon = "icon.png"
+open_path = true
+command_argv = true
+xwayland = true
+# The first window is the shell's, and a line typed while it is on its way is
+# a line for that shell.
+type_ahead = true
+
+[locales.de]
+title = "SeedTerm"
+description = "Terminal mit Tabs für Shells und Programme"
+keywords = ["Terminal", "Konsole", "Shell", "Befehlszeile", "Tabs"]
+
+[locales.fr]
+title = "SeedTerm"
+description = "Exécuter un shell dans des onglets, avec historique de défilement, sélection et couleurs"
+keywords = ["terminal", "console", "ligne de commande", "invite de commande"]
+
+[locales.es]
+title = "SeedTerm"
+description = "Ejecutar un shell en pestañas, con historial de desplazamiento, selección y color"
+keywords = ["terminal", "consola", "línea de comandos", "intérprete de comandos"]
+
+[locales.pt_BR]
+title = "SeedTerm"
+description = "Executar um shell em abas, com histórico de rolagem, seleção e cores"
+keywords = ["terminal", "console", "linha de comando", "prompt de comando"]
+
+[locales.it]
+title = "SeedTerm"
+description = "Eseguire una shell in schede, con cronologia di scorrimento, selezione e colori"
+keywords = ["terminale", "console", "riga di comando", "prompt dei comandi"]
+
+[locales.nl]
+title = "SeedTerm"
+description = "Een shell in tabbladen uitvoeren, met terugscrollen, selectie en kleur"
+keywords = ["terminal", "console", "opdrachtregel", "opdrachtprompt"]
+
+[locales.pl]
+title = "SeedTerm"
+description = "Uruchamianie powłoki w kartach, z historią przewijania, zaznaczaniem i kolorami"
+keywords = ["terminal", "konsola", "wiersz poleceń", "linia poleceń"]
+
+[locales.ru]
+title = "SeedTerm"
+description = "Командная оболочка во вкладках с прокруткой истории, выделением и цветом"
+keywords = ["терминал", "консоль", "командная строка", "шелл"]
+
+[locales.uk]
+title = "SeedTerm"
+description = "Командна оболонка у вкладках з прокручуванням історії, виділенням і кольором"
+keywords = ["термінал", "консоль", "командний рядок"]
+
+[locales.tr]
+title = "SeedTerm"
+description = "Kabuğu sekmelerde geri kaydırma, seçim ve renk desteğiyle çalıştırın"
+keywords = ["terminal", "konsol", "komut satırı", "komut istemi"]
+
+[locales.zh_CN]
+title = "SeedTerm"
+description = "在标签页中运行 Shell，支持回滚、选择和颜色"
+keywords = ["终端", "控制台", "命令行", "命令提示符"]
+
+[locales.ko]
+title = "SeedTerm"
+description = "탭에서 셸을 실행하며 스크롤백, 선택, 색상을 지원합니다"
+keywords = ["터미널", "콘솔", "명령줄", "명령 프롬프트"]
+
+[locales.ja]
+title = "SeedTerm"
+description = "タブでシェルを実行します。スクロールバック、選択、カラーに対応しています"
+keywords = ["ターミナル", "端末", "コンソール", "コマンドライン", "コマンドプロンプト"]

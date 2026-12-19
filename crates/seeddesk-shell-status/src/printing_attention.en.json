@@ -1,0 +1,22 @@
+{
+  "job": "Print job {id}",
+  "unavailable": "Status unavailable; open Printers in Settings to inspect. SeedDesk will check again.",
+  "ready": "Ready",
+  "queued": "Queued",
+  "held": "Held",
+  "printing": "Printing",
+  "stopped": "Stopped",
+  "queue_stopped": "Queue stopped",
+  "cancelled": "Cancelled",
+  "failed": "Failed",
+  "completed": "Completed",
+  "with_reason": "{state}. {reason}",
+  "offline": "The printer is offline or unreachable. Check its power and connection.",
+  "authentication": "The printer needs authentication. Ask the queue administrator for access.",
+  "paper_empty": "Load paper in the printer.",
+  "paper_jam": "Clear the printer's paper jam.",
+  "supply_empty": "Replace the empty ink or toner.",
+  "unsupported": "The document format or options are unsupported. Choose a supported queue and settings.",
+  "resume": "Ask the queue administrator to resume the printer.",
+  "failure_detail": "The service could not print this job. Check Printers in Settings before printing again."
+}

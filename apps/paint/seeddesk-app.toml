@@ -1,0 +1,92 @@
+schema = 1
+id = "paint"
+title = "Paint"
+description = "Paste a picture, crop it, resize it, and draw on it"
+keywords = [
+    "paint",
+    "draw",
+    "image",
+    "picture",
+    "screenshot",
+    "crop",
+    "resize",
+    "editor",
+    "png",
+    "brush",
+    "sketch",
+]
+binary = "paint"
+width = 1100
+height = 760
+icon = "icon.png"
+open_path = true
+
+# The pictures this app opens when nobody chose another: the one format it
+# saves.
+[opens]
+types = ["image/png", "image/x-png"]
+
+[locales.de]
+title = "Zeichnen"
+description = "Bilder einfügen, zuschneiden, skalieren und bemalen"
+keywords = ["Zeichnen", "Malen", "Bild", "Foto", "Bildschirmfoto", "Zuschneiden", "Größe ändern", "Pinsel", "Skizze"]
+
+[locales.fr]
+title = "Dessin"
+description = "Coller une image, la rogner, la redimensionner et dessiner dessus"
+keywords = ["peinture", "peindre", "photo", "capture d'écran", "recadrer", "pinceau", "croquis", "retoucher"]
+
+[locales.es]
+title = "Dibujo"
+description = "Pegar una imagen, recortarla, cambiar su tamaño y dibujar sobre ella"
+keywords = ["pintar", "foto", "captura de pantalla", "redimensionar", "pincel", "boceto"]
+
+[locales.pt_BR]
+title = "Desenho"
+description = "Colar uma imagem, recortá-la, redimensioná-la e desenhar nela"
+keywords = ["pintar", "foto", "captura de tela", "cortar", "pincel", "esboço"]
+
+[locales.it]
+title = "Disegno"
+description = "Incollare un'immagine, ritagliarla, ridimensionarla e disegnarci sopra"
+keywords = ["dipingere", "foto", "schermata", "screenshot", "ritaglio", "pennello", "schizzo"]
+
+[locales.nl]
+title = "Tekenen"
+description = "Een afbeelding plakken, bijsnijden, schalen en erop tekenen"
+keywords = ["schilderen", "verven", "foto", "plaatje", "schermafbeelding", "formaat wijzigen", "penseel", "schets"]
+
+[locales.pl]
+title = "Rysowanie"
+description = "Wklejanie obrazu, przycinanie, zmiana rozmiaru i rysowanie na nim"
+keywords = ["malowanie", "zdjęcie", "grafika", "zrzut ekranu", "kadrowanie", "pędzel", "szkic"]
+
+[locales.ru]
+title = "Рисование"
+description = "Вставка изображения, обрезка, изменение размера и рисование поверх него"
+keywords = ["рисовать", "картинка", "фото", "снимок экрана", "скриншот", "кадрировать", "кисть", "эскиз", "набросок"]
+
+[locales.uk]
+title = "Малювання"
+description = "Вставлення зображення, обрізання, зміна розміру й малювання на ньому"
+keywords = ["малювати", "картинка", "фото", "знімок екрана", "скриншот", "кадрування", "пензель", "ескіз"]
+
+[locales.tr]
+title = "Çizim"
+description = "Bir resim yapıştırın, kırpın, yeniden boyutlandırın ve üzerine çizin"
+keywords = ["boyama", "fotoğraf", "görüntü", "ekran görüntüsü", "fırça", "eskiz", "taslak"]
+
+[locales.zh_CN]
+title = "画图"
+description = "粘贴图片，裁剪、调整大小并在上面绘画"
+keywords = ["绘画", "绘图", "照片", "图像", "截图", "屏幕截图", "画笔", "草图", "素描"]
+
+[locales.ko]
+title = "그림판"
+description = "그림을 붙여 넣고 자르고 크기를 조정하고 그 위에 그립니다"
+keywords = ["그리기", "페인트", "사진", "이미지", "스크린샷", "화면 캡처", "브러시", "스케치"]
+
+[locales.ja]
+title = "ペイント"
+description = "画像を貼り付けて、切り抜き、サイズ変更、描き込みを行います"
+keywords = ["お絵かき", "描画", "絵", "写真", "スクリーンショット", "トリミング", "ブラシ", "スケッチ"]

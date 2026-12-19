@@ -1,0 +1,33 @@
+{
+  "Don't allow this time": "Ne pas autoriser cette fois",
+  "Always block": "Toujours bloquer",
+  "Allow this time and enable login startup": "Autoriser cette fois et activer le démarrage à la connexion",
+  "Always allow and enable login startup": "Toujours autoriser et activer le démarrage à la connexion",
+  "Allow this time": "Autoriser cette fois",
+  "Always allow": "Toujours autoriser",
+  "Keep as it is": "Ne rien changer",
+  "Start a separate instance at next login": "Démarrer une instance distincte à la prochaine connexion",
+  "Confirm change": "Confirmer la modification",
+  "This app wants to keep working in the background.": "Cette application souhaite continuer à fonctionner en arrière-plan.",
+  "Reason given by the app:": "Motif indiqué par l'application :",
+  "Allowing also enables this app to start at login.": "L'autorisation active aussi le démarrage de cette application à la connexion.",
+  "Login startup is unavailable for this request and will not be enabled. Background access can be allowed independently.": "Le démarrage à la connexion n'est pas disponible pour cette demande et ne sera pas activé. L'accès en arrière-plan peut être autorisé séparément.",
+  "This change will disable this app's existing login startup.": "Cette modification désactivera le démarrage actuel de cette application à la connexion.",
+  "No change requested.": "Aucune modification demandée.",
+  "Block background access and disable this app's login startup?": "Bloquer l'accès en arrière-plan et désactiver le démarrage de cette application à la connexion ?",
+  "Forget the remembered background choice and remove this app's login startup?": "Oublier le choix enregistré pour l'arrière-plan et supprimer le démarrage de cette application à la connexion ?",
+  "Remove this app's login startup?": "Supprimer le démarrage de cette application à la connexion ?",
+  "Disable this app's login startup?": "Désactiver le démarrage de cette application à la connexion ?",
+  "Start a separate instance at next login. This may start another copy even when a running instance cannot be detected.": "Démarrer une instance distincte à la prochaine connexion. Une autre copie peut alors démarrer, même si aucune instance en cours d'exécution n'est détectée.",
+  "Scroll up": "Défiler vers le haut",
+  "Scroll down": "Défiler vers le bas",
+  "Allow background activity?": "Autoriser l'activité en arrière-plan ?",
+  "Change background access?": "Modifier l'accès en arrière-plan ?",
+  "Background request": "Demande d'arrière-plan",
+  "Background permission is cooperative. Revoking it does not stop or freeze an unrestricted app.": "L'autorisation d'arrière-plan repose sur la coopération de l'application. La révoquer n'arrête ni ne fige une application sans restrictions.",
+  "waiting": {
+    "one": "{count} autre demande d'arrière-plan en attente",
+    "many": "{count} d'autres demandes d'arrière-plan en attente",
+    "other": "{count} autres demandes d'arrière-plan en attente"
+  }
+}

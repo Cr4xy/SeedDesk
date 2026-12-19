@@ -1,0 +1,45 @@
+[package]
+name = "seeddesk-app-gpu"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.87"
+license = "MIT"
+publish = false
+
+# GPU presentation is app-owned infrastructure. Keeping this crate outside the
+# root workspace means a rendering helper change follows the cheap app route
+# instead of rebuilding SeedDesk's privileged runtime.
+[workspace]
+
+# This workspace builds SeedDesk's own copy of the toolkit, as every app graph
+# reaching the shared window shell does (scripts/app_api.py, the root
+# `[patch.crates-io]`): the shell builds on SeedDesk's change to its windows.
+[patch.crates-io]
+smithay-client-toolkit = { path = "../../../third-party/smithay-client-toolkit" }
+
+[features]
+# Lets application tests exercise shaders through a software Vulkan adapter.
+# Production constructors always reject CPU adapters.
+test-support = []
+# The scripted footage recorder's build of an app (scripts/footage.py): its
+# recordings run on machines without a graphics card, so every constructor
+# there may fall back to software Vulkan after the hardware adapters. No
+# product build, preview or test selects it.
+footage = []
+
+[dependencies]
+seeddesk-gpu = { path = "../../seeddesk-gpu" }
+seeddesk-app-ui = { path = "../seeddesk-app-ui" }
+pollster = "=1.0.2"
+wayland-client = { version = "=0.31.15", features = ["system"] }
+wgpu = { version = "=30.0.2", default-features = false, features = [
+    "std",
+    "vulkan",
+    "wgsl",
+] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

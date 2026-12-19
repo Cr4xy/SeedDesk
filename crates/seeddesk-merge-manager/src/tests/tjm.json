@@ -1,0 +1,305 @@
+{
+  "activity.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-merge-manager-others"
+    ],
+    "flake": true
+  },
+  "candidate.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-merge-manager-others"
+    ],
+    "flake": true
+  },
+  "canonical_push.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-merge-manager-others"
+    ],
+    "flake": true
+  },
+  "class_refusals.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-merge-manager-others"
+    ],
+    "flake": true
+  },
+  "classification.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-merge-manager-others"
+    ],
+    "flake": true
+  },
+  "cli.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-merge-manager-others"
+    ],
+    "flake": true
+  },
+  "conflicts.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-merge-manager-conflicts"
+    ],
+    "flake": true
+  },
+  "dependency_approvals.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-merge-manager-others"
+    ],
+    "flake": true
+  },
+  "diagnostic_cleanup.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-merge-manager-others"
+    ],
+    "flake": true
+  },
+  "git.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-merge-manager-others"
+    ],
+    "flake": true
+  },
+  "history.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-merge-manager-others"
+    ],
+    "flake": true
+  },
+  "integration.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-merge-manager-others"
+    ],
+    "flake": true
+  },
+  "integration_recovery.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-merge-manager-integration-recovery"
+    ],
+    "flake": true
+  },
+  "landing.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-merge-manager-landing"
+    ],
+    "flake": true
+  },
+  "ownership.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-merge-manager-others"
+    ],
+    "flake": true
+  },
+  "proposals.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-merge-manager-others"
+    ],
+    "flake": true
+  },
+  "qualification.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-merge-manager-others"
+    ],
+    "flake": true
+  },
+  "reconcile.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-merge-manager-others"
+    ],
+    "flake": true
+  },
+  "repair_decisions.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-merge-manager-repair"
+    ],
+    "flake": true
+  },
+  "repair_models.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-merge-manager-repair"
+    ],
+    "flake": true
+  },
+  "repair_pipeline.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-merge-manager-repair"
+    ],
+    "flake": true
+  },
+  "repositories.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-merge-manager-others"
+    ],
+    "flake": true
+  },
+  "sandbox.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-merge-manager-others"
+    ],
+    "flake": true
+  },
+  "server.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-merge-manager-others"
+    ],
+    "flake": true
+  },
+  "state.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-merge-manager-others"
+    ],
+    "flake": true
+  },
+  "support.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-merge-manager-integration-recovery",
+      "tests-merge-manager-landing",
+      "tests-merge-manager-repair",
+      "tests-merge-manager-conflicts",
+      "tests-merge-manager-others"
+    ],
+    "flake": true
+  },
+  "toolchain.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-merge-manager-others"
+    ],
+    "flake": true
+  },
+  "validation.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-merge-manager-others"
+    ],
+    "flake": true
+  },
+  "workspace_cleanup.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-merge-manager-others"
+    ],
+    "flake": true
+  },
+  "accepted_repositories_example.json": {
+    "jobs": [
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-merge-manager-others",
+      "py-test-job-gate"
+    ],
+    "flake": true
+  }
+}

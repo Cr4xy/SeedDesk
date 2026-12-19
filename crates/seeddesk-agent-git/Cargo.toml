@@ -1,0 +1,40 @@
+# Git on a folder a chat's agent or a gate's code can write, for every program
+# that runs Git there as the person outside a sandbox: the chat host and the
+# Mutator window (through the Mutator backend), the Merge Manager, and the
+# workflow crate they share. It names the Git directories itself, reads only
+# host-only configuration, switches off every program Git could start and
+# offers a fixed vocabulary of commands. The Landlock confinement of the chat
+# host's runs stays in the Mutator backend (`ConfinedGit`), so the Merge
+# Manager's stable closure gains only this small crate.
+[package]
+name = "seeddesk-agent-git"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+publish = false
+
+[features]
+# The nested-repository fixture other crates' tests build on.
+test-support = ["dep:seeddesk-atomic-file", "dep:tempfile"]
+
+[dependencies]
+# Opening a worktree without following links (`openat`, `openat2`), reading
+# its `.git` below the held descriptor, and the account's user id.
+libc = "0.2"
+# The device and inode comparison the tool sandbox already makes for a held
+# place, used here for the worktree a command runs in.
+seeddesk-tool-sandbox = { path = "../seeddesk-tool-sandbox" }
+# The fixture's files are published whole, in a temporary folder.
+seeddesk-atomic-file = { path = "../seeddesk-atomic-file", optional = true }
+tempfile = { version = "3.20", optional = true }
+
+[dev-dependencies]
+seeddesk-atomic-file = { path = "../seeddesk-atomic-file" }
+tempfile = "3.20"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

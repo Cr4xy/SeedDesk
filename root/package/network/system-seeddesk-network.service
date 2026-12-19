@@ -1,0 +1,45 @@
+[Unit]
+Description=SeedDesk fixed application groups and network counters
+After=systemd-logind.service
+
+[Service]
+Type=simple
+# The unit binds only SeedDesk's own bpffs directory, which must exist first.
+# Without a mounted bpffs, counters stay unavailable and groups still work.
+ExecStartPre=-+/usr/bin/mkdir -p -m 0700 /sys/fs/bpf/seeddesk-network
+ExecStart=/usr/bin/python3 -I -B /usr/lib/seeddesk/network-service.py
+Environment=PATH=/usr/bin:/bin
+User=root
+Group=root
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_BPF CAP_NET_ADMIN
+SystemCallFilter=@system-service bpf
+SystemCallErrorNumber=EPERM
+SystemCallArchitectures=native
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+PrivateDevices=yes
+ProtectHostname=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProcSubset=pid
+# Keep procfs restricted to processes.
+RestrictSUIDSGID=yes
+TasksMax=32
+LimitNOFILE=16384
+MemoryMax=256M
+RestrictAddressFamilies=AF_UNIX
+ProtectHome=yes
+ProtectSystem=strict
+BindPaths=-/sys/fs/bpf/seeddesk-network:/run/seeddesk-network-bpf
+# Every group it writes is below the adopted login; the machine-wide counter
+# attachment needs only a read-only descriptor of the cgroup root.
+ReadWritePaths=/sys/fs/cgroup/user.slice -/run/seeddesk-network-bpf
+PrivateTmp=yes
+Restart=on-failure
+RestartSec=2s

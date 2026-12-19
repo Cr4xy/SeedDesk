@@ -1,0 +1,12 @@
+{
+  "LICENSE-APACHE": {
+    "jobs": [
+      "py-apps-catalog"
+    ]
+  },
+  "LICENSE-MIT": {
+    "jobs": [
+      "py-apps-catalog"
+    ]
+  }
+}

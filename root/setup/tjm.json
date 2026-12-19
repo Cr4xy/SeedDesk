@@ -1,0 +1,92 @@
+{
+  "providers.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-root-components"
+    ]
+  },
+  "package_transactions.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-root-components"
+    ]
+  },
+  "entry.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-root-components"
+    ]
+  },
+  "sources.json": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-root-components"
+    ]
+  },
+  "fresh.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-root-components"
+    ]
+  },
+  "publication.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-root-components"
+    ]
+  },
+  "profiles.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-root-components"
+    ]
+  },
+  "lock_context.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-root-components"
+    ]
+  },
+  "device_groups.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-root-components"
+    ]
+  },
+  "artifact_transfer.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-root-components"
+    ]
+  },
+  "dependency_provenance.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-root-components"
+    ]
+  },
+  "channel.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-root-components"
+    ]
+  },
+  "main.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-root-components"
+    ]
+  },
+  "hardware_fixes.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-root-components"
+    ]
+  },
+  "root_states.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-root-components"
+    ]
+  }
+}

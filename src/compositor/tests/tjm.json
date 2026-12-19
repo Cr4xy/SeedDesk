@@ -1,0 +1,74 @@
+{
+  "applications_lifecycle.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-lib-seeddesk"
+    ],
+    "flake": true
+  },
+  "applications_registry.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-lib-seeddesk"
+    ],
+    "flake": true
+  },
+  "generation.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-lib-seeddesk"
+    ],
+    "flake": true
+  },
+  "hardware.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-lib-seeddesk"
+    ],
+    "flake": true
+  },
+  "rendering.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-lib-seeddesk"
+    ],
+    "flake": true
+  },
+  "services.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-lib-seeddesk"
+    ],
+    "flake": true
+  },
+  "wayland.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-lib-seeddesk"
+    ],
+    "flake": true
+  },
+  "windows.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-lib-seeddesk"
+    ],
+    "flake": true
+  }
+}

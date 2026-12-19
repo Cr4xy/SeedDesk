@@ -1,0 +1,148 @@
+{
+  "command.rs": {
+    "jobs": [
+      "fmt-seeddesk-agent-git",
+      "build-rust-agent-git",
+      "clippy-agent-git",
+      "tests-agent-git",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-rust-mutator-backend",
+      "tests-mutator-workspace",
+      "tests-merge-manager-others",
+      "tests-workflow"
+    ]
+  },
+  "config.rs": {
+    "jobs": [
+      "fmt-seeddesk-agent-git",
+      "build-rust-agent-git",
+      "clippy-agent-git",
+      "tests-agent-git",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-rust-mutator-backend",
+      "tests-mutator-workspace",
+      "tests-merge-manager-others",
+      "tests-workflow"
+    ]
+  },
+  "files.rs": {
+    "jobs": [
+      "fmt-seeddesk-agent-git",
+      "build-rust-agent-git",
+      "clippy-agent-git",
+      "tests-agent-git",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-rust-mutator-backend",
+      "tests-mutator-workspace",
+      "tests-merge-manager-others",
+      "tests-workflow"
+    ]
+  },
+  "fixture.rs": {
+    "jobs": [
+      "fmt-seeddesk-agent-git",
+      "build-rust-agent-git",
+      "clippy-agent-git",
+      "tests-agent-git",
+      "tests-mutator-workspace",
+      "tests-merge-manager-others"
+    ],
+    "flake": true
+  },
+  "identity.rs": {
+    "jobs": [
+      "fmt-seeddesk-agent-git",
+      "build-rust-agent-git",
+      "clippy-agent-git",
+      "tests-agent-git",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-rust-mutator-backend",
+      "tests-mutator-workspace",
+      "tests-merge-manager-others",
+      "tests-workflow"
+    ]
+  },
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-agent-git",
+      "build-rust-agent-git",
+      "clippy-agent-git",
+      "tests-agent-git",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-rust-mutator-backend",
+      "tests-mutator-workspace",
+      "tests-merge-manager-others",
+      "tests-workflow"
+    ]
+  },
+  "own.rs": {
+    "jobs": [
+      "fmt-seeddesk-agent-git",
+      "build-rust-agent-git",
+      "clippy-agent-git",
+      "tests-agent-git",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-rust-mutator-backend",
+      "tests-mutator-workspace",
+      "tests-merge-manager-others",
+      "tests-workflow"
+    ]
+  },
+  "repository.rs": {
+    "jobs": [
+      "fmt-seeddesk-agent-git",
+      "build-rust-agent-git",
+      "clippy-agent-git",
+      "tests-agent-git",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-rust-mutator-backend",
+      "tests-mutator-workspace",
+      "tests-merge-manager-others",
+      "tests-workflow"
+    ]
+  },
+  "tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-agent-git",
+      "build-rust-agent-git",
+      "clippy-agent-git",
+      "tests-agent-git"
+    ],
+    "flake": true
+  }
+}

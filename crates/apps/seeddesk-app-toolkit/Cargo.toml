@@ -1,0 +1,56 @@
+# The compatibility facade for application APIs: every shared app module under
+# the name apps have always used, without the file browser
+# (`seeddesk-app-file-browser`).
+# This independent workspace must never be reached from the root workspace.
+
+[package]
+name = "seeddesk-app-toolkit"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[workspace]
+
+[patch.crates-io]
+smithay-client-toolkit = { path = "../../../third-party/smithay-client-toolkit" }
+
+[features]
+account = ["dep:seeddesk-core"]
+integrations = ["dep:seeddesk-core"]
+test-support = ["seeddesk-app-window/test-support", "seeddesk-app-documents/test-support", "seeddesk-app-widgets/test-support", "seeddesk-app-drawing/test-support", "seeddesk-app-media/test-support", "seeddesk-app-services/test-support", "seeddesk-app-storage/test-support", "seeddesk-app-ui/test-support", "seeddesk-sound/test-support"]
+footage = ["seeddesk-app-window/footage", "seeddesk-app-ui/footage"]
+
+[dependencies]
+seeddesk-app-window = { path = "../seeddesk-app-window" }
+seeddesk-app-documents = { path = "../seeddesk-app-documents", features = ["printing"] }
+seeddesk-app-widgets = { path = "../seeddesk-app-widgets" }
+seeddesk-app-drawing = { path = "../seeddesk-app-drawing" }
+seeddesk-app-media = { path = "../seeddesk-app-media" }
+seeddesk-app-services = { path = "../seeddesk-app-services" }
+seeddesk-app-storage = { path = "../seeddesk-app-storage" }
+seeddesk-core = { path = "../../seeddesk-core", optional = true }
+seeddesk-sound = { path = "../../seeddesk-sound" }
+seeddesk-wait = { path = "../../seeddesk-wait" }
+seeddesk-ui = { path = "../../seeddesk-ui" }
+seeddesk-app-ui = { path = "../seeddesk-app-ui" }
+
+[dev-dependencies]
+seeddesk-app-ui = { path = "../seeddesk-app-ui", features = ["test-support"] }
+seeddesk-app-storage = { path = "../seeddesk-app-storage", features = ["test-support"] }
+seeddesk-app-services = { path = "../seeddesk-app-services", features = ["test-support"] }
+seeddesk-app-media = { path = "../seeddesk-app-media", features = ["test-support"] }
+seeddesk-app-drawing = { path = "../seeddesk-app-drawing", features = ["test-support"] }
+seeddesk-app-widgets = { path = "../seeddesk-app-widgets", features = ["test-support"] }
+seeddesk-app-documents = { path = "../seeddesk-app-documents", features = ["printing", "test-support"] }
+seeddesk-app-window = { path = "../seeddesk-app-window", features = ["test-support"] }
+seeddesk-printing = { path = "../../seeddesk-printing", features = ["test-support"] }
+seeddesk-locale = { path = "../../seeddesk-locale" }
+serde_json = "=1.0.157"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

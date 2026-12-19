@@ -1,0 +1,67 @@
+[package]
+name = "calculator"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.86"
+license = "MIT"
+publish = false
+
+# Repository-native apps own their lockfiles and acceptance gates independently
+# of SeedDesk's root workspace.
+[workspace]
+
+[[bin]]
+name = "calculator"
+path = "src/main.rs"
+
+[dependencies]
+# The shared app crates this app builds on: each one for what it uses
+# (docs/agents/reference/APPS.md, "Build on the shared crates first").
+seeddesk-app-documents = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-drawing = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-media = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-services = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-storage = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-widgets = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-window = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-wait = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-ui = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-ui = { version = "*", registry = "seeddesk-app-api" }
+# A picture of the whole plane is drawn by the graphics card through the
+# standard GPU-first layer: adapter selection, the direct Wayland swapchain,
+# the shared-memory bridge, surface recovery and the layers the interface is
+# laid over the picture with all stay out of this app.
+seeddesk-app-gpu = { version = "*", registry = "seeddesk-app-api" }
+# Point at... responses use SeedDesk's bounded JSON schema.
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.157"
+
+[dev-dependencies]
+# The shared crates' test support: scratch directories, test windows and
+# fixtures, as every app's tests compile them.
+seeddesk-app-documents = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-drawing = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-media = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-services = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-storage = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-ui = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-widgets = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-window = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+# Only tests may let the shared presenter select a CPU Vulkan device, which is
+# how they hold the card's pictures to the processor's. The window always
+# demands real hardware and otherwise draws on the processor alone.
+seeddesk-app-gpu = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+# wgpu reads a shader only when a pipeline is built, so every shader the
+# calculator writes out is parsed and validated in an ordinary unit test.
+naga = { version = "=30.0.2", features = ["wgsl-in"] }
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 16
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

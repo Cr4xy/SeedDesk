@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="seeddesk_application_performance_v1">
+  <copyright>
+    Copyright (c) 2026 Brotcrunsher and SeedDesk contributors
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+  </copyright>
+
+  <description summary="bounded application performance and role provenance">
+    An authenticated SeedDesk application reports aggregate time spent in a
+    fixed set of content-free phases. The compositor supplies the immutable
+    application identity itself; no client-provided name, title, path, or
+    other text enters the central performance record. A trusted top-level
+    process may additionally publish bounded live process roots under fixed
+    roles. Those raw identities are transient validation input, never output.
+  </description>
+
+  <interface name="seeddesk_application_performance_manager_v1" version="4">
+    <request name="destroy" type="destructor"/>
+
+    <request name="get_recorder">
+      <description summary="create a recorder for this application">
+        The recorder is bound to the compositor-assigned identity of the
+        requesting client. An unauthenticated client may create the object,
+        but its samples are refused.
+      </description>
+      <arg name="recorder" type="new_id" interface="seeddesk_application_performance_recorder_v1"/>
+    </request>
+  </interface>
+
+  <interface name="seeddesk_application_performance_recorder_v1" version="4">
+    <enum name="phase">
+      <entry name="event" value="0" summary="application input or event dispatch"/>
+      <entry name="layout" value="1" summary="constructing retained layout"/>
+      <entry name="paint" value="2" summary="rasterizing one application frame"/>
+      <entry name="present" value="3" summary="waiting from commit to frame callback"/>
+    </enum>
+
+    <request name="destroy" type="destructor"/>
+
+    <request name="sample">
+      <description summary="add one bounded aggregate">
+        count is the number of observations in the aggregate. total_us is
+        their summed wall time and max_us is the greatest observation. A zero
+        count, max_us greater than total_us, unknown phase, or unauthenticated
+        recorder is refused without disconnecting the client.
+      </description>
+      <arg name="phase" type="uint" enum="phase"/>
+      <arg name="count" type="uint"/>
+      <arg name="total_us" type="uint"/>
+      <arg name="max_us" type="uint"/>
+    </request>
+
+    <request name="set_process_roles" since="2">
+      <description summary="replace bounded process-role roots">
+        roles is an atomic array of fixed 16-byte little-endian records: a
+        closed uint role, a uint PID, and uint64 Linux process start ticks.
+        The request is accepted only from a live member of the original
+        application launch process group. Every root must still have that
+        start time and belong to the same compositor-authenticated launch. The
+        identities are used only for aggregate attribution and are never
+        written to the performance record. A malformed or oversized array is
+        refused.
+
+        Roles are 1 for frontend, 2 for guardian or chat host, 3 for provider,
+        4 for authoritative gate, and 5 for diagnostic gate. The fixed array
+        may contain at most 128 roots.
+      </description>
+      <arg name="roles" type="array"/>
+    </request>
+
+    <request name="interaction" since="3">
+      <description summary="add a bounded interaction timing batch">
+        The array encodes the fixed InteractionBatch schema declared in the
+        application performance protocol module. Only closed interaction,
+        view, timing and counter identities, validated source build hashes,
+        and bounded numeric context are accepted. Unknown fields, malformed
+        aggregates and payloads over 4000 bytes are refused. Applications
+        aggregate locally and flush at most once per second, splitting each
+        interval into at most 13 independently mergeable requests (one per
+        timing, counters sent exactly once) to fit Wayland's message limit.
+        Reports include pending
+        work when no frame has completed. Identity comes from the authenticated
+        launch, never from the payload. No text, coordinates or selected ranges
+        may be reported.
+      </description>
+      <arg name="batch" type="array"/>
+    </request>
+    <request name="operation" since="4">
+      <description summary="continuous bounded UI operation timings">
+        One fixed OperationBatch per request, at most 4000 bytes, with a closed
+        operation and view, validated source build, wall and thread CPU totals,
+        histogram and exact worst-sample clocks and numeric context. Unknown
+        fields or invalid aggregates are refused. Clients aggregate locally and
+        flush at most once per second, once per declared operation. No arbitrary
+        labels, text, chat identities, paths or provider payloads are accepted.
+        Missing operations and CPU samples mean absent coverage. The broker
+        retains fixed operation slots per authenticated application and publishes
+        them through its existing bounded asynchronous performance snapshots.
+      </description>
+      <arg name="batch" type="array"/>
+    </request>
+  </interface>
+</protocol>

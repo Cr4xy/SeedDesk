@@ -1,0 +1,7 @@
+{
+  "Cancel": "キャンセル",
+  "Choose {label}": "{label}を選択",
+  "Save changes?": "変更を保存しますか？",
+  "The About data belongs to a different app.": "この「バージョン情報」のデータは別のアプリのものです。",
+  "The settings worker stopped before confirming your changes. Your input remains in this window.": "設定の処理が変更を確定する前に停止しました。入力内容はこのウィンドウに残っています。"
+}

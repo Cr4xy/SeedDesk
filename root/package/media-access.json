@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "source": "root/package/media-access/89-seeddesk-managed-client.lua",
+      "path": "etc/wireplumber/main.lua.d/89-seeddesk-managed-client.lua",
+      "root": true,
+      "mode": 420
+    },
+    {
+      "source": "root/package/media-access/90-seeddesk-managed-client.conf",
+      "path": "etc/wireplumber/wireplumber.conf.d/90-seeddesk-managed-client.conf",
+      "root": true,
+      "mode": 420
+    },
+    {
+      "source": "root/package/media-access/seeddesk-managed-client.lua",
+      "path": "usr/share/wireplumber/scripts/seeddesk-managed-client.lua",
+      "root": true,
+      "mode": 420
+    }
+  ]
+}

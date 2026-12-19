@@ -1,0 +1,72 @@
+# What only the Mutator and the merge-manager daemon use: chat ranges, the
+# stable-boundary walk, the gate's checkpoints, durations, slots and check
+# history, the merge manager's protocol and history, the chat archive,
+# provider accounts and usage, worktree storage, and the chat and repair
+# models. Neither the broker, the controller nor the desktop generation reads
+# any of it, so it lives outside the core they are built from, and a change to
+# it rebuilds only the two programs that use it.
+#
+# The merge-manager daemon is a standing program, so `src/preview_closure.rs`
+# walks this crate module by module from it, and a change to a module the
+# daemon reaches is a stable-boundary change. Like the daemon it must reach
+# neither replaceable package: `tests/vm/test_mutator_package.py` and
+# `test_desktop_package.py` prove that.
+[package]
+name = "seeddesk-workflow"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "root-code-replay"
+path = "src/bin/root-code-replay.rs"
+test = false
+
+[dependencies]
+# Bundled SQLite for worktree journal folding. No statement cache, extensions or other bindings.
+rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled"] }
+anyhow = "1.0"
+libc = "0.2"
+# The code every SeedDesk program shares; nothing here owns a display, input
+# or Wayland client, and nothing here reaches the root package.
+seeddesk-core = { path = "../seeddesk-core" }
+# The Asset Repositories configuration and clones, whose names and integration
+# references chat ranges and the check history read.
+seeddesk-asset-repositories = { path = "../seeddesk-asset-repositories" }
+# Git on folders a chat's agent or a gate's code can write, such as
+# an archived chat's checkout: the Git
+# directories named by SeedDesk, host-only configuration, no program started.
+seeddesk-agent-git = { path = "../seeddesk-agent-git" }
+seeddesk-atomic-file = { path = "../seeddesk-atomic-file" }
+seeddesk-wait = { path = "../seeddesk-wait" }
+serde = { version = "1.0", features = ["derive"] }
+# `float_roundtrip` for the same reason the core asks for it: a record must
+# read back the numbers its writer wrote.
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
+sha2 = "0.11"
+uuid = { version = "1.17", features = ["v4"] }
+
+[dev-dependencies]
+# The tests meet the seeded lock contention a test run hands them
+# (`seeddesk_core::lock_diagnostics::contention`), which only a test build of
+# the core carries, as the root library's own tests did while these modules
+# were part of it.
+seeddesk-core = { path = "../seeddesk-core", features = ["lock-contention"] }
+tempfile = "3.20"
+# The measurement support of the ignored workload tests (scripts/performance.py).
+seeddesk-performance-support = { path = "../seeddesk-performance-support" }
+
+[build-dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"

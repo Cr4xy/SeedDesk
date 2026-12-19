@@ -1,0 +1,99 @@
+{
+  "Cargo.lock": {
+    "jobs": [
+      "build-rust-app-seedterm",
+      "osv-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "tests-shared-seeddesk-app-ui",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "tests-shared-seeddesk-locale",
+      "tests-shared-seeddesk-app-drawing",
+      "tests-shared-seeddesk-app-media",
+      "tests-shared-seeddesk-app-services",
+      "tests-shared-seeddesk-app-storage",
+      "tests-shared-seeddesk-app-widgets",
+      "tests-shared-seeddesk-app-window",
+      "build-seedterm-footage"
+    ]
+  },
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "osv-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "tests-shared-seeddesk-app-ui",
+      "build-app-seedterm",
+      "vm-desktop-appearance",
+      "check-app-seedterm",
+      "tests-shared-seeddesk-locale",
+      "tests-shared-seeddesk-app-drawing",
+      "tests-shared-seeddesk-app-media",
+      "tests-shared-seeddesk-app-services",
+      "tests-shared-seeddesk-app-storage",
+      "tests-shared-seeddesk-app-widgets",
+      "tests-shared-seeddesk-app-window",
+      "build-seedterm-footage"
+    ]
+  },
+  "Makefile": {
+    "jobs": [
+      "clippy-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "icon.png": {
+    "jobs": [
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "app-catalog",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "performance.json": {
+    "jobs": [
+      "check-app-seedterm",
+      "build-rust-app-seedterm",
+      "app-catalog"
+    ]
+  },
+  "seeddesk-app.toml": {
+    "jobs": [
+      "vm-full-session-chain",
+      "vm-desktop-services",
+      "vm-desktop-sshfs",
+      "vm-mutator-window-control",
+      "vm-desktop-appearance",
+      "vm-desktop-application-shortcuts",
+      "vm-full-display-configuration",
+      "vm-mutator-interactive-exchange",
+      "vm-desktop-power",
+      "py-vm-harness-runtime",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "app-catalog",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "third-party-licenses.json": {
+    "jobs": [
+      "check-app-seedterm"
+    ]
+  },
+  "theme-ratchet.json": {
+    "jobs": [
+      "check-app-seedterm"
+    ]
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "title": "Uso compartido de pantalla",
+  "explanation": "Algunos programas, como los servidores de transmisión de juegos, necesitan compartir su pantalla cuando no hay nadie en el equipo para aprobarlo. Cuando esta opción está activada, un programa que pide que se le recuerde ofrece «Compartir y recordar» la próxima vez que usted lo apruebe. Solo se recuerdan pantallas completas, nunca el control de su equipo. Bloquear la pantalla sigue deteniendo todo uso compartido.",
+  "remember-heading": "Recordar el uso compartido de pantalla",
+  "remember-is-off": "Recordar el uso compartido de pantalla: desactivado",
+  "remember-is-on": "Recordar el uso compartido de pantalla: activado",
+  "remember-detail": "Al desactivar esta opción se olvidan todos los programas de abajo.",
+  "loading": "Leyendo los programas recordados…",
+  "unreadable": "Los programas recordados no se pueden mostrar en este momento.",
+  "none": "Todavía no se recuerda ningún programa.",
+  "displays": "Pantallas: {displays}",
+  "forget": "Olvidar",
+  "refresh": "Actualizar",
+  "unavailable": "No se puede acceder a las opciones de uso compartido de pantalla. Actualice para volver a intentarlo.",
+  "unconfirmed": "El escritorio no respondió a tiempo, por lo que no se sabe si se aplicó su último cambio. Actualice para ver lo que se aplica ahora.",
+  "invalid-reply": "No se pudo leer la respuesta del escritorio. Actualice para volver a intentarlo.",
+  "invalid-selection": "Esa opción ya no coincide con lo que muestra el escritorio. Actualice y vuelva a elegir.",
+  "desktop-problem": "El escritorio informó de un problema con el uso compartido de pantalla:"
+}

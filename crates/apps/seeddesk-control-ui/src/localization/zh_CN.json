@@ -1,0 +1,7 @@
+{
+  "Cancel": "取消",
+  "Choose {label}": "选择{label}",
+  "Save changes?": "是否保存更改？",
+  "The About data belongs to a different app.": "“关于”信息属于另一个应用。",
+  "The settings worker stopped before confirming your changes. Your input remains in this window.": "设置处理进程在确认您的更改之前已停止。您的输入仍保留在此窗口中。"
+}

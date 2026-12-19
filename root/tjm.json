@@ -1,0 +1,82 @@
+{
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-root-controller",
+      "check-production-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "tests-root-controller",
+      "tests-root-atomic-file",
+      "tests-root-wait",
+      "tests-root-spawner",
+      "tests-root-census",
+      "osv-root-controller",
+      "py-apps-catalog",
+      "tests-root-maintenance"
+    ]
+  },
+  "programs.json": {
+    "jobs": [
+      "py-root-components"
+    ]
+  },
+  "Makefile": {
+    "jobs": [
+      "py-root-components",
+      "py-gate-lanes"
+    ]
+  },
+  "setup.sh": {
+    "jobs": [
+      "py-root-components"
+    ]
+  },
+  "Cargo.lock": {
+    "jobs": [
+      "fmt-root-controller",
+      "check-production-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "tests-root-controller",
+      "tests-root-atomic-file",
+      "tests-root-wait",
+      "tests-root-spawner",
+      "tests-root-census",
+      "osv-root-controller",
+      "py-apps-catalog",
+      "tests-root-maintenance"
+    ]
+  },
+  "rust-toolchain.toml": {
+    "jobs": [
+      "fmt-root-controller",
+      "check-production-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "tests-root-controller",
+      "tests-root-atomic-file",
+      "tests-root-wait",
+      "tests-root-spawner",
+      "tests-root-census",
+      "tests-root-maintenance",
+      "py-root-boundary"
+    ]
+  },
+  "clippy.toml": {
+    "jobs": [
+      "clippy-root-controller",
+      "py-root-boundary"
+    ]
+  },
+  "boundary-v1.json": {
+    "jobs": [
+      "tests-workflow",
+      "py-root-boundary"
+    ]
+  },
+  "rustfmt.toml": {
+    "jobs": [
+      "fmt-root-controller"
+    ]
+  }
+}

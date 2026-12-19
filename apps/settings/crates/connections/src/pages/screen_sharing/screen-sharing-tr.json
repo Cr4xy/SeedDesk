@@ -1,0 +1,19 @@
+{
+  "title": "Ekran paylaşımı",
+  "explanation": "Oyun yayın sunucuları gibi bazı programların, bilgisayarın başında onay verecek kimse yokken ekranınızı paylaşması gerekir. Bu açıkken, hatırlanmak isteyen bir program, onu bir sonraki onaylayışınızda Paylaş ve hatırla seçeneğini sunar. Yalnızca ekranların tamamı hatırlanır, bilgisayarınızın denetimi asla. Ekranı kilitlemek yine de tüm paylaşımı durdurur.",
+  "remember-heading": "Ekran paylaşımını hatırla",
+  "remember-is-off": "Ekran paylaşımını hatırla: Kapalı",
+  "remember-is-on": "Ekran paylaşımını hatırla: Açık",
+  "remember-detail": "Bunu kapatmak aşağıdaki tüm programları unutur.",
+  "loading": "Hatırlanan programlar okunuyor…",
+  "unreadable": "Hatırlanan programlar şu anda gösterilemiyor.",
+  "none": "Henüz hatırlanan program yok.",
+  "displays": "Ekranlar: {displays}",
+  "forget": "Unut",
+  "refresh": "Yenile",
+  "unavailable": "Ekran paylaşımı seçeneklerine ulaşılamıyor. Yeniden denemek için yenileyin.",
+  "unconfirmed": "Masaüstü zamanında yanıt vermedi, bu yüzden son değişikliğinizin yapılıp yapılmadığı bilinmiyor. Şu anda neyin geçerli olduğunu görmek için yenileyin.",
+  "invalid-reply": "Masaüstünün yanıtı okunamadı. Yeniden denemek için yenileyin.",
+  "invalid-selection": "Bu seçim artık masaüstünün gösterdiğiyle eşleşmiyor. Yenileyin, ardından yeniden seçin.",
+  "desktop-problem": "Masaüstü ekran paylaşımıyla ilgili bir sorun bildirdi:"
+}

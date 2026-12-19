@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="1000" height="498" viewBox="0 0 1000 498" role="img" aria-labelledby="title desc">
+  <title id="title">How a change to the bar gets to your screen</title>
+  <desc id="desc">Install from the source in your main copy. A chat edits a separate copy. You can preview the result after the checks pass. If you approve, SeedDesk combines and tests the changes. Landed means the code is saved. Published means the new bar is ready for Super+W.</desc>
+  <defs>
+    <g id="arrow" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M0 0h40m-11-10L40 0 29 10"/>
+    </g>
+    <g id="folder">
+      <path d="M0 7Q0 2 6 2H23L31 10H55Q60 10 60 15V45H0Z" fill="currentColor" opacity=".65"/>
+      <rect y="16" width="60" height="33" rx="5" fill="currentColor"/>
+      <path d="M12 27h33M12 37h20" stroke="#24323a" stroke-width="4" stroke-linecap="round"/>
+    </g>
+    <g id="screen" stroke="currentColor" stroke-width="3" fill="none">
+      <rect width="63" height="43" rx="5"/>
+      <path d="M0 33H63M31 43V52M17 52H45"/>
+      <path d="M46 38h12" stroke-width="2"/>
+    </g>
+    <g id="cat" fill="#ffc474">
+      <path d="M1 2l6 5q4-2 8 0l6-5v12q-1 8-10 8T1 14Z"/>
+      <path d="M5 13q2 3 4 0m4 0q2 3 4 0" stroke="#6a3418" stroke-width="1.6" fill="none"/>
+    </g>
+    <g id="route">
+      <use xlink:href="#arrow" x="330" y="62"/>
+      <use xlink:href="#arrow" x="648" y="62"/>
+    </g>
+  </defs>
+  <rect width="1000" height="498" rx="20" fill="#202d35"/>
+  <path d="M30 166H970M30 332H970" stroke="#42535d" stroke-width="2"/>
+  <g font-family="DejaVu Sans, sans-serif" font-size="23" fill="#f6f9fb">
+    <g transform="translate(0 19)" color="#aecffa">
+      <use xlink:href="#route"/>
+      <use xlink:href="#folder" x="35" y="39"/>
+      <use xlink:href="#screen" x="893" y="39"/>
+      <text x="117" y="30" fill="#aecffa" font-weight="bold">1   Install</text>
+      <text x="117" y="70">Your main copy</text>
+      <text x="117" y="103" fill="#c1d0d9" font-size="20">Source code</text>
+      <text x="510" y="70" text-anchor="middle">Your computer</text>
+      <text x="510" y="103" text-anchor="middle" fill="#c1d0d9" font-size="20">builds SeedDesk</text>
+      <text x="710" y="70">Your desktop</text>
+      <text x="710" y="103" fill="#c1d0d9" font-size="20">On screen</text>
+    </g>
+    <g transform="translate(0 185)" color="#ffcb88">
+      <use xlink:href="#route"/>
+      <use xlink:href="#folder" x="35" y="39"/>
+      <use xlink:href="#screen" x="893" y="39"/>
+      <use xlink:href="#cat" x="914" y="44"/>
+      <text x="117" y="30" fill="#ffcb88" font-weight="bold">2   Experiment</text>
+      <text x="117" y="70">A chat's copy</text>
+      <text x="117" y="103" fill="#c1d0d9" font-size="20">The agent edits it</text>
+      <text x="510" y="70" text-anchor="middle">Checks pass</text>
+      <text x="510" y="103" text-anchor="middle" fill="#c1d0d9" font-size="20">You can try it</text>
+      <text x="710" y="70">Preview</text>
+      <text x="710" y="103" fill="#c1d0d9" font-size="20">Temporary</text>
+    </g>
+    <g transform="translate(0 351)" color="#a4e6bf">
+      <use xlink:href="#route"/>
+      <circle cx="65" cy="65" r="26" fill="#a4e6bf"/>
+      <path d="M52 65l9 9 17-19" stroke="#25323a" stroke-width="5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+      <use xlink:href="#screen" x="893" y="39"/>
+      <use xlink:href="#cat" x="914" y="44"/>
+      <text x="117" y="30" fill="#a4e6bf" font-weight="bold">3   Keep it</text>
+      <text x="117" y="70" font-size="21">Approve &amp; merge</text>
+      <text x="117" y="103" fill="#c1d0d9" font-size="20">Combine and test</text>
+      <text x="510" y="70" text-anchor="middle">Landed</text>
+      <text x="510" y="103" text-anchor="middle" fill="#c1d0d9" font-size="20">In your main copy</text>
+      <text x="710" y="70">Published</text>
+      <text x="710" y="103" fill="#c1d0d9" font-size="18">Load with Super+W</text>
+    </g>
+  </g>
+</svg>

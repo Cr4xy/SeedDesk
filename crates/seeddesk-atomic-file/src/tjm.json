@@ -1,0 +1,98 @@
+{
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-atomic-file",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-atomic-file",
+      "tests-root-lib-seeddesk-atomic-file",
+      "tests-root-nd-lib-seeddesk-atomic-file",
+      "@app-payloads-using-seeddesk-atomic-file",
+      "@app-test-builds-using-seeddesk-atomic-file",
+      "@app-checks-exercising-seeddesk-atomic-file",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-renderer",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "check-production-root-controller",
+      "clippy-root-controller",
+      "tests-root-controller",
+      "build-rust-root-controller",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "publish_new.rs": {
+    "jobs": [
+      "fmt-seeddesk-atomic-file",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-atomic-file",
+      "tests-root-lib-seeddesk-atomic-file",
+      "tests-root-nd-lib-seeddesk-atomic-file",
+      "@app-payloads-using-seeddesk-atomic-file",
+      "@app-test-builds-using-seeddesk-atomic-file",
+      "@app-checks-exercising-seeddesk-atomic-file",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-renderer",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "check-production-root-controller",
+      "clippy-root-controller",
+      "tests-root-controller",
+      "build-rust-root-controller",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "publish_new_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-atomic-file",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-atomic-file",
+      "tests-root-lib-seeddesk-atomic-file",
+      "tests-root-nd-lib-seeddesk-atomic-file"
+    ],
+    "flake": true
+  },
+  "pinned.rs": {
+    "jobs": [
+      "fmt-seeddesk-atomic-file",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-atomic-file",
+      "tests-root-lib-seeddesk-atomic-file",
+      "tests-root-nd-lib-seeddesk-atomic-file",
+      "@app-payloads-using-seeddesk-atomic-file",
+      "@app-test-builds-using-seeddesk-atomic-file",
+      "@app-checks-exercising-seeddesk-atomic-file",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-renderer",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "check-production-root-controller",
+      "clippy-root-controller",
+      "tests-root-controller",
+      "build-rust-root-controller",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "pinned_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-atomic-file",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-atomic-file",
+      "tests-root-lib-seeddesk-atomic-file",
+      "tests-root-nd-lib-seeddesk-atomic-file"
+    ],
+    "flake": true
+  }
+}

@@ -1,0 +1,2220 @@
+{
+  "activation_probe.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "build-runtime-root",
+      "vm-desktop-services",
+      "vm-mutator-window-control",
+      "build-rust-root-all-features",
+      "clippy-seeddesk",
+      "tests-root-bin-wayland-probe"
+    ]
+  },
+  "audio_fixture_custody.py": {
+    "jobs": [
+      "py-audio-source",
+      "py-check-identity",
+      "py-audio-actor",
+      "py-audio"
+    ]
+  },
+  "background_priority_fixture.py": {
+    "jobs": [
+      "py-vm-harness-runtime"
+    ]
+  },
+  "benchmark_visual_analysis.py": {
+    "jobs": [
+      "py-check-identity",
+      "py-vm-harness-runtime"
+    ]
+  },
+  "capture_marker.py": {
+    "jobs": [
+      "vm-full-capture",
+      "vm-full-media-reload",
+      "vm-desktop-services",
+      "vm-mutator-window-control",
+      "vm-desktop-application-shortcuts",
+      "vm-desktop-power",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-desktop-shortcuts",
+      "py-desktop-scenarios",
+      "py-full-scenarios"
+    ]
+  },
+  "clipboard_probe.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "build-runtime-root",
+      "vm-mutator-interactive-exchange",
+      "build-rust-root-all-features",
+      "clippy-seeddesk",
+      "tests-root-bin-wayland-probe"
+    ]
+  },
+  "closed_gesture.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "py-check-identity",
+      "py-vm-input"
+    ]
+  },
+  "cursor_probe.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "build-runtime-root",
+      "vm-full-protocols",
+      "vm-full-display-configuration",
+      "build-rust-root-all-features",
+      "clippy-seeddesk",
+      "tests-root-bin-wayland-probe"
+    ],
+    "flake": true
+  },
+  "directory_watch.py": {
+    "jobs": [
+      "py-bounded-scheduler",
+      "py-release-builds",
+      "py-gate-lanes",
+      "py-release-checks"
+    ]
+  },
+  "dnd_probe.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "build-runtime-root",
+      "vm-full-x11",
+      "vm-mutator-window-control",
+      "vm-mutator-conversation-chain",
+      "build-rust-root-all-features",
+      "clippy-seeddesk",
+      "tests-root-bin-wayland-probe"
+    ]
+  },
+  "fake_agy.py": {
+    "jobs": [
+      "py-check-identity",
+      "py-vm-harness",
+      "tests-mutator-frontend"
+    ]
+  },
+  "fake_claude.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "vm-mutator-conversation-chain",
+      "py-check-identity",
+      "py-vm-harness",
+      "tests-mutator-frontend"
+    ]
+  },
+  "fake_codex.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "vm-mutator-window-control",
+      "vm-mutator-conversation-chain",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-scenarios",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "fake_mcp.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "vm-mutator-window-control",
+      "py-check-identity",
+      "py-mutator-scenarios",
+      "tests-mutator-frontend"
+    ]
+  },
+  "fake_provider_timing.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "vm-mutator-window-control",
+      "vm-mutator-conversation-chain",
+      "py-check-identity",
+      "py-vm-harness",
+      "tests-mutator-frontend"
+    ]
+  },
+  "fixture_probe.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "build-runtime-root",
+      "vm-full-shutdown",
+      "vm-full-protocols",
+      "vm-desktop-services",
+      "vm-mutator-window-control",
+      "vm-mutator-interactive-exchange",
+      "build-rust-root-all-features",
+      "clippy-seeddesk",
+      "tests-root-bin-wayland-probe",
+      "py-vm-harness-runtime"
+    ]
+  },
+  "focused_app_standin.rs": {
+    "jobs": [
+      "py-apps-catalog",
+      "vm-vkms-rendering",
+      "build-runtime-fault"
+    ]
+  },
+  "focused_vkms_crc_service.py": {
+    "jobs": [
+      "py-full-scenarios",
+      "vm-vkms-rendering"
+    ],
+    "flake": true
+  },
+  "input_state_observer.py": {
+    "jobs": [
+      "vm-vkms-rendering",
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "py-check-identity",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-full-scenarios"
+    ]
+  },
+  "interactive_input.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "py-check-identity",
+      "py-vm-input"
+    ]
+  },
+  "move_probe.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "build-runtime-root",
+      "vm-full-protocols",
+      "build-rust-root-all-features",
+      "clippy-seeddesk"
+    ]
+  },
+  "native_fixture_contracts.py": {
+    "jobs": [
+      "py-check-identity",
+      "py-desktop-scenarios"
+    ]
+  },
+  "native_process_fixture.py": {
+    "jobs": [
+      "py-check-identity",
+      "py-scenario-runtime",
+      "py-desktop-printing",
+      "py-desktop-terminal",
+      "py-desktop-scenarios"
+    ]
+  },
+  "notice_inventory_fixture.py": {
+    "jobs": [
+      "py-test-jobs"
+    ],
+    "flake": true
+  },
+  "output_layout_probe.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "build-runtime-root",
+      "vm-full-session-chain",
+      "vm-full-display-configuration",
+      "vm-mutator-interactive-exchange",
+      "build-rust-root-all-features",
+      "clippy-seeddesk",
+      "py-vm-harness-runtime"
+    ]
+  },
+  "package_store_server.py": {
+    "jobs": [
+      "py-check-identity"
+    ]
+  },
+  "pam_fixture.c": {
+    "jobs": [
+      "vm-desktop-pam-unlock",
+      "tests-root-lib-seeddesk",
+      "tests-root-nd-lib-seeddesk"
+    ]
+  },
+  "pam_helper_fixture.py": {
+    "jobs": [
+      "vm-desktop-pam-unlock",
+      "py-check-identity",
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "physical_input_service.py": {
+    "jobs": [
+      "py-vm-input",
+      "vm-full-keyboard-clipboard",
+      "vm-desktop-services",
+      "vm-desktop-appearance",
+      "vm-desktop-application-shortcuts",
+      "vm-desktop-pam-unlock",
+      "py-desktop-scenarios",
+      "py-desktop-shortcuts",
+      "py-full-scenarios",
+      "vm-vkms-rendering"
+    ]
+  },
+  "pointer_lock_probe.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "build-runtime-root",
+      "vm-full-protocols",
+      "vm-desktop-pam-unlock",
+      "build-rust-root-all-features",
+      "clippy-seeddesk"
+    ]
+  },
+  "portal_client.py": {
+    "jobs": [
+      "py-test-job-coverage",
+      "vm-full-capture",
+      "vm-full-media-reload",
+      "vm-desktop-services",
+      "vm-mutator-window-control",
+      "vm-desktop-application-shortcuts",
+      "vm-desktop-power",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-desktop-shortcuts",
+      "py-desktop-scenarios",
+      "py-desktop-printing"
+    ]
+  },
+  "power_service_fixture.py": {
+    "jobs": [
+      "vm-desktop-power",
+      "tests-root-lib-seeddesk",
+      "py-check-identity",
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "presentation_probe.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "build-runtime-root",
+      "vm-full-shutdown",
+      "build-rust-root-all-features",
+      "clippy-seeddesk"
+    ]
+  },
+  "scenario_test_support.py": {
+    "jobs": [
+      "py-desktop-printing",
+      "py-mutator-vm-mode",
+      "py-scenario-runtime",
+      "py-vm-harness-runtime",
+      "py-vm-repetition"
+    ],
+    "flake": true
+  },
+  "scripted_guest.py": {
+    "jobs": [
+      "py-check-identity",
+      "py-vm-harness"
+    ]
+  },
+  "idle_guest.py": {
+    "jobs": [
+      "py-check-identity",
+      "py-desktop-removable",
+      "py-flake-gate",
+      "py-full-scenarios",
+      "py-scenario-runtime",
+      "py-vm-harness",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-vm-repetition"
+    ],
+    "flake": true
+  },
+  "shutdown_probe.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "build-runtime-root",
+      "vm-full-shutdown",
+      "vm-desktop-services",
+      "build-rust-root-all-features",
+      "clippy-seeddesk"
+    ]
+  },
+  "snapshot_qemu_fixture.py": {
+    "jobs": [
+      "py-check-identity",
+      "py-vm-harness-runtime"
+    ]
+  },
+  "test_app_catalog.py": {
+    "jobs": [
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "test_app_checks.py": {
+    "jobs": [
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "test_app_dependency_cache.py": {
+    "jobs": [
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "test_asset_repositories.py": {
+    "jobs": [
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "test_asset_repository_move_out.py": {
+    "jobs": [
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "test_asset_repository_build.py": {
+    "jobs": [
+      "py-test-job-gate"
+    ],
+    "flake": true
+  },
+  "test_app_test_plan.py": {
+    "jobs": [
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "test_apps_commons.py": {
+    "jobs": [
+      "py-apps-catalog",
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "test_artifact_handoff.py": {
+    "jobs": [
+      "py-gate-lanes-2"
+    ],
+    "flake": true
+  },
+  "test_atomic_shell_writes.py": {
+    "jobs": [
+      "py-gate-lanes-3"
+    ],
+    "flake": true
+  },
+  "test_atomic_writes.py": {
+    "jobs": [
+      "py-gate-lanes-3"
+    ],
+    "flake": true
+  },
+  "test_private_directories.py": {
+    "jobs": [
+      "py-gate-lanes-3"
+    ],
+    "flake": true
+  },
+  "test_audio_actor.py": {
+    "jobs": [
+      "py-audio-source",
+      "py-audio-actor"
+    ],
+    "flake": true
+  },
+  "test_audio_fixture_custody.py": {
+    "jobs": [
+      "py-audio"
+    ],
+    "flake": true
+  },
+  "test_audio_relay.py": {
+    "jobs": [
+      "py-audio"
+    ],
+    "flake": true
+  },
+  "test_audio_source.py": {
+    "jobs": [
+      "py-audio-source"
+    ],
+    "flake": true
+  },
+  "test_boot_progress.py": {
+    "jobs": [
+      "py-vm-harness"
+    ],
+    "flake": true
+  },
+  "test_bounded_scheduler.py": {
+    "jobs": [
+      "py-bounded-scheduler"
+    ],
+    "flake": true
+  },
+  "test_build_identity.py": {
+    "jobs": [
+      "py-gate-lanes-3"
+    ],
+    "flake": true
+  },
+  "test_build_timing.py": {
+    "jobs": [
+      "py-gate-lanes-2"
+    ],
+    "flake": true
+  },
+  "test_cache_budgets.py": {
+    "jobs": [
+      "py-build-caches"
+    ],
+    "flake": true
+  },
+  "test_cache_maintenance.py": {
+    "jobs": [
+      "py-build-caches"
+    ],
+    "flake": true
+  },
+  "test_capture_marker.py": {
+    "jobs": [
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "test_cargo_lockfile.py": {
+    "jobs": [
+      "py-cargo-lockfile"
+    ],
+    "flake": true
+  },
+  "test_causal_wait.py": {
+    "jobs": [
+      "py-scenario-runtime"
+    ],
+    "flake": true
+  },
+  "test_check_history.py": {
+    "jobs": [
+      "py-gate-records"
+    ],
+    "flake": true
+  },
+  "test_check_identity.py": {
+    "jobs": [
+      "py-check-identity"
+    ],
+    "flake": true
+  },
+  "test_checked_test_reuse.py": {
+    "jobs": [
+      "py-test-jobs"
+    ],
+    "flake": true
+  },
+  "test_codex_questions.py": {
+    "jobs": [
+      "py-mutator-scenarios"
+    ],
+    "flake": true
+  },
+  "test_compiler_cache.py": {
+    "jobs": [
+      "py-compiler-cache"
+    ],
+    "flake": true
+  },
+  "test_compiler_cache_metrics.py": {
+    "jobs": [
+      "py-build-caches"
+    ],
+    "flake": true
+  },
+  "test_compiler_cache_trace.py": {
+    "jobs": [
+      "py-compiler-cache"
+    ],
+    "flake": true
+  },
+  "test_compiler_trace.py": {
+    "jobs": [
+      "py-compiler-cache"
+    ],
+    "flake": true
+  },
+  "test_continuity_pool.py": {
+    "jobs": [
+      "py-scenario-runtime"
+    ],
+    "flake": true
+  },
+  "test_coverage_diff.py": {
+    "jobs": [
+      "py-test-job-coverage"
+    ],
+    "flake": true
+  },
+  "test_delay_scheduling.py": {
+    "jobs": [
+      "py-scenario-runtime"
+    ],
+    "flake": true
+  },
+  "test_dependency_record_cache.py": {
+    "jobs": [
+      "py-dependency-record-cache"
+    ],
+    "flake": true
+  },
+  "test_dependency_security.py": {
+    "jobs": [
+      "py-release-acceptance",
+      "py-dependency-security",
+      "py-build-caches",
+      "py-dependency-record-cache",
+      "py-process-scope",
+      "py-gate-records",
+      "py-apps-catalog",
+      "py-dependency-updates",
+      "py-gate-lanes"
+    ],
+    "flake": true
+  },
+  "test_dependency_updates.py": {
+    "jobs": [
+      "py-dependency-updates"
+    ],
+    "flake": true
+  },
+  "test_dependency_what_if.py": {
+    "jobs": [
+      "py-dependency-what-if"
+    ],
+    "flake": true
+  },
+  "test_native_sources.py": {
+    "jobs": [
+      "py-dependency-updates"
+    ],
+    "flake": true
+  },
+  "test_release_signatures.py": {
+    "jobs": [
+      "py-dependency-updates"
+    ],
+    "flake": true
+  },
+  "throwaway_gpg_keys.py": {
+    "jobs": [
+      "py-dependency-updates",
+      "py-vm-harness-runtime"
+    ],
+    "flake": true
+  },
+  "test_vendored_crates.py": {
+    "jobs": [
+      "py-dependency-updates"
+    ],
+    "flake": true
+  },
+  "test_rust_toolchain.py": {
+    "jobs": [
+      "py-dependency-updates"
+    ],
+    "flake": true
+  },
+  "test_desktop_package.py": {
+    "jobs": [
+      "py-gate-lanes"
+    ],
+    "flake": true
+  },
+  "test_desktop_process.py": {
+    "jobs": [
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "test_desktop_shell_input.py": {
+    "jobs": [
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "test_desktop_tests.py": {
+    "jobs": [
+      "py-gate-lanes-2"
+    ],
+    "flake": true
+  },
+  "test_diagnostic_cleanup.py": {
+    "jobs": [
+      "py-diagnostic-cleanup"
+    ],
+    "flake": true
+  },
+  "test_display_configuration.py": {
+    "jobs": [
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "test_display_continuity.py": {
+    "jobs": [
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "test_display_restore.py": {
+    "jobs": [
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "test_emulator_devices.py": {
+    "jobs": [
+      "py-vm-harness-runtime",
+      "py-desktop-removable"
+    ],
+    "flake": true
+  },
+  "test_execution_lifetimes.py": {
+    "jobs": [
+      "py-vm-harness-runtime"
+    ],
+    "flake": true
+  },
+  "test_explorer_location.py": {
+    "jobs": [
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "test_feature_coverage.py": {
+    "jobs": [
+      "py-gate-lanes-3"
+    ],
+    "flake": true
+  },
+  "test_file_chooser_runtime.py": {
+    "jobs": [
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "test_file_explorer_runtime.py": {
+    "jobs": [
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "test_flake_gate.py": {
+    "jobs": [
+      "py-flake-gate"
+    ],
+    "flake": true
+  },
+  "test_flake_hunt.py": {
+    "jobs": [
+      "py-flake-hunt"
+    ],
+    "flake": true
+  },
+  "test_focused_vm_revision.py": {
+    "jobs": [
+      "py-flake-gate"
+    ],
+    "flake": true
+  },
+  "test_flake_claims.py": {
+    "jobs": [
+      "py-gate-records"
+    ],
+    "flake": true
+  },
+  "test_frame_stalls.py": {
+    "jobs": [
+      "py-gate-records"
+    ],
+    "flake": true
+  },
+  "test_session_devices.py": {
+    "jobs": [
+      "py-full-scenarios"
+    ],
+    "flake": true
+  },
+  "test_gate_history.py": {
+    "jobs": [
+      "py-gate-records"
+    ],
+    "flake": true
+  },
+  "test_gate_info.py": {
+    "jobs": [
+      "py-gate-records"
+    ],
+    "flake": true
+  },
+  "test_job_trace.py": {
+    "jobs": [
+      "py-gate-records"
+    ],
+    "flake": true
+  },
+  "test_gpu_policy.py": {
+    "jobs": [
+      "py-full-scenarios"
+    ],
+    "flake": true
+  },
+  "test_host_pressure.py": {
+    "jobs": [
+      "py-gate-records"
+    ],
+    "flake": true
+  },
+  "test_host_requirements.py": {
+    "jobs": [
+      "py-gate-lanes"
+    ],
+    "flake": true
+  },
+  "test_host_storage.py": {
+    "jobs": [
+      "py-gate-records"
+    ],
+    "flake": true
+  },
+  "test_incremental_guard.py": {
+    "jobs": [
+      "py-build-caches"
+    ],
+    "flake": true
+  },
+  "test_incremental_interruption.py": {
+    "jobs": [
+      "py-build-caches"
+    ],
+    "flake": true
+  },
+  "test_input_service_lifetime.py": {
+    "jobs": [
+      "py-vm-input"
+    ],
+    "flake": true
+  },
+  "test_installed_login_scope.py": {
+    "jobs": [
+      "py-desktop-terminal"
+    ],
+    "flake": true
+  },
+  "test_keyboard_leds.py": {
+    "jobs": [
+      "py-full-scenarios",
+      "py-desktop-network"
+    ],
+    "flake": true
+  },
+  "test_launch_narration.py": {
+    "jobs": [
+      "py-gate-lanes-2"
+    ],
+    "flake": true
+  },
+  "test_launch_times.py": {
+    "jobs": [
+      "py-gate-lanes-2"
+    ],
+    "flake": true
+  },
+  "test_license_policy.py": {
+    "jobs": [
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "test_live_agent_probe.py": {
+    "jobs": [
+      "py-mutator-scenarios"
+    ],
+    "flake": true
+  },
+  "test_locale_catalogs.py": {
+    "jobs": [
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "test_lock_context.py": {
+    "jobs": [
+      "py-gate-records"
+    ],
+    "flake": true
+  },
+  "test_make_commands.py": {
+    "jobs": [
+      "py-gate-lanes-2"
+    ],
+    "flake": true
+  },
+  "test_focused_admission.py": {
+    "jobs": [
+      "py-gate-lanes-2"
+    ],
+    "flake": true
+  },
+  "test_merge_history.py": {
+    "jobs": [
+      "py-gate-records"
+    ],
+    "flake": true
+  },
+  "test_mutator_host_limits.py": {
+    "jobs": [
+      "py-gate-records"
+    ],
+    "flake": true
+  },
+  "test_mutator_lane.py": {
+    "jobs": [
+      "py-mutator-lane",
+      "py-gate-lanes"
+    ],
+    "flake": true
+  },
+  "test_mutator_git.py": {
+    "jobs": [
+      "py-mutator-lane"
+    ],
+    "flake": true
+  },
+  "test_mutator_package.py": {
+    "jobs": [
+      "py-gate-lanes"
+    ],
+    "flake": true
+  },
+  "test_mutator_selection.py": {
+    "jobs": [
+      "py-mutator-scenarios"
+    ],
+    "flake": true
+  },
+  "test_mutator_shell_fixtures.py": {
+    "jobs": [
+      "py-mutator-scenarios"
+    ],
+    "flake": true
+  },
+  "test_mutator_vm_mode.py": {
+    "jobs": [
+      "py-mutator-vm-mode"
+    ],
+    "flake": true
+  },
+  "test_native_leases.py": {
+    "jobs": [
+      "py-scenario-runtime"
+    ],
+    "flake": true
+  },
+  "test_native_processes.py": {
+    "jobs": [
+      "py-scenario-runtime"
+    ],
+    "flake": true
+  },
+  "test_native_test_workers.py": {
+    "jobs": [
+      "py-build-caches"
+    ],
+    "flake": true
+  },
+  "test_observed_gate_parity.py": {
+    "jobs": [
+      "py-gate-records"
+    ],
+    "flake": true
+  },
+  "test_overlay_placement.py": {
+    "jobs": [
+      "py-vm-harness-runtime"
+    ],
+    "flake": true
+  },
+  "test_owned_process.py": {
+    "jobs": [
+      "py-audio-source",
+      "py-audio-actor",
+      "py-scenario-runtime",
+      "py-desktop-printing"
+    ],
+    "flake": true
+  },
+  "test_owned_process_transfer.py": {
+    "jobs": [
+      "py-scenario-runtime"
+    ],
+    "flake": true
+  },
+  "test_owned_publication.py": {
+    "jobs": [
+      "py-scenario-runtime"
+    ],
+    "flake": true
+  },
+  "test_package_store.py": {
+    "jobs": [
+      "py-vm-harness-runtime"
+    ],
+    "flake": true
+  },
+  "test_pam_unlock.py": {
+    "jobs": [
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "test_performance_harness.py": {
+    "jobs": [
+      "py-build-caches"
+    ],
+    "flake": true
+  },
+  "test_physical_input.py": {
+    "jobs": [
+      "py-vm-input"
+    ],
+    "flake": true
+  },
+  "test_portal_stream.py": {
+    "jobs": [
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "test_printing_waits.py": {
+    "jobs": [
+      "py-desktop-printing"
+    ],
+    "flake": true
+  },
+  "test_process_ancestry_exit.py": {
+    "jobs": [
+      "py-scenario-runtime"
+    ],
+    "flake": true
+  },
+  "test_process_scope.py": {
+    "jobs": [
+      "py-process-scope"
+    ],
+    "flake": true
+  },
+  "test_release_acceptance.py": {
+    "jobs": [
+      "py-release-acceptance"
+    ],
+    "flake": true
+  },
+  "test_release_builds.py": {
+    "jobs": [
+      "py-release-builds"
+    ],
+    "flake": true
+  },
+  "test_reload_observation.py": {
+    "jobs": [
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "test_removable_diagnostics.py": {
+    "jobs": [
+      "py-removable-diagnostics"
+    ],
+    "flake": true
+  },
+  "test_removable_files.py": {
+    "jobs": [
+      "py-desktop-removable"
+    ],
+    "flake": true
+  },
+  "test_removable_reader.py": {
+    "jobs": [
+      "py-removable-reader"
+    ],
+    "flake": true
+  },
+  "test_repository_app_inventory.py": {
+    "jobs": [
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "test_runtime_components.py": {
+    "jobs": [
+      "py-runtime-components"
+    ],
+    "flake": true
+  },
+  "test_rust_formatting.py": {
+    "jobs": [
+      "py-gate-lanes-3"
+    ],
+    "flake": true
+  },
+  "test_rust_resolution.py": {
+    "jobs": [
+      "py-gate-lanes-3"
+    ],
+    "flake": true
+  },
+  "test_scenario_boundary.py": {
+    "jobs": [
+      "py-scenario-runtime"
+    ],
+    "flake": true
+  },
+  "test_scenario_bounds.py": {
+    "jobs": [
+      "py-scenario-runtime"
+    ],
+    "flake": true
+  },
+  "test_scenario_driver.py": {
+    "jobs": [
+      "py-scenario-runtime",
+      "py-desktop-removable",
+      "py-desktop-printing",
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "test_scenario_runtime.py": {
+    "jobs": [
+      "py-scenario-runtime",
+      "py-desktop-terminal"
+    ],
+    "flake": true
+  },
+  "test_scenario_transport.py": {
+    "jobs": [
+      "py-scenario-runtime"
+    ],
+    "flake": true
+  },
+  "test_shortcut_approval.py": {
+    "jobs": [
+      "py-desktop-shortcuts"
+    ],
+    "flake": true
+  },
+  "test_shortcut_entries.py": {
+    "jobs": [
+      "py-desktop-shortcuts"
+    ],
+    "flake": true
+  },
+  "test_sibling_changes.py": {
+    "jobs": [
+      "py-gate-records"
+    ],
+    "flake": true
+  },
+  "test_snapshot_qemu.py": {
+    "jobs": [
+      "py-vm-harness-runtime"
+    ],
+    "flake": true
+  },
+  "test_snapshot_transaction.py": {
+    "jobs": [
+      "py-vm-harness-runtime"
+    ],
+    "flake": true
+  },
+  "test_sshfs_reload.py": {
+    "jobs": [
+      "py-desktop-sshfs"
+    ],
+    "flake": true
+  },
+  "test_sshfs_sftp.py": {
+    "jobs": [
+      "py-desktop-sshfs"
+    ],
+    "flake": true
+  },
+  "test_takeover_latency.py": {
+    "jobs": [
+      "py-mutator-scenarios"
+    ],
+    "flake": true
+  },
+  "test_terminal_command.py": {
+    "jobs": [
+      "py-terminal-command"
+    ],
+    "flake": true
+  },
+  "test_test_job_coverage.py": {
+    "jobs": [
+      "py-test-job-coverage",
+      "py-desktop-test-registration"
+    ],
+    "flake": true
+  },
+  "test_repository_compatibility.py": {
+    "jobs": [
+      "py-test-job-gate"
+    ],
+    "flake": true
+  },
+  "test_test_job_gate.py": {
+    "jobs": [
+      "py-test-job-gate",
+      "py-flake-hunt"
+    ],
+    "flake": true
+  },
+  "test_test_job_runner.py": {
+    "jobs": [
+      "py-test-jobs"
+    ],
+    "flake": true
+  },
+  "pool_host_stand_in.py": {
+    "jobs": [
+      "py-apps-catalog",
+      "py-build-caches",
+      "py-cargo-lockfile",
+      "py-dependency-record-cache",
+      "py-dependency-security",
+      "py-dependency-updates",
+      "py-flake-gate",
+      "py-flake-hunt",
+      "py-gate-lanes",
+      "py-gate-lanes-2",
+      "py-gate-lanes-3",
+      "py-gate-lanes-4",
+      "py-gate-records",
+      "py-process-scope",
+      "py-release-acceptance",
+      "py-runtime-components",
+      "py-style-gallery",
+      "py-test-job-coverage",
+      "py-test-job-gate",
+      "py-test-jobs",
+      "tests-mutator-frontend",
+      "tests-mutator-gate"
+    ],
+    "flake": true
+  },
+  "test_test_jobs.py": {
+    "jobs": [
+      "py-test-jobs"
+    ],
+    "flake": true
+  },
+  "test_tree_check_memo.py": {
+    "jobs": [
+      "py-test-jobs"
+    ],
+    "flake": true
+  },
+  "test_tree_check_shadow.py": {
+    "jobs": [
+      "py-test-jobs"
+    ],
+    "flake": true
+  },
+  "kept_pass_fixture.py": {
+    "jobs": [
+      "py-test-jobs",
+      "py-flake-gate"
+    ],
+    "flake": true
+  },
+  "test_third_party_notices.py": {
+    "jobs": [
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "test_app_notice_source.py": {
+    "jobs": [
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "test_third_party_licenses.py": {
+    "jobs": [
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "test_ui_outcomes.py": {
+    "jobs": [
+      "py-scenario-runtime",
+      "py-desktop-terminal"
+    ],
+    "flake": true
+  },
+  "test_unused_dependencies.py": {
+    "jobs": [
+      "py-gate-lanes-3"
+    ],
+    "flake": true
+  },
+  "test_vm_case_selection.py": {
+    "jobs": [
+      "py-vm-harness-runtime"
+    ],
+    "flake": true
+  },
+  "test_vm_harness.py": {
+    "jobs": [
+      "py-vm-harness"
+    ],
+    "flake": true
+  },
+  "test_vm_slot_lock_check.py": {
+    "jobs": [
+      "py-gate-lanes-4"
+    ],
+    "flake": true
+  },
+  "test_pidfd_pin_check.py": {
+    "jobs": [
+      "py-gate-lanes-4"
+    ],
+    "flake": true
+  },
+  "test_socket_table_text_check.py": {
+    "jobs": [
+      "py-gate-lanes-4"
+    ],
+    "flake": true
+  },
+  "test_guest_time.py": {
+    "jobs": [
+      "py-vm-harness-runtime"
+    ],
+    "flake": true
+  },
+  "test_vm_repetition.py": {
+    "jobs": [
+      "py-vm-repetition",
+      "py-flake-gate",
+      "py-vm-harness-runtime"
+    ],
+    "flake": true
+  },
+  "test_vm_transport.py": {
+    "jobs": [
+      "py-vm-harness-runtime",
+      "py-vm-input"
+    ],
+    "flake": true
+  },
+  "test_wait_until.py": {
+    "jobs": [
+      "py-gate-lanes"
+    ],
+    "flake": true
+  },
+  "test_wayland_protocol_versions.py": {
+    "jobs": [
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "test_wayland_socket.py": {
+    "jobs": [
+      "py-vm-input"
+    ],
+    "flake": true
+  },
+  "test_xwayland_server.py": {
+    "jobs": [
+      "py-gate-lanes-2"
+    ],
+    "flake": true
+  },
+  "visual_analysis_fixtures.py": {
+    "jobs": [
+      "py-check-identity",
+      "py-vm-harness-runtime",
+      "py-full-scenarios"
+    ]
+  },
+  "visual_analysis_reference.py": {
+    "jobs": [
+      "py-check-identity",
+      "py-vm-harness-runtime"
+    ]
+  },
+  "vm_case_applications.py": {
+    "jobs": [
+      "py-check-identity",
+      "py-vm-harness-runtime"
+    ]
+  },
+  "vm_substrate.py": {
+    "jobs": [
+      "py-check-identity",
+      "py-vm-harness-runtime"
+    ]
+  },
+  "vm_test.py": {
+    "jobs": [
+      "vm-vkms-rendering",
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "py-mutator-lane",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-gate-records",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-scenarios"
+    ]
+  },
+  "vm_transport.py": {
+    "jobs": [
+      "vm-vkms-rendering",
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "py-check-identity",
+      "py-mutator-vm-mode",
+      "py-gate-records",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-full-scenarios"
+    ]
+  },
+  "wayland_probe.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "build-runtime-root",
+      "vm-full-shutdown",
+      "vm-full-protocols",
+      "vm-desktop-services",
+      "vm-mutator-window-control",
+      "vm-mutator-interactive-exchange",
+      "build-rust-root-all-features",
+      "clippy-seeddesk",
+      "tests-root-bin-wayland-probe"
+    ]
+  },
+  "widget_pick_probe.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "build-runtime-root",
+      "vm-desktop-services",
+      "vm-desktop-sshfs",
+      "vm-desktop-appearance",
+      "vm-desktop-application-shortcuts",
+      "vm-desktop-removable-media",
+      "build-rust-root-all-features",
+      "clippy-seeddesk"
+    ]
+  },
+  "window_family_probe.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "build-runtime-root",
+      "vm-mutator-window-control",
+      "build-rust-root-all-features",
+      "clippy-seeddesk"
+    ]
+  },
+  "window_input_client.py": {
+    "jobs": [
+      "vm-mutator-window-control-toolkits",
+      "vm-mutator-window-control-cancellation",
+      "py-check-identity",
+      "py-mutator-scenarios"
+    ],
+    "flake": true
+  },
+  "xdnd_probe.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "build-runtime-root",
+      "vm-full-x11",
+      "build-rust-root-all-features",
+      "clippy-seeddesk"
+    ]
+  },
+  "test_test_job_costs.py": {
+    "jobs": [
+      "py-test-jobs"
+    ],
+    "flake": true
+  },
+  "test_drive_writes.py": {
+    "jobs": [
+      "py-vm-harness-runtime"
+    ],
+    "flake": true
+  },
+  "test_app_frame_directory.py": {
+    "jobs": [
+      "py-build-caches"
+    ],
+    "flake": true
+  },
+  "test_sleep_check.py": {
+    "jobs": [
+      "py-gate-lanes-3"
+    ],
+    "flake": true
+  },
+  "test_human_docs_budget.py": {
+    "jobs": [
+      "py-gate-lanes-2"
+    ],
+    "flake": true
+  },
+  "test_descriptor_path_check.py": {
+    "jobs": [
+      "py-gate-lanes-4"
+    ],
+    "flake": true
+  },
+  "test_gate_output_check.py": {
+    "jobs": [
+      "py-gate-lanes-4"
+    ],
+    "flake": true
+  },
+  "test_counted_wait_check.py": {
+    "jobs": [
+      "py-gate-lanes-3"
+    ],
+    "flake": true
+  },
+  "test_compiled_input_check.py": {
+    "jobs": [
+      "py-gate-lanes-4"
+    ],
+    "flake": true
+  },
+  "test_stage_name_check.py": {
+    "jobs": [
+      "py-gate-lanes-4"
+    ],
+    "flake": true
+  },
+  "test_fixture_admission_check.py": {
+    "jobs": [
+      "py-gate-lanes-4"
+    ],
+    "flake": true
+  },
+  "test_wall_deadline_check.py": {
+    "jobs": [
+      "py-gate-lanes-3"
+    ],
+    "flake": true
+  },
+  "test_hang_guard_check.py": {
+    "jobs": [
+      "py-gate-lanes-3"
+    ],
+    "flake": true
+  },
+  "test_guest_bound_check.py": {
+    "jobs": [
+      "py-gate-lanes-3"
+    ],
+    "flake": true
+  },
+  "test_parents_mode_check.py": {
+    "jobs": [
+      "py-gate-lanes-4"
+    ],
+    "flake": true
+  },
+  "test_scratch_hidden_check.py": {
+    "jobs": [
+      "py-gate-lanes-4"
+    ],
+    "flake": true
+  },
+  "sandbox_scratch.py": {
+    "jobs": [
+      "py-gate-lanes-4",
+      "py-test-job-gate",
+      "py-gate-records"
+    ],
+    "flake": true
+  },
+  "loop_thread.py": {
+    "jobs": [
+      "py-gate-lanes-4",
+      "py-test-job-gate",
+      "py-flake-hunt"
+    ],
+    "flake": true
+  },
+  "test_loop_thread.py": {
+    "jobs": [
+      "py-gate-lanes-4"
+    ],
+    "flake": true
+  },
+  "test_loop_thread_check.py": {
+    "jobs": [
+      "py-gate-lanes-4"
+    ],
+    "flake": true
+  },
+  "test_widget_pick_check.py": {
+    "jobs": [
+      "py-gate-lanes-4"
+    ],
+    "flake": true
+  },
+  "test_idle_clock_check.py": {
+    "jobs": [
+      "py-gate-lanes-4"
+    ],
+    "flake": true
+  },
+  "test_desktop_neighbour_check.py": {
+    "jobs": [
+      "py-gate-lanes-4"
+    ],
+    "flake": true
+  },
+  "test_process_sample_check.py": {
+    "jobs": [
+      "py-gate-lanes-4"
+    ],
+    "flake": true
+  },
+  "test_launch_focus_check.py": {
+    "jobs": [
+      "py-gate-lanes-4"
+    ],
+    "flake": true
+  },
+  "test_worker_answer_check.py": {
+    "jobs": [
+      "py-gate-lanes-4"
+    ],
+    "flake": true
+  },
+  "test_guest_wait_bound_check.py": {
+    "jobs": [
+      "py-gate-lanes-4"
+    ],
+    "flake": true
+  },
+  "test_not_run_check.py": {
+    "jobs": [
+      "py-gate-lanes-4"
+    ],
+    "flake": true
+  },
+  "test_cargo_home_name_check.py": {
+    "jobs": [
+      "py-gate-lanes-4"
+    ],
+    "flake": true
+  },
+  "test_forbidden_text_check.py": {
+    "jobs": [
+      "py-gate-lanes-4"
+    ],
+    "flake": true
+  },
+  "test_dated_comment_check.py": {
+    "jobs": [
+      "py-gate-lanes-4"
+    ],
+    "flake": true
+  },
+  "test_machine_name_check.py": {
+    "jobs": [
+      "py-gate-lanes-4"
+    ],
+    "flake": true
+  },
+  "test_diverted_sleep_check.py": {
+    "jobs": [
+      "py-gate-lanes-3"
+    ],
+    "flake": true
+  },
+  "test_footage_answer_check.py": {
+    "jobs": [
+      "py-test-jobs"
+    ],
+    "flake": true
+  },
+  "test_command_line_check.py": {
+    "jobs": [
+      "py-gate-lanes-4"
+    ],
+    "flake": true
+  },
+  "test_answer_timeout_check.py": {
+    "jobs": [
+      "py-gate-lanes-4"
+    ],
+    "flake": true
+  },
+  "test_kept_pass_checker_check.py": {
+    "jobs": [
+      "py-gate-lanes-4"
+    ],
+    "flake": true
+  },
+  "test_process_count_check.py": {
+    "jobs": [
+      "py-gate-lanes-4"
+    ],
+    "flake": true
+  },
+  "test_bypassed_constructor_check.py": {
+    "jobs": [
+      "py-gate-lanes-4"
+    ],
+    "flake": true
+  },
+  "test_host_git_check.py": {
+    "jobs": [
+      "py-gate-lanes-4"
+    ],
+    "flake": true
+  },
+  "test_stand_in_wait_check.py": {
+    "jobs": [
+      "py-gate-lanes-4"
+    ],
+    "flake": true
+  },
+  "test_clippy_early.py": {
+    "jobs": [
+      "py-gate-lanes-3"
+    ],
+    "flake": true
+  },
+  "test_app_target_directory.py": {
+    "jobs": [
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "test_app_api.py": {
+    "jobs": [
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "test_chat_transcript.py": {
+    "jobs": [
+      "py-gate-records"
+    ],
+    "flake": true
+  },
+  "test_chat_status.py": {
+    "jobs": [
+      "py-gate-records"
+    ],
+    "flake": true
+  },
+  "test_chat_worktrees.py": {
+    "jobs": [
+      "py-gate-records"
+    ],
+    "flake": true
+  },
+  "test_user_footprint.py": {
+    "jobs": [
+      "py-gate-records"
+    ],
+    "flake": true
+  },
+  "gate_script_fixture.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-gate-records",
+      "tests-mutator-frontend",
+      "tests-mutator-workspace"
+    ]
+  },
+  "test_gate_script_fixture.py": {
+    "jobs": [
+      "py-gate-lanes"
+    ],
+    "flake": true
+  },
+  "test_desktop_test_registration.py": {
+    "jobs": [
+      "py-desktop-test-registration"
+    ],
+    "flake": true
+  },
+  "test_install_report.py": {
+    "jobs": [
+      "py-gate-records"
+    ],
+    "flake": true
+  },
+  "test_test_capabilities.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-gate-lanes-2",
+      "py-gate-lanes-3",
+      "py-gate-lanes-4"
+    ],
+    "flake": true
+  },
+  "test_arch_package_store.py": {
+    "jobs": [
+      "py-vm-harness-runtime"
+    ],
+    "flake": true
+  },
+  "test_arch_package_resolver.py": {
+    "jobs": [
+      "py-vm-harness-runtime"
+    ],
+    "flake": true
+  },
+  "test_fedora_guest_recipe.py": {
+    "jobs": [
+      "py-vm-harness-runtime"
+    ],
+    "flake": true
+  },
+  "arch_package_store_server.py": {
+    "jobs": [
+      "py-vm-harness-runtime"
+    ]
+  },
+  "fedora_package_store_server.py": {
+    "jobs": [
+      "py-vm-harness-runtime"
+    ]
+  },
+  "guest_recipe_fixture.py": {
+    "jobs": [
+      "py-mutator-vm-mode",
+      "py-vm-harness",
+      "py-vm-harness-runtime"
+    ]
+  },
+  "test_private_pulse_server.py": {
+    "jobs": [
+      "py-vm-harness-runtime"
+    ],
+    "flake": true
+  },
+  "test_private_pipewire_server.py": {
+    "jobs": [
+      "py-vm-harness-runtime"
+    ],
+    "flake": true
+  },
+  "test_private_pulseaudio_server.py": {
+    "jobs": [
+      "py-vm-harness-runtime"
+    ],
+    "flake": true
+  },
+  "test_capability_sources.py": {
+    "jobs": [
+      "py-gate-lanes"
+    ],
+    "flake": true
+  },
+  "test_app_test_capabilities.py": {
+    "jobs": [
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "host_unit_fixture.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-vm-harness-runtime"
+    ]
+  },
+  "test_hunt_protection.py": {
+    "jobs": [
+      "py-flake-hunt"
+    ],
+    "flake": true
+  },
+  "test_root_work_cache.py": {
+    "jobs": [
+      "py-gate-lanes"
+    ],
+    "flake": true
+  },
+  "test_maintenance_controller.py": {
+    "jobs": [
+      "py-gate-lanes"
+    ],
+    "flake": true
+  },
+  "test_vm_maintenance.py": {
+    "jobs": [
+      "py-runtime-components"
+    ],
+    "flake": true
+  },
+  "test_native_programs.py": {
+    "jobs": [
+      "py-gate-lanes"
+    ],
+    "flake": true
+  },
+  "test_audio_measurement.py": {
+    "jobs": [
+      "py-audio-source"
+    ],
+    "flake": true
+  },
+  "test_style_gallery.py": {
+    "jobs": [
+      "py-style-gallery"
+    ],
+    "flake": true
+  },
+  "test_theme_ratchet.py": {
+    "jobs": [
+      "py-theme-ratchet"
+    ],
+    "flake": true
+  },
+  "test_theme_sound_audit.py": {
+    "jobs": [
+      "py-style-gallery"
+    ],
+    "flake": true
+  },
+  "broker_publication_fixture.py": {
+    "jobs": [
+      "tests-mutator-gate"
+    ]
+  },
+  "test_test_job_restart.py": {
+    "jobs": [
+      "py-test-job-gate"
+    ],
+    "flake": true
+  },
+  "test_theme_assets.py": {
+    "jobs": [
+      "py-test-jobs"
+    ],
+    "flake": true
+  },
+  "test_localization_catalogs.py": {
+    "jobs": [
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "test_app_frames.py": {
+    "jobs": [
+      "py-style-gallery"
+    ],
+    "flake": true
+  },
+  "test_transfer_emulator.py": {
+    "jobs": [
+      "py-transfer-devices"
+    ],
+    "flake": true
+  },
+  "test_transfer_observations.py": {
+    "jobs": [
+      "py-transfer-devices"
+    ],
+    "flake": true
+  },
+  "test_transfer_source.py": {
+    "jobs": [
+      "py-transfer-devices"
+    ],
+    "flake": true
+  },
+  "color_picker_gtk.py": {
+    "jobs": [
+      "vm-full-x11",
+      "py-full-scenarios",
+      "py-check-identity"
+    ],
+    "flake": true
+  },
+  "test_network_shares_fixture.py": {
+    "jobs": [
+      "py-desktop-network-shares"
+    ],
+    "flake": true
+  },
+  "test_network_shares_oracles.py": {
+    "jobs": [
+      "py-desktop-network-shares"
+    ],
+    "flake": true
+  },
+  "provisioning_shell_fixture.py": {
+    "jobs": [
+      "py-vm-harness",
+      "py-vm-harness-runtime"
+    ]
+  },
+  "camera_evidence.py": {
+    "jobs": [
+      "vm-desktop-camera",
+      "py-desktop-scenarios"
+    ]
+  },
+  "camera_guest_fixture.py": {
+    "jobs": [
+      "vm-desktop-camera",
+      "py-desktop-scenarios"
+    ]
+  },
+  "camera_pw_native.py": {
+    "jobs": [
+      "vm-desktop-camera"
+    ]
+  },
+  "camera_service_observer.py": {
+    "jobs": [
+      "vm-desktop-camera",
+      "py-desktop-scenarios"
+    ]
+  },
+  "test_camera_evidence.py": {
+    "jobs": [
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "test_network_fixture.py": {
+    "jobs": [
+      "py-desktop-network"
+    ],
+    "flake": true
+  },
+  "test_account_launch.py": {
+    "jobs": [
+      "py-vm-harness"
+    ],
+    "flake": true
+  },
+  "test_chat_storage_peaks.py": {
+    "jobs": [
+      "py-gate-records"
+    ],
+    "flake": true
+  },
+  "test_official_updates.py": {
+    "jobs": [
+      "py-dependency-updates"
+    ],
+    "flake": true
+  },
+  "test_generation_bundle_cleanup.py": {
+    "jobs": [
+      "py-build-caches"
+    ],
+    "flake": true
+  },
+  "test_root_boundary.py": {
+    "jobs": [
+      "py-root-boundary"
+    ],
+    "flake": true
+  },
+  "test_crate_standing_download.py": {
+    "jobs": [
+      "py-dependency-security"
+    ],
+    "flake": true
+  },
+  "test_landing_dependencies.py": {
+    "jobs": [
+      "py-dependency-security"
+    ],
+    "flake": true
+  },
+  "test_diagnostic_inputs.py": {
+    "jobs": [
+      "py-gate-records"
+    ],
+    "flake": true
+  },
+  "test_gate_machinery.py": {
+    "jobs": [
+      "py-test-job-gate"
+    ],
+    "flake": true
+  },
+  "test_focused_source.py": {
+    "jobs": [
+      "py-gate-records"
+    ],
+    "flake": true
+  },
+  "test_footage.py": {
+    "jobs": [
+      "py-footage"
+    ],
+    "flake": true
+  },
+  "test_unanswered_guard_check.py": {
+    "jobs": [
+      "py-gate-lanes-4"
+    ],
+    "flake": true
+  },
+  "test_login_bound_check.py": {
+    "jobs": [
+      "py-test-jobs"
+    ],
+    "flake": true
+  },
+  "test_held_clock.py": {
+    "jobs": [
+      "py-vm-harness-runtime"
+    ],
+    "flake": true
+  },
+  "test_test_clock_check.py": {
+    "jobs": [
+      "py-test-jobs"
+    ],
+    "flake": true
+  },
+  "real_time_refusal.py": {
+    "jobs": [
+      "py-desktop-terminal",
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "test_cross_package_path_check.py": {
+    "jobs": [
+      "py-gate-lanes-4"
+    ],
+    "flake": true
+  },
+  "test_private_terms_check.py": {
+    "jobs": [
+      "py-gate-lanes-4"
+    ],
+    "flake": true
+  },
+  "test_durable_download_check.py": {
+    "jobs": [
+      "py-gate-lanes-4"
+    ],
+    "flake": true
+  },
+  "test_pinned_key_horizon.py": {
+    "jobs": [
+      "py-vm-harness-runtime"
+    ],
+    "flake": true
+  },
+  "test_scene.py": {
+    "jobs": [
+      "py-footage"
+    ],
+    "flake": true
+  },
+  "tree_check_test_support.py": {
+    "jobs": [
+      "py-gate-lanes-3",
+      "py-gate-lanes-4",
+      "py-test-jobs"
+    ],
+    "flake": true
+  },
+  "dependency_test_support.py": {
+    "jobs": [
+      "py-release-acceptance",
+      "py-dependency-security",
+      "py-build-caches",
+      "py-dependency-record-cache",
+      "py-process-scope",
+      "py-gate-records",
+      "py-apps-catalog",
+      "py-dependency-updates",
+      "py-gate-lanes"
+    ],
+    "flake": true
+  },
+  "repo_test_support.py": {
+    "jobs": [
+      "py-release-acceptance",
+      "py-dependency-security",
+      "py-build-caches",
+      "py-dependency-record-cache",
+      "py-process-scope",
+      "py-gate-records",
+      "py-apps-catalog",
+      "py-dependency-updates",
+      "py-gate-lanes",
+      "py-test-job-gate",
+      "py-flake-hunt",
+      "py-flake-gate",
+      "py-mutator-lane",
+      "py-gate-lanes-2",
+      "py-runtime-components",
+      "py-release-builds",
+      "py-diagnostic-cleanup",
+      "py-compiler-cache",
+      "py-test-jobs",
+      "py-test-job-coverage",
+      "py-desktop-test-registration",
+      "py-release-checks"
+    ],
+    "flake": true
+  },
+  "test_unix_socket_address.py": {
+    "jobs": [
+      "py-gate-lanes"
+    ],
+    "flake": true
+  },
+  "test_release_checks.py": {
+    "jobs": [
+      "py-release-checks"
+    ],
+    "flake": true
+  }
+}

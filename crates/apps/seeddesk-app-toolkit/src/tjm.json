@@ -1,0 +1,69 @@
+{
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-toolkit",
+      "@app-test-builds-using-seeddesk-app-toolkit",
+      "py-desktop-scenarios",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-payloads-using-seeddesk-app-toolkit",
+      "doctests-seeddesk-app-toolkit",
+      "py-gate-records",
+      "@app-checks-exercising-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-network",
+      "clippy-seeddesk-app-toolkit"
+    ]
+  },
+  "test_support.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-toolkit",
+      "@app-test-builds-using-seeddesk-app-toolkit",
+      "py-desktop-scenarios",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-payloads-using-seeddesk-app-toolkit",
+      "doctests-seeddesk-app-toolkit",
+      "py-gate-records",
+      "@app-checks-exercising-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-network",
+      "clippy-seeddesk-app-toolkit"
+    ]
+  },
+  "theme.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-toolkit",
+      "@app-test-builds-using-seeddesk-app-toolkit",
+      "py-desktop-scenarios",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-payloads-using-seeddesk-app-toolkit",
+      "doctests-seeddesk-app-toolkit",
+      "py-gate-records",
+      "@app-checks-exercising-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-network",
+      "clippy-seeddesk-app-toolkit"
+    ]
+  },
+  "localization_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "theme-ratchet",
+      "clippy-seeddesk-app-toolkit"
+    ],
+    "flake": true
+  },
+  "printing_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "clippy-seeddesk-app-toolkit"
+    ],
+    "flake": true
+  },
+  "document_exit_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "clippy-seeddesk-app-toolkit"
+    ],
+    "flake": true
+  }
+}

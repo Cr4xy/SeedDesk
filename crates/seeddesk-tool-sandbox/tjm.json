@@ -1,0 +1,23 @@
+{
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-seeddesk-tool-sandbox",
+      "build-rust-tool-sandbox",
+      "clippy-tool-sandbox",
+      "tests-tool-sandbox",
+      "osv-root",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "tests-mutator-ui",
+      "tests-mutator-frontend",
+      "osv-shared-seeddesk-app-toolkit",
+      "build-runtime-renderer"
+    ]
+  }
+}

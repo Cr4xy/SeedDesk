@@ -1,0 +1,145 @@
+{
+  "service_locale.rs": {
+    "jobs": [
+      "fmt-app-settings-ui",
+      "build-rust-app-settings",
+      "tests-app-settings-ui",
+      "clippy-app-settings",
+      "build-app-settings",
+      "tests-app-settings",
+      "tests-app-settings-input",
+      "tests-app-settings-connections"
+    ]
+  },
+  "page.rs": {
+    "jobs": [
+      "fmt-app-settings-ui",
+      "build-rust-app-settings",
+      "tests-app-settings-ui",
+      "clippy-app-settings",
+      "build-app-settings",
+      "tests-app-settings",
+      "tests-app-settings-input",
+      "tests-app-settings-connections"
+    ]
+  },
+  "service_locale_tests.rs": {
+    "jobs": [
+      "fmt-app-settings-ui",
+      "build-rust-app-settings",
+      "tests-app-settings-ui",
+      "clippy-app-settings",
+      "build-app-settings"
+    ],
+    "flake": true
+  },
+  "tabbed.rs": {
+    "jobs": [
+      "fmt-app-settings-ui",
+      "build-rust-app-settings",
+      "tests-app-settings-ui",
+      "clippy-app-settings",
+      "build-app-settings",
+      "tests-app-settings",
+      "tests-app-settings-input",
+      "tests-app-settings-connections"
+    ]
+  },
+  "lib.rs": {
+    "jobs": [
+      "fmt-app-settings-ui",
+      "build-rust-app-settings",
+      "tests-app-settings-ui",
+      "clippy-app-settings",
+      "build-app-settings",
+      "tests-app-settings",
+      "tests-app-settings-input",
+      "tests-app-settings-connections"
+    ]
+  },
+  "activation.rs": {
+    "jobs": [
+      "fmt-app-settings-ui",
+      "build-rust-app-settings",
+      "tests-app-settings-ui",
+      "clippy-app-settings",
+      "build-app-settings",
+      "tests-app-settings",
+      "tests-app-settings-input",
+      "tests-app-settings-connections"
+    ]
+  },
+  "form.rs": {
+    "jobs": [
+      "fmt-app-settings-ui",
+      "build-rust-app-settings",
+      "tests-app-settings-ui",
+      "clippy-app-settings",
+      "build-app-settings",
+      "tests-app-settings",
+      "tests-app-settings-input",
+      "tests-app-settings-connections"
+    ]
+  },
+  "inspect.rs": {
+    "jobs": [
+      "fmt-app-settings-ui",
+      "build-rust-app-settings",
+      "tests-app-settings-ui",
+      "clippy-app-settings",
+      "build-app-settings",
+      "tests-app-settings",
+      "tests-app-settings-input",
+      "tests-app-settings-connections"
+    ]
+  },
+  "localization.rs": {
+    "jobs": [
+      "fmt-app-settings-ui",
+      "build-rust-app-settings",
+      "tests-app-settings-ui",
+      "clippy-app-settings",
+      "build-app-settings",
+      "tests-app-settings",
+      "tests-app-settings-input",
+      "tests-app-settings-connections"
+    ]
+  },
+  "theme.rs": {
+    "jobs": [
+      "fmt-app-settings-ui",
+      "build-rust-app-settings",
+      "tests-app-settings-ui",
+      "clippy-app-settings",
+      "build-app-settings",
+      "tests-app-settings",
+      "tests-app-settings-input",
+      "tests-app-settings-connections"
+    ]
+  },
+  "wake.rs": {
+    "jobs": [
+      "fmt-app-settings-ui",
+      "build-rust-app-settings",
+      "tests-app-settings-ui",
+      "clippy-app-settings",
+      "build-app-settings",
+      "tests-app-settings",
+      "tests-app-settings-input",
+      "tests-app-settings-connections"
+    ]
+  },
+  "test_support.rs": {
+    "jobs": [
+      "fmt-app-settings-ui",
+      "build-rust-app-settings",
+      "tests-app-settings-ui",
+      "clippy-app-settings",
+      "build-app-settings",
+      "tests-app-settings",
+      "tests-app-settings-input",
+      "tests-app-settings-connections"
+    ],
+    "flake": true
+  }
+}

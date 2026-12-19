@@ -1,0 +1,30 @@
+{
+  "account.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "tests-root-bin-seeddeskctl",
+      "tests-root-nd-bin-seeddeskctl",
+      "vm-full-session-chain",
+      "vm-full-fault-lifecycle",
+      "vm-full-shutdown",
+      "py-gate-records",
+      "vm-desktop-account-session"
+    ]
+  },
+  "restart_trial.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "tests-root-bin-seeddeskctl",
+      "tests-root-nd-bin-seeddeskctl",
+      "vm-desktop-reload"
+    ]
+  }
+}

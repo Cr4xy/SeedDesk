@@ -1,0 +1,30 @@
+{
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-seeddesk-app-bluetooth",
+      "@app-test-builds-using-seeddesk-app-bluetooth",
+      "@app-tests-of-seeddesk-app-bluetooth",
+      "@app-payloads-using-seeddesk-app-bluetooth",
+      "doctests-seeddesk-app-bluetooth",
+      "@app-checks-exercising-seeddesk-app-bluetooth",
+      "@app-lockfiles-using-seeddesk-app-bluetooth",
+      "osv-shared-seeddesk-app-bluetooth",
+      "app-catalog",
+      "py-apps-catalog",
+      "clippy-seeddesk-app-bluetooth"
+    ]
+  },
+  "Cargo.lock": {
+    "jobs": [
+      "osv-shared-seeddesk-app-bluetooth",
+      "py-apps-catalog",
+      "tests-shared-seeddesk-app-bluetooth",
+      "clippy-seeddesk-app-bluetooth"
+    ]
+  },
+  "third-party-licenses.json": {
+    "jobs": [
+      "py-apps-catalog"
+    ]
+  }
+}

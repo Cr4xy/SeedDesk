@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "name": "notepad-close",
+  "profile": "normal",
+  "capture": {
+    "duration_ms": 10000,
+    "sample_ms": 500,
+    "frames": true,
+    "output": 0
+  },
+  "setup": [
+    {
+      "tool": "launch_app",
+      "arguments": {
+        "application_id": "notepad"
+      },
+      "checks": []
+    },
+    {
+      "tool": "wait_for_observation",
+      "arguments": {
+        "condition": "focused",
+        "application_id": "notepad",
+        "timeout_ms": 10000
+      },
+      "checks": [
+        {
+          "pointer": "/matched",
+          "equals": true
+        }
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "tool": "key_chord",
+      "arguments": {
+        "keys": [
+          "alt",
+          "f4"
+        ]
+      },
+      "checks": []
+    }
+  ],
+  "outcomes": [
+    {
+      "tool": "wait_for_observation",
+      "arguments": {
+        "condition": "unmapped",
+        "application_id": "notepad",
+        "timeout_ms": 10000
+      },
+      "checks": [
+        {
+          "pointer": "/matched",
+          "equals": true
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "files": [
+    {"source": "root/package/unlock/default-service", "path": "usr/lib/seeddesk/unlock/default-service", "root": true},
+    {"source": "root/package/unlock/fingerprint-service", "path": "usr/lib/seeddesk/unlock/fingerprint-service", "root": true},
+    {"source": "root/package/unlock/security-key-service", "path": "usr/lib/seeddesk/unlock/security-key-service", "root": true}
+  ]
+}

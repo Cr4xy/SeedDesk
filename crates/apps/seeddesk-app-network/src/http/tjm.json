@@ -1,0 +1,39 @@
+{
+  "deadline.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-network",
+      "@app-test-builds-using-seeddesk-app-network",
+      "@app-tests-of-seeddesk-app-network",
+      "@app-payloads-using-seeddesk-app-network",
+      "@app-checks-exercising-seeddesk-app-network",
+      "clippy-seeddesk-app-network"
+    ]
+  },
+  "loopback.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-network",
+      "@app-tests-of-seeddesk-app-network",
+      "clippy-seeddesk-app-network"
+    ],
+    "flake": true
+  },
+  "proxy_transport.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-network",
+      "@app-test-builds-using-seeddesk-app-network",
+      "@app-tests-of-seeddesk-app-network",
+      "@app-payloads-using-seeddesk-app-network",
+      "@app-checks-exercising-seeddesk-app-network",
+      "clippy-seeddesk-app-network"
+    ]
+  },
+  "proxy_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-network",
+      "@app-test-builds-using-seeddesk-app-network",
+      "@app-tests-of-seeddesk-app-network",
+      "clippy-seeddesk-app-network"
+    ],
+    "flake": true
+  }
+}

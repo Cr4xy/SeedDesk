@@ -1,0 +1,11 @@
+{
+  "title": "Een starter voor een toepassing toevoegen?",
+  "requester": "Aangevraagd door",
+  "explanation": "Hiermee wordt een menu-item toegevoegd dat de standaardopdracht van deze toepassing start.",
+  "name": "Naam van de starter",
+  "cancel": "Annuleren",
+  "create": "Starter toevoegen",
+  "up": "Omhoog scrollen",
+  "down": "Omlaag scrollen",
+  "overlay": "Verzoek voor een starter van een toepassing"
+}

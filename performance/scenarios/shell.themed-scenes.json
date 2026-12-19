@@ -1,0 +1,10 @@
+{
+  "id": "shell.themed-scenes",
+  "kind": "command",
+  "component": "broker",
+  "description": "Compose menu, notifications, one notification opened whole from the notification center, switcher, lock, the print question's veil and, under a theme that moves its menus, the Start menu halfway opening and leaving, under Original and heavy (SEEDDESK_SHELL_THEMES selects shipped names, heavy, or a screen effect's gallery theme such as effect-layers); SHELL_RENDER rows give the detail rungs drawn and separate generation, cached GLES, cached GLES with a frosted veil's kept blur forgotten, and full shell repaint, including sync/readback; scale is device pixels per logical pixel, capped at 2",
+  "sources": ["performance/themed_shell.py", "crates/seeddesk-desktop/src/tests/themed_shell.rs", "crates/seeddesk-desktop/src/desktop/scene_painter.rs", "src/compositor/headless/themed_shell.rs", "src/compositor/headless/software_rendering.rs", "src/compositor/rendering.rs"],
+  "tags": ["shell", "theme", "skin", "rounded", "shadow", "glow", "gles", "retained"],
+  "prepare": ["/usr/bin/python3", "{root}/performance/themed_shell.py", "prepare"],
+  "argv": ["/usr/bin/python3", "{root}/performance/themed_shell.py", "measure"]
+}

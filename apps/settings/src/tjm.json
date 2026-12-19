@@ -1,0 +1,113 @@
+{
+  "activation.rs": {
+    "jobs": [
+      "fmt-app-settings",
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings",
+      "build-app-settings",
+      "check-app-settings"
+    ]
+  },
+  "main.rs": {
+    "jobs": [
+      "fmt-app-settings",
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings",
+      "build-app-settings",
+      "check-app-settings"
+    ]
+  },
+  "page.rs": {
+    "jobs": [
+      "fmt-app-settings",
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings",
+      "build-app-settings",
+      "check-app-settings"
+    ]
+  },
+  "permission_tests.rs": {
+    "jobs": [
+      "fmt-app-settings",
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings"
+    ],
+    "flake": true
+  },
+  "close_tests.rs": {
+    "jobs": [
+      "fmt-app-settings",
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings"
+    ],
+    "flake": true
+  },
+  "tablet_window_tests.rs": {
+    "jobs": [
+      "fmt-app-settings",
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings"
+    ],
+    "flake": true
+  },
+  "focus_geometry_window_tests.rs": {
+    "jobs": [
+      "fmt-app-settings",
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings"
+    ],
+    "flake": true
+  },
+  "localization_tests.rs": {
+    "jobs": [
+      "fmt-app-settings",
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings"
+    ],
+    "flake": true
+  },
+  "input_window_tests.rs": {
+    "jobs": [
+      "fmt-app-settings",
+      "build-rust-app-settings",
+      "tests-app-settings",
+      "clippy-app-settings"
+    ],
+    "flake": true
+  },
+  "connection_window_tests.rs": {
+    "jobs": [
+      "fmt-app-settings",
+      "build-rust-app-settings",
+      "tests-app-settings",
+      "clippy-app-settings"
+    ],
+    "flake": true
+  },
+  "network_window_tests.rs": {
+    "jobs": [
+      "fmt-app-settings",
+      "build-rust-app-settings",
+      "tests-app-settings",
+      "clippy-app-settings"
+    ],
+    "flake": true
+  },
+  "test_support.rs": {
+    "jobs": [
+      "fmt-app-settings",
+      "build-rust-app-settings",
+      "tests-app-settings",
+      "clippy-app-settings"
+    ],
+    "flake": true
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "repositories": [
+    {
+      "name": "our-apps",
+      "checkout": "/home/someone/work/our-apps",
+      "base": "0123456789abcdef0123456789abcdef01234567"
+    },
+    {
+      "name": "tools.v2",
+      "checkout": "/srv/clones/tools"
+    }
+  ]
+}

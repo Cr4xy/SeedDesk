@@ -1,0 +1,34 @@
+{
+  "chat_git.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-workspace",
+      "py-gate-records",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend",
+      "tests-mutator-host",
+      "tests-mutator-gate",
+      "tests-mutator-frontend"
+    ]
+  },
+  "confined.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-workspace",
+      "py-gate-records",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend",
+      "tests-mutator-host",
+      "tests-mutator-gate",
+      "tests-mutator-frontend"
+    ]
+  }
+}

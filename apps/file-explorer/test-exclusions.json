@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "rust_ignored": [
+    {
+      "path": "src/performance.rs",
+      "function": "redraw_a_full_file_list",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "src/performance.rs",
+      "function": "redraw_a_grid_of_tiles",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "src/performance.rs",
+      "function": "redraw_a_grid_of_pictures",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "src/performance.rs",
+      "function": "hover_from_row_to_row",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "src/performance.rs",
+      "function": "describe_the_window_to_a_screen_reader",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "src/performance.rs",
+      "function": "describe_once_across_pending_frame_wakes",
+      "reason": "opt-in performance workload"
+    }
+  ]
+}

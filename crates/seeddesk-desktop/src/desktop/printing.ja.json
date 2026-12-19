@@ -1,0 +1,12 @@
+{
+  "pages": "ページ：",
+  "all_pages": "すべて（または 1, 3-5 と入力）",
+  "range_error": "1, 3-5 のようにページを入力するか、すべてのページを印刷する場合は空欄のままにしてください。",
+  "orientation": "向き：{orientation}",
+  "landscape": "横",
+  "portrait": "縦",
+  "rendered_orientation": "向き：アプリケーションでレンダリング済み",
+  "rendered_pages": "ページ：アプリケーションでレンダリング済み",
+  "page_value": "ページ：{pages}",
+  "prepare_detail": "アプリケーションがこのレイアウトを一度レンダリングしてから、PDF を CUPS に送信します。"
+}

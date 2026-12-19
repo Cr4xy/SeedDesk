@@ -1,0 +1,12 @@
+# SeedDesk existing-session unlock, for traditional Unix accounts on Fedora.
+# SeedDesk maintains this private default under /var/lib/seeddesk/pam.
+# Direct auth/account checks use pam_unix and its installed unix_chkpwd helper.
+# Do not include system-auth: authselect's profiles can add pam_faillock,
+# whose updates need privileges that this session-user transaction does not
+# have. Never modify the login stack or the authselect configuration.
+# No nullok, tally, session creation, credentials, or password-change stack.
+# SSSD and smart-card authentication are deliberately absent: they need a
+# reviewed administrator policy; see UNLOCKING.md. Fingerprints and security
+# keys have services of their own beside this one.
+auth requisite pam_unix.so
+account required pam_unix.so

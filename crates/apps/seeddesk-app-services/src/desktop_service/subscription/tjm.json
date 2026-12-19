@@ -1,0 +1,10 @@
+{
+  "tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-services",
+      "@app-tests-of-seeddesk-app-services",
+      "clippy-seeddesk-app-services"
+    ],
+    "flake": true
+  }
+}

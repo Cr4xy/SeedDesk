@@ -1,0 +1,13 @@
+; SeedDesk's login units run in the service domain systemd gives programs it
+; starts from /usr/bin (unconfined_service_t on Fedora). Their supervisor
+; starts the account's programs in the account's own default context, as
+; pam_selinux gives a login, so that rtkit and other user-facing policy treat
+; them as the account's. Fedora's targeted policy lets the service domain
+; enter no login domain; this lets it enter only the unconfined login domain,
+; which is no less unrestricted than the service domain itself. The stock
+; policy already lets that domain be entered through system programs, so the
+; supervisor enters it through /usr/bin/env, never through a file in the
+; account's home, and no entrypoint rule is added. The package
+; loads it with semodule only where SELinux is enabled and removes it when it
+; is erased.
+(allow unconfined_service_t unconfined_t (process (transition)))

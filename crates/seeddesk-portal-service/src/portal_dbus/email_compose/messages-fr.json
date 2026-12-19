@@ -1,0 +1,20 @@
+{
+  "choose_application": "Choisir une application de messagerie",
+  "opening": "Ouverture du brouillon d'e-mail…",
+  "no_capable_handler": "Aucune application de messagerie installée ne peut ouvrir ce brouillon.",
+  "no_capable_attachment_handler": "Aucune application de messagerie installée ne peut ouvrir ce brouillon avec toutes ses pièces jointes.",
+  "invalid_request": "Ce brouillon d'e-mail contient un champ inutilisable.",
+  "transport_limit": "Cette application de messagerie ne peut pas recevoir le brouillon complet. Choisissez une autre application de messagerie.",
+  "unavailable": "Le brouillon d'e-mail ne peut pas être préparé pour le moment. Réessayez dans un instant.",
+  "attachment_unreadable": "Impossible de lire une pièce jointe de l'e-mail.",
+  "attachment_changed": "Une pièce jointe de l'e-mail a été modifiée pendant sa préparation.",
+  "attachments_unavailable": "Les pièces jointes de l'e-mail n'ont pas pu être préparées ici.",
+  "storage_full": "Espace de stockage insuffisant pour préparer les pièces jointes de l'e-mail.",
+  "cancelled": "L'ouverture du brouillon d'e-mail a été annulée.",
+  "handoff_failed": "Impossible de transmettre le brouillon d'e-mail à l'application de messagerie.",
+  "handoff_unconfirmed": "L'application de messagerie a peut-être ouvert le brouillon, mais ne l'a pas confirmé. Vérifiez avant de réessayer.",
+  "handoff_requested": "L'application de messagerie a été invitée à ouvrir un brouillon.",
+  "default_not_saved": "Le brouillon d'e-mail a été transmis, mais l'application par défaut n'a pas pu être enregistrée.",
+  "not_opened": "Brouillon d'e-mail non ouvert",
+  "draft_too_long": "Ce brouillon d'e-mail est trop long pour être transmis à votre application de messagerie."
+}

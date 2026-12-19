@@ -1,0 +1,136 @@
+{
+  "cases": [
+    {
+      "id": "stopwatch.frame",
+      "package": "app:stopwatch",
+      "test": "performance::redraw_a_whole_window",
+      "component": "app:stopwatch",
+      "units": "buffer pixels in the window",
+      "description": "Paint every pixel of a running stopwatch, as a resize or a tab change does",
+      "sources": [
+        "src/paint.rs",
+        "src/art.rs"
+      ],
+      "shared_sources": {
+        "seeddesk-app-drawing": [
+          "src/canvas.rs"
+        ]
+      },
+      "tags": [
+        "raster",
+        "paint",
+        "stopwatch",
+        "frame",
+        "canvas",
+        "budget"
+      ]
+    },
+    {
+      "id": "stopwatch.tick",
+      "package": "app:stopwatch",
+      "test": "performance::redraw_a_ticking_face",
+      "component": "app:stopwatch",
+      "units": "buffer pixels in the window",
+      "description": "Paint one tick of a running stopwatch into the box it damaged, not the window",
+      "sources": [
+        "src/main.rs",
+        "src/paint.rs"
+      ],
+      "shared_sources": {
+        "seeddesk-app-drawing": [
+          "src/frames.rs"
+        ]
+      },
+      "tags": [
+        "raster",
+        "damage",
+        "stopwatch",
+        "tick",
+        "frame",
+        "budget"
+      ]
+    },
+    {
+      "id": "stopwatch.dial",
+      "package": "app:stopwatch",
+      "test": "performance::draw_the_dial_alone",
+      "component": "app:stopwatch",
+      "units": "buffer pixels in the dial's square",
+      "description": "Rasterize the ring and its arc, which is most of what a stopwatch frame costs",
+      "sources": [
+        "src/art.rs"
+      ],
+      "tags": [
+        "raster",
+        "curve",
+        "stopwatch",
+        "dial",
+        "ring",
+        "anti-aliasing"
+      ]
+    },
+    {
+      "id": "stopwatch.countdowns",
+      "package": "app:stopwatch",
+      "test": "performance::redraw_a_grid_of_countdowns",
+      "component": "app:stopwatch",
+      "units": "buffer pixels in the window",
+      "description": "Paint a grid of countdown faces, which is the tab with the most drawing on it",
+      "sources": [
+        "src/paint.rs",
+        "src/layout.rs"
+      ],
+      "tags": [
+        "raster",
+        "paint",
+        "stopwatch",
+        "countdown",
+        "grid"
+      ]
+    },
+    {
+      "id": "stopwatch.fill",
+      "package": "app:stopwatch",
+      "test": "performance::fill_a_windowful_of_pixels",
+      "component": "shared-ui",
+      "units": "buffer pixels filled",
+      "description": "Fill a windowful of flat colour through the shared canvas, which every app frame begins with",
+      "sources": [],
+      "shared_sources": {
+        "seeddesk-app-drawing": [
+          "src/canvas.rs"
+        ]
+      },
+      "tags": [
+        "raster",
+        "fill",
+        "canvas",
+        "shared",
+        "memory"
+      ]
+    },
+    {
+      "id": "stopwatch.scrim",
+      "package": "app:stopwatch",
+      "test": "performance::fill_a_windowful_of_scrim",
+      "component": "shared-ui",
+      "units": "buffer pixels blended",
+      "description": "Blend a translucent dialog scrim across the whole window through the shared canvas",
+      "sources": [],
+      "shared_sources": {
+        "seeddesk-app-drawing": [
+          "src/canvas.rs"
+        ]
+      },
+      "tags": [
+        "raster",
+        "fill",
+        "scrim",
+        "blend",
+        "dialog",
+        "canvas",
+        "shared"
+      ]
+    }
+  ]
+}

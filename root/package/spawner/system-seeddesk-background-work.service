@@ -1,0 +1,24 @@
+[Unit]
+Description=SeedDesk background processes
+PartOf=seeddesk-login@__DESKTOP_INSTANCE__.service
+After=seeddesk-host-runtime.service
+[Service]
+Type=notify
+NotifyAccess=main
+User=root
+Group=root
+# systemd starts SeedDesk's services through the system's own env, so
+# SELinux gives them the service domain it gives every program in
+# /usr/bin (unconfined_service_t on Fedora) rather than leaving them in
+# systemd's own; env then runs the installed component in place.
+ExecStart=/usr/bin/env /usr/lib/seeddesk/spawner/seeddesk-spawner --background-work-holder
+Slice=-.slice
+CPUWeight=idle
+IOWeight=10
+OOMScoreAdjust=1000
+Delegate=cpuset memory cpu io
+DelegateSubgroup=work
+KillMode=control-group
+TimeoutStopSec=3s
+# start bound: the holder announces itself before it does any work, and the
+# console opener starts it best effort, never waiting on it for a login.

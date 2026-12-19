@@ -1,0 +1,574 @@
+{
+  "account.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-host",
+      "py-gate-records",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ]
+  },
+  "asset_repository_list.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ]
+  },
+  "checkout_watch.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-host",
+      "tests-mutator-frontend",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ]
+  },
+  "commands.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-host",
+      "py-gate-records",
+      "tests-mutator-frontend",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ]
+  },
+  "coordinator.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-host",
+      "tests-mutator-frontend",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ]
+  },
+  "flake_gate.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-host",
+      "py-gate-records",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ]
+  },
+  "gate_wait.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-host",
+      "py-gate-records",
+      "tests-mutator-frontend",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ]
+  },
+  "ipc.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-host",
+      "tests-mutator-agents",
+      "tests-mutator-frontend",
+      "py-gate-records",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ]
+  },
+  "landing_wait.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-host",
+      "py-gate-records",
+      "tests-mutator-frontend",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ]
+  },
+  "messages.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-host",
+      "py-gate-records",
+      "tests-mutator-frontend",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ]
+  },
+  "observation_inputs.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-host",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ]
+  },
+  "observation_inputs_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "tests-mutator-host",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ],
+    "flake": true
+  },
+  "ownership.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-host",
+      "py-gate-records",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ]
+  },
+  "parked_turn.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-host",
+      "tests-mutator-frontend",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ]
+  },
+  "protocol_sync.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-host",
+      "tests-mutator-frontend",
+      "py-gate-records",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ]
+  },
+  "provider.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-host",
+      "py-gate-records",
+      "tests-mutator-frontend",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ]
+  },
+  "question_routing.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-host",
+      "tests-mutator-frontend",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ]
+  },
+  "children.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-host",
+      "tests-mutator-frontend",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ]
+  },
+  "children_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "tests-mutator-host",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ],
+    "flake": true
+  },
+  "question_routing_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "tests-mutator-host",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ],
+    "flake": true
+  },
+  "restart_notice.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-host",
+      "py-gate-records",
+      "tests-mutator-frontend",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ]
+  },
+  "release_check_wait.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-host",
+      "py-gate-records",
+      "tests-mutator-frontend",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ]
+  },
+  "restart_wait.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-host",
+      "py-gate-records",
+      "tests-mutator-frontend",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ]
+  },
+  "session.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-host",
+      "py-gate-records",
+      "tests-mutator-frontend",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ]
+  },
+  "snapshot.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-host",
+      "py-gate-records",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ]
+  },
+  "state.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-host",
+      "py-gate-records",
+      "tests-mutator-frontend",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ]
+  },
+  "tick.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-host",
+      "tests-mutator-frontend",
+      "py-gate-records",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ]
+  },
+  "usage.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-host",
+      "py-gate-records",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ]
+  },
+  "vm.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "build-runtime-mutator",
+      "vm-mutator-conversation-chain",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-host",
+      "tests-mutator-frontend",
+      "py-gate-records",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ]
+  },
+  "workspace.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-host",
+      "py-gate-records",
+      "tests-mutator-frontend",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ]
+  },
+  "subagent_limits.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-host",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ]
+  },
+  "children_status.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-host",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ]
+  },
+  "children_wait.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-host",
+      "py-gate-records",
+      "tests-mutator-frontend",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ]
+  },
+  "provider_tools.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-host",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ]
+  },
+  "children_plan.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-host",
+      "tests-mutator-frontend",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ]
+  },
+  "scheduling_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "tests-mutator-host",
+      "tests-mutator-ui",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ],
+    "flake": true
+  },
+  "done.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-host",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ]
+  },
+  "keep_going.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-host",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ]
+  },
+  "coordinator_wait.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-host",
+      "py-gate-records",
+      "tests-mutator-frontend",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ]
+  },
+  "suspension.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-host",
+      "tests-mutator-frontend",
+      "py-gate-records",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ]
+  },
+  "readiness.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-host",
+      "tests-mutator-frontend",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ]
+  },
+  "startup_scratch_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "tests-mutator-host",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ],
+    "flake": true
+  },
+  "parked_handover.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-host",
+      "tests-mutator-frontend",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ]
+  },
+  "parked_handover_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "tests-mutator-host",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ],
+    "flake": true
+  },
+  "test_support.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "tests-mutator-host",
+      "tests-mutator-portals",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ],
+    "flake": true
+  }
+}

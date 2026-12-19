@@ -1,0 +1,73 @@
+{
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-shell-paint",
+      "clippy-seeddesk-shell-paint",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-shell-paint"
+    ]
+  },
+  "metrics.rs": {
+    "jobs": [
+      "fmt-seeddesk-shell-paint",
+      "clippy-seeddesk-shell-paint",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-shell-paint"
+    ]
+  },
+  "primitives.rs": {
+    "jobs": [
+      "fmt-seeddesk-shell-paint",
+      "clippy-seeddesk-shell-paint",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-shell-paint"
+    ]
+  },
+  "raster.rs": {
+    "jobs": [
+      "py-gate-lanes",
+      "fmt-seeddesk-shell-paint",
+      "clippy-seeddesk-shell-paint",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-shell-paint"
+    ]
+  },
+  "text_geometry.rs": {
+    "jobs": [
+      "fmt-seeddesk-shell-paint",
+      "clippy-seeddesk-shell-paint",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-shell-paint"
+    ]
+  }
+}

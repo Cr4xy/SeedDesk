@@ -1,0 +1,11 @@
+schema = 1
+id = "gpu-canary"
+title = "GPU Canary"
+description = "Fills one window with a known colour through the GPU, or through shared memory without one, for SeedDesk's own checks"
+keywords = ["gpu", "vulkan", "canary"]
+binary = "gpu-canary"
+width = 480
+height = 320
+# Started by SeedDesk's own checks through a SeedTerm command and never offered
+# to a person: it is a probe, not an app.
+unlisted = true

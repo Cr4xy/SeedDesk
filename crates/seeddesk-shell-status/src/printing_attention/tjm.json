@@ -1,0 +1,12 @@
+{
+  "tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-shell-status",
+      "clippy-seeddesk-shell-status",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "tests-desktop-lib-seeddesk-shell-status"
+    ],
+    "flake": true
+  }
+}

@@ -1,0 +1,9 @@
+schema = 1
+id = "camera"
+title = "Camera"
+description = "See yourself through your camera in a small window that stays on top"
+keywords = ["webcam", "mirror", "video", "selfie", "picture in picture", "video call"]
+binary = "camera"
+width = 240
+height = 270
+icon = "icon.png"

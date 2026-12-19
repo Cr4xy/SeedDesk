@@ -1,0 +1,22 @@
+{
+  "job": "Afdruktaak {id}",
+  "unavailable": "Status niet beschikbaar; open Printers in Instellingen om te controleren. SeedDesk controleert het opnieuw.",
+  "ready": "Gereed",
+  "queued": "In wachtrij",
+  "held": "Vastgehouden",
+  "printing": "Bezig met afdrukken",
+  "stopped": "Gestopt",
+  "queue_stopped": "Wachtrij gestopt",
+  "cancelled": "Geannuleerd",
+  "failed": "Mislukt",
+  "completed": "Voltooid",
+  "with_reason": "{state}. {reason}",
+  "offline": "De printer is offline of onbereikbaar. Controleer de stroomvoorziening en de verbinding.",
+  "authentication": "De printer vereist verificatie. Vraag de beheerder van de wachtrij om toegang.",
+  "paper_empty": "Plaats papier in de printer.",
+  "paper_jam": "Verhelp de papierstoring in de printer.",
+  "supply_empty": "Vervang de lege inkt of toner.",
+  "unsupported": "De documentindeling of opties worden niet ondersteund. Kies een ondersteunde wachtrij en instellingen.",
+  "resume": "Vraag de beheerder van de wachtrij om de printer te hervatten.",
+  "failure_detail": "De service kon deze taak niet afdrukken. Controleer Printers in Instellingen voordat u opnieuw afdrukt."
+}

@@ -1,0 +1,33 @@
+{
+  "title": "Notificaciones",
+  "dnd-heading": "No molestar",
+  "dnd-is-off": "No molestar: desactivado",
+  "dnd-is-on": "No molestar: activado",
+  "dnd-detail": "Mientras No molestar está activado, las notificaciones de las aplicaciones no aparecen en ventanas emergentes, por urgentes que sean. La opción de cada aplicación, más abajo, sigue decidiendo qué se guarda en el historial.",
+  "modes": "Elija cómo le llegan las notificaciones de cada aplicación. Alerta muestra una ventana emergente y guarda la notificación en el historial. Solo historial la guarda en el historial sin ventana emergente. Desactivado no guarda ninguna notificación nueva de esa aplicación. Las notificaciones urgentes siguen la misma opción, y cada opción se aplica en cuanto la elige.",
+  "alert": "Alerta",
+  "history-only": "Solo historial",
+  "off": "Desactivado",
+  "app-missing": "SeedDesk no encuentra los datos de esta aplicación en este momento. Su opción se conserva y sigue aplicándose.",
+  "loading": "Leyendo las opciones de notificación del escritorio…",
+  "unreadable": "No se pueden mostrar las opciones de notificación del escritorio en este momento.",
+  "empty": "Todavía no hay aplicaciones en la lista.",
+  "saving": "Guardando sus opciones…",
+  "page-range": "Aplicaciones {first} a {last}",
+  "previous": "Aplicaciones anteriores",
+  "next": "Aplicaciones siguientes",
+  "system-notices": "Los avisos de SeedDesk y de sus dispositivos siguen sus propias reglas y no aparecen aquí.",
+  "unclassified": {
+    "one": "SeedDesk no pudo verificar qué aplicación envió una notificación de su historial. Aquí no se puede asignar una opción propia a ese programa.",
+    "many": "SeedDesk no pudo verificar qué aplicaciones enviaron {count} de notificaciones de su historial. Aquí no se pueden asignar opciones propias a esos programas.",
+    "other": "SeedDesk no pudo verificar qué aplicaciones enviaron {count} notificaciones de su historial. Aquí no se pueden asignar opciones propias a esos programas."
+  },
+  "retry-saving": "Reintentar guardado",
+  "refresh": "Actualizar",
+  "unsaved": "Sus últimas opciones se aplican en esta sesión, pero el escritorio no pudo guardarlas. Se perderán cuando se reinicie SeedDesk. Elija Reintentar guardado para conservarlas.",
+  "unavailable": "No se puede acceder a las opciones de notificación del escritorio. Actualice para volver a intentarlo.",
+  "unconfirmed": "El escritorio no respondió a tiempo, así que no se sabe si se aplicó su último cambio. Actualice para ver qué se aplica ahora.",
+  "invalid-reply": "No se pudo leer la respuesta del escritorio. Actualice para volver a intentarlo.",
+  "invalid-selection": "Esa opción ya no coincide con lo que muestra el escritorio. Actualice y vuelva a elegir.",
+  "desktop-problem": "El escritorio informó de un problema con las opciones de notificación:"
+}

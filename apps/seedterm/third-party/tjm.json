@@ -1,0 +1,43 @@
+{
+  "JetBrainsMonoNerdFontMono-Regular.ttf": {
+    "jobs": [
+      "build-rust-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "LICENSE-JetBrainsMonoNerdFont.txt": {
+    "jobs": [
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "Unifont-LICENSE.txt": {
+    "jobs": [
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "unifont.otf": {
+    "jobs": [
+      "build-rust-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "unifont_upper.otf": {
+    "jobs": [
+      "build-rust-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  }
+}

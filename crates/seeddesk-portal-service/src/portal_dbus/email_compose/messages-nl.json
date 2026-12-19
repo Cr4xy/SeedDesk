@@ -1,0 +1,20 @@
+{
+  "choose_application": "Kies een e-mailtoepassing",
+  "opening": "E-mailconcept wordt geopend…",
+  "no_capable_handler": "Geen enkele geïnstalleerde e-mailtoepassing kan dit concept openen.",
+  "no_capable_attachment_handler": "Geen enkele geïnstalleerde e-mailtoepassing kan dit concept met alle bijlagen openen.",
+  "invalid_request": "Dit e-mailconcept bevat een veld dat niet kan worden gebruikt.",
+  "transport_limit": "Deze e-mailtoepassing kan het volledige concept niet ontvangen. Kies een andere e-mailtoepassing.",
+  "unavailable": "Het e-mailconcept kan nu niet worden voorbereid. Probeer het zo meteen opnieuw.",
+  "attachment_unreadable": "Een e-mailbijlage kon niet worden gelezen.",
+  "attachment_changed": "Een e-mailbijlage is gewijzigd tijdens het voorbereiden.",
+  "attachments_unavailable": "De e-mailbijlagen konden hier niet worden voorbereid.",
+  "storage_full": "Er is niet genoeg opslagruimte om de e-mailbijlagen voor te bereiden.",
+  "cancelled": "Het openen van het e-mailconcept is geannuleerd.",
+  "handoff_failed": "Het e-mailconcept kon niet aan de e-mailtoepassing worden doorgegeven.",
+  "handoff_unconfirmed": "De e-mailtoepassing heeft het concept mogelijk geopend, maar heeft dat niet bevestigd. Controleer dit voordat u het opnieuw probeert.",
+  "handoff_requested": "De e-mailtoepassing is gevraagd een concept te openen.",
+  "default_not_saved": "Het e-mailconcept is doorgegeven, maar de standaardtoepassing kon niet worden opgeslagen.",
+  "not_opened": "E-mailconcept niet geopend",
+  "draft_too_long": "Dit e-mailconcept is te lang om aan je e-mailtoepassing door te geven."
+}

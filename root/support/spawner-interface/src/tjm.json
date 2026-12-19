@@ -1,0 +1,45 @@
+{
+  "frame.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "check-production-root-controller",
+      "tests-root-maintenance",
+      "tests-root-spawner"
+    ]
+  },
+  "sys_socket.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "check-production-root-controller",
+      "tests-root-maintenance",
+      "tests-root-spawner"
+    ]
+  },
+  "launch_mode.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "check-production-root-controller",
+      "tests-root-controller",
+      "tests-root-maintenance",
+      "tests-root-spawner"
+    ]
+  },
+  "lib.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "check-production-root-controller",
+      "tests-root-maintenance",
+      "tests-root-spawner",
+      "tests-root-controller",
+      "py-root-components"
+    ]
+  }
+}

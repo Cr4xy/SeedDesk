@@ -1,0 +1,29 @@
+# Where things are on the host: the XDG base directories, the MIME association
+# files below them and each native package manager's state and tools. The
+# core, the test seal and the shared app crates share it, and it reaches none
+# of them.
+[package]
+name = "seeddesk-host-paths"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+publish = false
+
+[lib]
+# Its users' tests cover it (the core's, the test seal's and the shared app
+# crates'); it has none of its own.
+test = false
+doctest = false
+
+[dependencies]
+# A changed association file is published whole.
+seeddesk-atomic-file = { path = "../seeddesk-atomic-file" }
+# A resolved association travels to a settings window as JSON.
+serde = { version = "=1.0.228", features = ["derive"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

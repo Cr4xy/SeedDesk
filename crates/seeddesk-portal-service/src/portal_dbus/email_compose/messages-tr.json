@@ -1,0 +1,20 @@
+{
+  "choose_application": "Bir e-posta uygulaması seçin",
+  "opening": "E-posta taslağı açılıyor…",
+  "no_capable_handler": "Yüklü e-posta uygulamalarından hiçbiri bu taslağı açamıyor.",
+  "no_capable_attachment_handler": "Yüklü e-posta uygulamalarından hiçbiri bu taslağı tüm ekleriyle birlikte açamıyor.",
+  "invalid_request": "Bu e-posta taslağı kullanılamayan bir alan içeriyor.",
+  "transport_limit": "Bu e-posta uygulaması taslağın tamamını alamıyor. Başka bir e-posta uygulaması seçin.",
+  "unavailable": "E-posta taslağı şu anda hazırlanamıyor. Biraz sonra yeniden deneyin.",
+  "attachment_unreadable": "Bir e-posta eki okunamadı.",
+  "attachment_changed": "Bir e-posta eki hazırlanırken değişti.",
+  "attachments_unavailable": "E-posta ekleri burada hazırlanamadı.",
+  "storage_full": "E-posta eklerini hazırlamak için yeterli depolama alanı yok.",
+  "cancelled": "E-posta taslağının açılması iptal edildi.",
+  "handoff_failed": "E-posta taslağı e-posta uygulamasına iletilemedi.",
+  "handoff_unconfirmed": "E-posta uygulaması taslağı açmış olabilir, ancak bunu onaylamadı. Yeniden denemeden önce denetleyin.",
+  "handoff_requested": "E-posta uygulamasından bir taslak açması istendi.",
+  "default_not_saved": "E-posta taslağı iletildi, ancak varsayılan uygulama kaydedilemedi.",
+  "not_opened": "E-posta taslağı açılmadı",
+  "draft_too_long": "Bu e-posta taslağı, e-posta uygulamanıza aktarılamayacak kadar uzun."
+}

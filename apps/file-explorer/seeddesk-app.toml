@@ -1,0 +1,75 @@
+schema = 1
+id = "file-explorer"
+title = "File Explorer"
+description = "Browse, compress, and extract files, and unlock encrypted partitions"
+keywords = ["files", "folders", "browser", "archive", "zip", "7z", "tar", "compress", "extract", "disk", "drive", "luks", "encrypted", "unlock", "mount", "preview"]
+binary = "file-explorer"
+open_path = true
+width = 1000
+height = 640
+icon = "icon.png"
+
+[locales.de]
+title = "Dateimanager"
+description = "Dateien durchsuchen, komprimieren und entpacken sowie verschlüsselte Datenträger entsperren"
+keywords = ["Dateien", "Ordner", "Dateimanager", "Explorer", "Archiv", "komprimieren", "entpacken", "Datenträger", "Laufwerk", "verschlüsselt", "entsperren", "einhängen", "Vorschau"]
+
+[locales.fr]
+title = "Explorateur de fichiers"
+description = "Parcourir, compresser et extraire des fichiers, et déverrouiller des partitions chiffrées"
+keywords = ["dossiers", "gestionnaire de fichiers", "archive", "décompresser", "disque", "lecteur", "chiffrement", "monter", "aperçu"]
+
+[locales.es]
+title = "Explorador de archivos"
+description = "Examinar, comprimir y extraer archivos, y desbloquear particiones cifradas"
+keywords = ["carpetas", "gestor de archivos", "administrador de archivos", "archivo comprimido", "descomprimir", "disco", "unidad", "cifrado", "montar", "vista previa"]
+
+[locales.pt_BR]
+title = "Explorador de arquivos"
+description = "Navegar, compactar e extrair arquivos e desbloquear partições criptografadas"
+keywords = ["pastas", "gerenciador de arquivos", "arquivo compactado", "descompactar", "disco", "unidade", "criptografia", "montar", "visualização"]
+
+[locales.it]
+title = "Esplora file"
+description = "Sfogliare, comprimere ed estrarre file e sbloccare partizioni cifrate"
+keywords = ["cartelle", "gestore file", "archivio", "decomprimere", "disco", "unità", "crittografia", "montare", "anteprima"]
+
+[locales.nl]
+title = "Bestandsbeheer"
+description = "Bestanden bekijken, comprimeren en uitpakken, en versleutelde partities ontgrendelen"
+keywords = ["mappen", "verkenner", "bestandsbeheerder", "archief", "inpakken", "schijf", "station", "versleuteling", "koppelen", "voorbeeld"]
+
+[locales.pl]
+title = "Menedżer plików"
+description = "Przeglądanie, kompresowanie i rozpakowywanie plików oraz odblokowywanie zaszyfrowanych partycji"
+keywords = ["foldery", "katalogi", "eksplorator", "archiwum", "kompresja", "wypakuj", "dysk", "napęd", "szyfrowanie", "zamontuj", "podgląd"]
+
+[locales.ru]
+title = "Файловый менеджер"
+description = "Просмотр, сжатие и распаковка файлов, разблокировка зашифрованных разделов"
+keywords = ["папки", "проводник", "архив", "архивация", "извлечь", "диск", "накопитель", "шифрование", "монтировать", "предпросмотр"]
+
+[locales.uk]
+title = "Менеджер файлів"
+description = "Перегляд, стиснення та розпакування файлів, розблокування зашифрованих розділів"
+keywords = ["теки", "папки", "провідник", "архів", "архівування", "видобути", "диск", "накопичувач", "шифрування", "монтувати", "попередній перегляд"]
+
+[locales.tr]
+title = "Dosya Yöneticisi"
+description = "Dosyalara göz atın, sıkıştırın ve arşivden çıkarın; şifreli bölümlerin kilidini açın"
+keywords = ["klasörler", "dizin", "gezgin", "arşiv", "sıkıştırma", "ayıklama", "disk", "sürücü", "şifreleme", "bağlama", "önizleme"]
+
+[locales.zh_CN]
+title = "文件管理器"
+description = "浏览、压缩和解压文件，并解锁加密分区"
+keywords = ["文件夹", "资源管理器", "文件浏览器", "归档", "压缩包", "解压缩", "磁盘", "驱动器", "挂载", "预览"]
+
+[locales.ko]
+title = "파일 관리자"
+description = "파일을 탐색하고 압축하거나 풀고, 암호화된 파티션의 잠금을 해제합니다"
+keywords = ["폴더", "탐색기", "아카이브", "압축 풀기", "디스크", "드라이브", "마운트", "미리 보기"]
+
+[locales.ja]
+title = "ファイルマネージャー"
+description = "ファイルの閲覧、圧縮、展開、暗号化されたパーティションのロック解除を行います"
+keywords = ["フォルダー", "エクスプローラー", "ファイラー", "アーカイブ", "解凍", "ディスク", "ドライブ", "マウント", "プレビュー"]

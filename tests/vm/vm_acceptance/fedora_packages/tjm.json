@@ -1,0 +1,42 @@
+{
+  "__init__.py": {
+    "jobs": [
+      "py-vm-harness-runtime"
+    ]
+  },
+  "rpm.py": {
+    "jobs": [
+      "py-vm-harness-runtime"
+    ]
+  },
+  "repodata.py": {
+    "jobs": [
+      "py-vm-harness-runtime"
+    ]
+  },
+  "resolver.py": {
+    "jobs": [
+      "py-vm-harness-runtime"
+    ]
+  },
+  "store.py": {
+    "jobs": [
+      "py-vm-harness-runtime"
+    ]
+  },
+  "boot.py": {
+    "jobs": [
+      "py-vm-harness-runtime"
+    ]
+  },
+  "bootstrap_manifest.json": {
+    "jobs": [
+      "py-vm-harness-runtime"
+    ]
+  },
+  "fedora-44-primary.asc": {
+    "jobs": [
+      "py-vm-harness-runtime"
+    ]
+  }
+}

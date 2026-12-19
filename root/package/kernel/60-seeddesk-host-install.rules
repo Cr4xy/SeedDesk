@@ -1,0 +1,2 @@
+# Configure namespaces and native multipath paths with their own request queues.
+ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", KERNEL=="nvme*", TEST=="mq", RUN+="/usr/bin/python3 -I -B /usr/lib/seeddesk/host-kernel-settings.py nvme %k"

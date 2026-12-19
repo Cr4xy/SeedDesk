@@ -1,0 +1,268 @@
+[
+  {
+    "path": "third-party/license-evidence/crates/gbm-sys-0.4.0/LICENSE",
+    "url": "https://raw.githubusercontent.com/Drakulix/gbm.rs/2b4047f8e5ab4d050d4ed88f5ee2515069478fac/LICENSE",
+    "sha256": "56ab09c42eb251646c1c00ba32f5db0e51e297cd379eccc5a1cb7808f2de4ce7"
+  },
+  {
+    "path": "third-party/license-evidence/crates/gl_generator-0.14.0/LICENSE",
+    "url": "https://raw.githubusercontent.com/brendanzab/gl-rs/ea503e8d5fb6d73c6030e6191ce738cd3bf3433e/LICENSE",
+    "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+  },
+  {
+    "path": "third-party/license-evidence/crates/khronos_api-3.1.0/LICENSE",
+    "url": "https://raw.githubusercontent.com/brendanzab/gl-rs/f150967b1c44ae888e6676f93f639ebc82771bdc/LICENSE",
+    "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+  },
+  {
+    "path": "third-party/license-evidence/crates/profiling-1.0.18/LICENSE-MIT",
+    "url": "https://raw.githubusercontent.com/aclysma/profiling/8271551172eb6fa4cba47369aedd93790c623df9/LICENSE-MIT",
+    "sha256": "c8167fdeeed46d3f244d3f85c5bf998ce889343691c32be2c61a8bc4b5c08333"
+  },
+  {
+    "path": "third-party/license-evidence/crates/profiling-1.0.18/LICENSE-APACHE",
+    "url": "https://raw.githubusercontent.com/aclysma/profiling/8271551172eb6fa4cba47369aedd93790c623df9/LICENSE-APACHE",
+    "sha256": "10d30a673cd5e9349bdc02aeb48f14b3386d27d0da32df8f0a555d4aa16aa551"
+  },
+  {
+    "path": "third-party/license-evidence/crates/profiling-procmacros-1.0.18/LICENSE-MIT",
+    "url": "https://raw.githubusercontent.com/aclysma/profiling/8271551172eb6fa4cba47369aedd93790c623df9/LICENSE-MIT",
+    "sha256": "c8167fdeeed46d3f244d3f85c5bf998ce889343691c32be2c61a8bc4b5c08333"
+  },
+  {
+    "path": "third-party/license-evidence/crates/profiling-procmacros-1.0.18/LICENSE-APACHE",
+    "url": "https://raw.githubusercontent.com/aclysma/profiling/8271551172eb6fa4cba47369aedd93790c623df9/LICENSE-APACHE",
+    "sha256": "10d30a673cd5e9349bdc02aeb48f14b3386d27d0da32df8f0a555d4aa16aa551"
+  },
+  {
+    "path": "third-party/license-evidence/crates/spirv-0.4.0+sdk-1.4.341.0/LICENSE",
+    "url": "https://raw.githubusercontent.com/gfx-rs/rspirv/8afc3d0ac8e158128cd1410bb2e4b4c26ab11bb4/LICENSE",
+    "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+  },
+  {
+    "path": "third-party/license-evidence/crates/valuable-0.1.1/LICENSE",
+    "url": "https://raw.githubusercontent.com/tokio-rs/valuable/9efc29b6e58cef28f6566a47aa7e142a55fead77/LICENSE",
+    "sha256": "ed60d479b8fd1f64e9cbc3de449a16a53ac1b3d1b6aeb9bf9d190a8e93061b44"
+  },
+  {
+    "path": "third-party/license-evidence/runtime/COPYRIGHT-Rust-library.txt",
+    "url": "https://github.com/rust-lang/rust/tree/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library",
+    "sha256": "f86e342e6cfe1e126c613239fa0b86d8a51c1ce39217fa0eeca3916ab9081029",
+    "note": "Text rendered from installed COPYRIGHT-library.html; includes library third parties."
+  },
+  {
+    "path": "third-party/license-evidence/system/libc6/copyright",
+    "url": "https://packages.ubuntu.com/search?keywords=libc6",
+    "sha256": "d3c95b56fa33e28b57860580f0baf4e4f4de2a268a2b80f1d031a5191bade265",
+    "note": "Build-host package libc6 2.39-0ubuntu8.8; source /usr/share/doc/libc6/copyright. Candidate system dependencies, not a claim all are bundled."
+  },
+  {
+    "path": "third-party/license-evidence/system/libgcc-s1/copyright",
+    "url": "https://packages.ubuntu.com/search?keywords=libgcc-s1",
+    "sha256": "20390f8a6f3b1e4d7cb45dd8652dabb259bbef688cbad839bcdb0b9ba7252f79",
+    "note": "Build-host package libgcc-s1 14.2.0-4ubuntu2~24.04.1; source /usr/share/doc/libgcc-s1/copyright. Candidate system dependencies, not a claim all are bundled."
+  },
+  {
+    "path": "third-party/license-evidence/system/libstdc++6/copyright",
+    "url": "https://packages.ubuntu.com/search?keywords=libstdc++6",
+    "sha256": "20390f8a6f3b1e4d7cb45dd8652dabb259bbef688cbad839bcdb0b9ba7252f79",
+    "note": "Build-host package libstdc++6 14.2.0-4ubuntu2~24.04.1; source /usr/share/doc/libstdc++6/copyright. Candidate system dependencies, not a claim all are bundled."
+  },
+  {
+    "path": "third-party/license-evidence/system/libcrypt1/copyright",
+    "url": "https://packages.ubuntu.com/search?keywords=libcrypt1",
+    "sha256": "5a5e7ca0e9f3f9679977e3a3e9ede45ad92885a3297ea78e766979f9866c5a16",
+    "note": "Build-host package libcrypt1 1:4.4.36-4build1; source /usr/share/doc/libcrypt1/copyright. Candidate system dependencies, not a claim all are bundled."
+  },
+  {
+    "path": "third-party/license-evidence/system/libseat1/copyright",
+    "url": "https://packages.ubuntu.com/search?keywords=libseat1",
+    "sha256": "95f32c1616ef65f92060f73d474669cf3b0bf62c8cb249d34d5e24d290eb4446",
+    "note": "Build-host package libseat1 0.8.0-1; source /usr/share/doc/libseat1/copyright. Candidate system dependencies, not a claim all are bundled."
+  },
+  {
+    "path": "third-party/license-evidence/system/libinput10/copyright",
+    "url": "https://packages.ubuntu.com/search?keywords=libinput10",
+    "sha256": "f075af6e7319a471289bc1908aae04e44ba954ea53b11fcf42ee8d5422f40363",
+    "note": "Build-host package libinput10 1.25.0-1ubuntu3.6; source /usr/share/doc/libinput10/copyright. Candidate system dependencies, not a claim all are bundled."
+  },
+  {
+    "path": "third-party/license-evidence/system/libudev1/copyright",
+    "url": "https://packages.ubuntu.com/search?keywords=libudev1",
+    "sha256": "a7d06854714a1ca99f6dbd1a1641dde5bcf28635be149f6554449618f8f427f3",
+    "note": "Build-host package libudev1 255.4-1ubuntu8.17; source /usr/share/doc/libudev1/copyright. Candidate system dependencies, not a claim all are bundled."
+  },
+  {
+    "path": "third-party/license-evidence/system/libsystemd0/copyright",
+    "url": "https://packages.ubuntu.com/search?keywords=libsystemd0",
+    "sha256": "a7d06854714a1ca99f6dbd1a1641dde5bcf28635be149f6554449618f8f427f3",
+    "note": "Build-host package libsystemd0 255.4-1ubuntu8.17; source /usr/share/doc/libsystemd0/copyright. Candidate system dependencies, not a claim all are bundled."
+  },
+  {
+    "path": "third-party/license-evidence/system/libxkbcommon0/copyright",
+    "url": "https://packages.ubuntu.com/search?keywords=libxkbcommon0",
+    "sha256": "5eeaeb1b6e029a0274e1573765bb0bae2926ef96a3679203faa4fd00fdaeaa88",
+    "note": "Build-host package libxkbcommon0 1.6.0-1build1; source /usr/share/doc/libxkbcommon0/copyright. Candidate system dependencies, not a claim all are bundled."
+  },
+  {
+    "path": "third-party/license-evidence/system/libwayland-client0/copyright",
+    "url": "https://packages.ubuntu.com/search?keywords=libwayland-client0",
+    "sha256": "736bf54141fa9808939ffff2691b817888ea53197484c2099e8d03b954b83e3b",
+    "note": "Build-host package libwayland-client0 1.22.0-2.1build1; source /usr/share/doc/libwayland-client0/copyright. Candidate system dependencies, not a claim all are bundled."
+  },
+  {
+    "path": "third-party/license-evidence/system/libwayland-server0/copyright",
+    "url": "https://packages.ubuntu.com/search?keywords=libwayland-server0",
+    "sha256": "736bf54141fa9808939ffff2691b817888ea53197484c2099e8d03b954b83e3b",
+    "note": "Build-host package libwayland-server0 1.22.0-2.1build1; source /usr/share/doc/libwayland-server0/copyright. Candidate system dependencies, not a claim all are bundled."
+  },
+  {
+    "path": "third-party/license-evidence/system/libdrm2/copyright",
+    "url": "https://packages.ubuntu.com/search?keywords=libdrm2",
+    "sha256": "512c9a57fd8b449aa157351da9df07bf8e19f767e496a72205a4020268ddb2e0",
+    "note": "Build-host package libdrm2 2.4.125-1ubuntu0.1~24.04.2; source /usr/share/doc/libdrm2/copyright. Candidate system dependencies, not a claim all are bundled."
+  },
+  {
+    "path": "third-party/license-evidence/system/libgbm1/copyright",
+    "url": "https://packages.ubuntu.com/search?keywords=libgbm1",
+    "sha256": "cbf3d2eb38998daf390f52d49969d1be5607a6aee138351e161c12a6976ba49e",
+    "note": "Build-host package libgbm1 25.2.8-0ubuntu0.24.04.2; source /usr/share/doc/libgbm1/copyright. Candidate system dependencies, not a claim all are bundled."
+  },
+  {
+    "path": "third-party/license-evidence/system/libegl1/copyright",
+    "url": "https://packages.ubuntu.com/search?keywords=libegl1",
+    "sha256": "37920f219f60efa2fde5d003c51be0608b2159cc74c5eb6d70d630907db2d9a3",
+    "note": "Build-host package libegl1 1.7.0-1build1; source /usr/share/doc/libegl1/copyright. Candidate system dependencies, not a claim all are bundled."
+  },
+  {
+    "path": "third-party/license-evidence/system/libgl1/copyright",
+    "url": "https://packages.ubuntu.com/search?keywords=libgl1",
+    "sha256": "37920f219f60efa2fde5d003c51be0608b2159cc74c5eb6d70d630907db2d9a3",
+    "note": "Build-host package libgl1 1.7.0-1build1; source /usr/share/doc/libgl1/copyright. Candidate system dependencies, not a claim all are bundled."
+  },
+  {
+    "path": "third-party/license-evidence/system/libx11-6/copyright",
+    "url": "https://packages.ubuntu.com/search?keywords=libx11-6",
+    "sha256": "0b380a7fd5b2228f26e9585e56f14812efd3350f3df307507d2bc055dfd8de3e",
+    "note": "Build-host package libx11-6 2:1.8.7-1build1; source /usr/share/doc/libx11-6/copyright. Candidate system dependencies, not a claim all are bundled."
+  },
+  {
+    "path": "third-party/license-evidence/system/libxcb1/copyright",
+    "url": "https://packages.ubuntu.com/search?keywords=libxcb1",
+    "sha256": "4f7cb9db6bf6542f5417e3d674c780d3a5fd12291a54d63054fb576ee0cfae80",
+    "note": "Build-host package libxcb1 1.15-1ubuntu2; source /usr/share/doc/libxcb1/copyright. Candidate system dependencies, not a claim all are bundled."
+  },
+  {
+    "path": "third-party/license-evidence/system/libpixman-1-0/copyright",
+    "url": "https://packages.ubuntu.com/search?keywords=libpixman-1-0",
+    "sha256": "1b3fb5690861e15ca4fd6640fd4def4b2576617942eec04b6fcb7d8bc6c4c9da",
+    "note": "Build-host package libpixman-1-0 0.42.2-1build1; source /usr/share/doc/libpixman-1-0/copyright. Candidate system dependencies, not a claim all are bundled."
+  },
+  {
+    "path": "third-party/license-evidence/system/libfreetype6/copyright",
+    "url": "https://packages.ubuntu.com/search?keywords=libfreetype6",
+    "sha256": "ce6d766883ea111e7f47acc09e9d49be8827daa6a03f2c2707243a425d41f0e9",
+    "note": "Build-host package libfreetype6 2.13.2+dfsg-1ubuntu0.1; source /usr/share/doc/libfreetype6/copyright. Candidate system dependencies, not a claim all are bundled."
+  },
+  {
+    "path": "third-party/license-evidence/system/zlib1g/copyright",
+    "url": "https://packages.ubuntu.com/search?keywords=zlib1g",
+    "sha256": "9e5b96d63773a5d177ba264254390f792be07e41748ebd94730981c6cac31cc6",
+    "note": "Build-host package zlib1g 1:1.3.dfsg-3.1ubuntu2.2; source /usr/share/doc/zlib1g/copyright. Candidate system dependencies, not a claim all are bundled."
+  },
+  {
+    "path": "third-party/license-evidence/system/libssl3t64/copyright",
+    "url": "https://packages.ubuntu.com/search?keywords=libssl3t64",
+    "sha256": "6a7da622fe0637a334d2a8fc470852d2ffb77d9a2b2f930f854e32a41ad6ef35",
+    "note": "Build-host package libssl3t64 3.0.13-0ubuntu3.15; source /usr/share/doc/libssl3t64/copyright. Candidate system dependencies, not a claim all are bundled."
+  },
+  {
+    "path": "third-party/license-evidence/system/xtrans-dev/copyright",
+    "url": "https://packages.ubuntu.com/search?keywords=xtrans-dev",
+    "sha256": "29e6f06b1dcd85f1bc4b3e9374b92967cb2a274abde00169784f1dd1c7c95431",
+    "note": "Build-host package xtrans-dev 1.4.0-1; source /usr/share/doc/xtrans-dev/copyright. Candidate system dependencies, not a claim all are bundled."
+  },
+  {
+    "path": "third-party/license-evidence/system/wayland-protocols/copyright",
+    "url": "https://packages.ubuntu.com/search?keywords=wayland-protocols",
+    "sha256": "723b4fa8dcbe74c0d3420292e2a7d05a82403cb155b0a771f3433a310692c2bb",
+    "note": "Build-host package wayland-protocols 1.45-1~ubuntu0.24.04.2; source /usr/share/doc/wayland-protocols/copyright. Candidate system dependencies, not a claim all are bundled."
+  },
+  {
+    "path": "third-party/license-evidence/system/libfontconfig1/copyright",
+    "url": "https://packages.ubuntu.com/search?keywords=libfontconfig1",
+    "sha256": "b215a61cdd3e62b5b17cc28b1852c78acb3dd38be0fb30706f7efc050dba91db",
+    "note": "Build-host package libfontconfig1 2.15.0-1.1ubuntu2; source /usr/share/doc/libfontconfig1/copyright. Candidate system dependencies, not a claim all are bundled."
+  },
+  {
+    "path": "third-party/license-evidence/system/libpng16-16t64/copyright",
+    "url": "https://packages.ubuntu.com/search?keywords=libpng16-16t64",
+    "sha256": "4620d402b97601a910946acccbbe2e15bdffac11615bf9046520990d3b00f2b9",
+    "note": "Build-host package libpng16-16t64 1.6.43-5ubuntu0.6; source /usr/share/doc/libpng16-16t64/copyright. Candidate system dependencies, not a claim all are bundled."
+  },
+  {
+    "path": "third-party/license-evidence/system/libbrotli1/copyright",
+    "url": "https://packages.ubuntu.com/search?keywords=libbrotli1",
+    "sha256": "24a64e5bb83d0960d1835696a1e23c0896ad6055b0ca47c66ab0eb9a766324b1",
+    "note": "Build-host package libbrotli1 1.1.0-2build2; source /usr/share/doc/libbrotli1/copyright. Candidate system dependencies, not a claim all are bundled."
+  },
+  {
+    "path": "third-party/license-evidence/system/libexpat1/copyright",
+    "url": "https://packages.ubuntu.com/search?keywords=libexpat1",
+    "sha256": "60919fe1a156395ff14511bb6ff79756c50ade2fff59ac60c9bae1d8a7fe6292",
+    "note": "Build-host package libexpat1 2.6.1-2ubuntu0.4; source /usr/share/doc/libexpat1/copyright. Candidate system dependencies, not a claim all are bundled."
+  },
+  {
+    "path": "third-party/license-evidence/common/Apache-2.0",
+    "url": "https://www.apache.org/licenses/LICENSE-2.0",
+    "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    "note": "Complete Apache-2.0 text from /usr/share/common-licenses; accompanies references in system-package evidence, not a SeedDesk relicensing."
+  },
+  {
+    "path": "third-party/license-evidence/common/GPL-2",
+    "url": "https://www.gnu.org/licenses/",
+    "sha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643",
+    "note": "Complete GPL-2 text from /usr/share/common-licenses; accompanies references in system-package evidence, not a SeedDesk relicensing."
+  },
+  {
+    "path": "third-party/license-evidence/common/GPL-3",
+    "url": "https://www.gnu.org/licenses/",
+    "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+    "note": "Complete GPL-3 text from /usr/share/common-licenses; accompanies references in system-package evidence, not a SeedDesk relicensing."
+  },
+  {
+    "path": "third-party/license-evidence/common/LGPL-2",
+    "url": "https://www.gnu.org/licenses/",
+    "sha256": "681e386e44a19d7d0674b4320272c90e66b6610b741e7e6305f8219c42e85366",
+    "note": "Complete LGPL-2 text from /usr/share/common-licenses; accompanies references in system-package evidence, not a SeedDesk relicensing."
+  },
+  {
+    "path": "third-party/license-evidence/common/LGPL-2.1",
+    "url": "https://www.gnu.org/licenses/",
+    "sha256": "dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551",
+    "note": "Complete LGPL-2.1 text from /usr/share/common-licenses; accompanies references in system-package evidence, not a SeedDesk relicensing."
+  },
+  {
+    "path": "third-party/license-evidence/common/LGPL-3",
+    "url": "https://www.gnu.org/licenses/",
+    "sha256": "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118",
+    "note": "Complete LGPL-3 text from /usr/share/common-licenses; accompanies references in system-package evidence, not a SeedDesk relicensing."
+  },
+  {
+    "path": "third-party/license-evidence/common/GFDL-1.2",
+    "url": "https://www.gnu.org/licenses/",
+    "sha256": "d8e94ae5fdb5433fcae2961aeb1a8cf17174d6f4a0465d24bf37dd8a038bd439",
+    "note": "Complete GFDL-1.2 text from /usr/share/common-licenses; accompanies references in system-package evidence, not a SeedDesk relicensing."
+  },
+  {
+    "path": "third-party/license-evidence/common/GFDL-1.3",
+    "url": "https://www.gnu.org/licenses/",
+    "sha256": "110535522396708cea37c72a802c5e7e81391139f5f7985631c93ef242b206a4",
+    "note": "Complete GFDL-1.3 text from /usr/share/common-licenses; accompanies references in system-package evidence, not a SeedDesk relicensing."
+  },
+  {
+    "path": "third-party/license-evidence/extra/icu-74.2/LICENSE",
+    "url": "https://raw.githubusercontent.com/unicode-org/icu/release-74-2/LICENSE",
+    "sha256": "17510cf7a58b4879b887ec05a45d72cf1b73544dd9ec7e72f20110ed104229ee"
+  }
+]

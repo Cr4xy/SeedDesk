@@ -1,0 +1,57 @@
+{
+  "mod.rs": {
+    "jobs": [
+      "fmt-app-settings",
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings",
+      "build-app-settings",
+      "py-gate-records",
+      "check-app-settings"
+    ]
+  },
+  "model.rs": {
+    "jobs": [
+      "fmt-app-settings",
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings",
+      "build-app-settings",
+      "py-gate-records",
+      "check-app-settings"
+    ]
+  },
+  "permissions.rs": {
+    "jobs": [
+      "fmt-app-settings",
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings",
+      "build-app-settings",
+      "py-gate-records",
+      "check-app-settings"
+    ]
+  },
+  "profile.rs": {
+    "jobs": [
+      "fmt-app-settings",
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings",
+      "build-app-settings",
+      "py-gate-records",
+      "check-app-settings"
+    ]
+  },
+  "usb_names.rs": {
+    "jobs": [
+      "fmt-app-settings",
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings",
+      "build-app-settings",
+      "py-gate-records",
+      "check-app-settings"
+    ]
+  }
+}

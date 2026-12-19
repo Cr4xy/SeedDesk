@@ -1,0 +1,32 @@
+{
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-seeddesk-wait",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-renderer",
+      "build-runtime-mutator",
+      "clippy-seeddesk-wait",
+      "tests-root-lib-seeddesk-wait",
+      "tests-root-nd-lib-seeddesk-wait",
+      "py-test-job-coverage",
+      "osv-root",
+      "osv-shared-seeddesk-app-commons",
+      "osv-shared-seeddesk-app-network",
+      "@app-payloads-using-seeddesk-wait",
+      "@app-test-builds-using-seeddesk-wait",
+      "@app-lockfiles-using-seeddesk-wait",
+      "@app-checks-exercising-seeddesk-wait",
+      "build-runtime-merge-manager",
+      "check-production-root-controller",
+      "clippy-root-controller",
+      "tests-root-controller",
+      "build-rust-root-controller",
+      "osv-shared-seeddesk-app-toolkit",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  }
+}

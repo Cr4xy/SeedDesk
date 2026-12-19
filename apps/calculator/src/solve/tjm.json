@@ -1,0 +1,110 @@
+{
+  "ball.rs": {
+    "jobs": [
+      "fmt-app-calculator",
+      "build-rust-app-calculator",
+      "clippy-app-calculator",
+      "tests-app-calculator",
+      "build-app-calculator",
+      "tests-root-actual-clients",
+      "check-app-calculator",
+      "build-calculator-footage"
+    ]
+  },
+  "certificate.rs": {
+    "jobs": [
+      "fmt-app-calculator",
+      "build-rust-app-calculator",
+      "clippy-app-calculator",
+      "tests-app-calculator",
+      "build-app-calculator",
+      "tests-root-actual-clients",
+      "check-app-calculator",
+      "build-calculator-footage"
+    ]
+  },
+  "equiv.rs": {
+    "jobs": [
+      "fmt-app-calculator",
+      "build-rust-app-calculator",
+      "clippy-app-calculator",
+      "tests-app-calculator",
+      "build-app-calculator",
+      "tests-root-actual-clients",
+      "check-app-calculator",
+      "build-calculator-footage"
+    ]
+  },
+  "integer.rs": {
+    "jobs": [
+      "fmt-app-calculator",
+      "build-rust-app-calculator",
+      "clippy-app-calculator",
+      "tests-app-calculator",
+      "build-app-calculator",
+      "tests-root-actual-clients",
+      "check-app-calculator",
+      "build-calculator-footage"
+    ]
+  },
+  "interval.rs": {
+    "jobs": [
+      "fmt-app-calculator",
+      "build-rust-app-calculator",
+      "clippy-app-calculator",
+      "tests-app-calculator",
+      "build-app-calculator",
+      "tests-root-actual-clients",
+      "check-app-calculator",
+      "build-calculator-footage"
+    ]
+  },
+  "piecewise.rs": {
+    "jobs": [
+      "fmt-app-calculator",
+      "build-rust-app-calculator",
+      "clippy-app-calculator",
+      "tests-app-calculator",
+      "build-app-calculator",
+      "tests-root-actual-clients",
+      "check-app-calculator",
+      "build-calculator-footage"
+    ]
+  },
+  "polynomial.rs": {
+    "jobs": [
+      "fmt-app-calculator",
+      "build-rust-app-calculator",
+      "clippy-app-calculator",
+      "tests-app-calculator",
+      "build-app-calculator",
+      "tests-root-actual-clients",
+      "check-app-calculator",
+      "build-calculator-footage"
+    ]
+  },
+  "search.rs": {
+    "jobs": [
+      "fmt-app-calculator",
+      "build-rust-app-calculator",
+      "clippy-app-calculator",
+      "tests-app-calculator",
+      "build-app-calculator",
+      "tests-root-actual-clients",
+      "check-app-calculator",
+      "build-calculator-footage"
+    ]
+  },
+  "source.rs": {
+    "jobs": [
+      "fmt-app-calculator",
+      "build-rust-app-calculator",
+      "clippy-app-calculator",
+      "tests-app-calculator",
+      "build-app-calculator",
+      "tests-root-actual-clients",
+      "check-app-calculator",
+      "build-calculator-footage"
+    ]
+  }
+}

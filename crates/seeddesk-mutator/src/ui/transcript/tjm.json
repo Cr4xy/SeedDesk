@@ -1,0 +1,111 @@
+{
+  "activity.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-runtime-mutator",
+      "vm-mutator-conversation-chain",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-ui",
+      "py-gate-records",
+      "tests-mutator-frontend",
+      "theme-ratchet"
+    ]
+  },
+  "background_tasks.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-ui",
+      "py-gate-records",
+      "theme-ratchet"
+    ]
+  },
+  "code.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-ui",
+      "py-gate-records",
+      "theme-ratchet"
+    ]
+  },
+  "find.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-ui",
+      "py-gate-records",
+      "theme-ratchet"
+    ]
+  },
+  "hit_test.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-ui",
+      "py-gate-records"
+    ]
+  },
+  "prepared.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-ui",
+      "py-gate-records",
+      "theme-ratchet"
+    ]
+  },
+  "selection.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-ui",
+      "py-gate-records",
+      "theme-ratchet"
+    ]
+  },
+  "style.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-ui",
+      "py-gate-records",
+      "theme-ratchet"
+    ]
+  },
+  "templates.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-ui",
+      "py-gate-records",
+      "theme-ratchet"
+    ]
+  }
+}

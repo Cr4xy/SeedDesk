@@ -1,0 +1,28 @@
+{
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-seeddesk-mutator-paint",
+      "clippy-seeddesk-mutator-paint",
+      "build-rust-mutator-libraries",
+      "tests-mutator-lib-seeddesk-mutator-paint",
+      "clippy-seeddesk-mutator-test-jobs",
+      "tests-mutator-lib-seeddesk-mutator-test-jobs",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "mutator-no-default-features",
+      "tests-mutator-ui",
+      "tests-mutator-frontend",
+      "tests-mutator-others",
+      "py-mutator-lane",
+      "py-release-builds",
+      "py-gate-lanes",
+      "py-test-job-coverage",
+      "osv-root",
+      "build-rust-mutator-backend",
+      "clippy-seeddesk-mutator-backend",
+      "tests-mutator-backend-others"
+    ]
+  }
+}

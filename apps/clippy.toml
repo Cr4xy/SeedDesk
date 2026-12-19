@@ -1,0 +1,57 @@
+# SeedDesk's Clippy rules for repository apps. `scripts/cargo.sh` hands this
+# directory to Clippy by name (`CLIPPY_CONF_DIR`) for every app it builds, so
+# the rules hold wherever an app's directory lies, not only below this file.
+#
+# Repository apps read the machine's clocks directly. The rule in the
+# top-level `clippy.toml` holds SeedDesk's own processes to `seeddesk::clock`,
+# which no app links and no headless test runs; this file keeps that rule off
+# the apps.
+#
+# Every file an app writes is still published whole, as everywhere in the
+# repository: `std::fs::write` and `File::create` create a file before they
+# fill it, so a reader waiting for it reads it empty or half-written. Use
+# `seeddesk_atomic_file`; a statement that must write in place says so with
+# `#[allow(clippy::disallowed_methods)]` and `// atomic-write: exempt <reason>`.
+#
+# Every lock an app takes is held through `seeddesk_app_storage::lock::HeldLock`,
+# which ends it when it is dropped. A lock belongs to the open file
+# description, and every `fork` copies every descriptor until the child's
+# `exec`: a lock ended only by closing this process's descriptor stays held by
+# whichever child another thread was spawning at that moment, and a claimer is
+# refused for as long as that child takes to reach its exec.
+#
+# Nothing sleeps here either. A pause waits for nothing: it ends before the
+# thing it hoped for, or long after it, and a loaded machine stretches it past
+# any deadline it was meant to fit inside. Wait for the event itself through
+# `seeddesk_wait` (`crates/seeddesk-wait/`) — a descriptor, a process, a
+# thread, a shared value, a file. A wait on a peer that offers no event at
+# all, which can only ask it again, says so where it stands with
+# `#[allow(clippy::disallowed_methods)]` on the narrowest item and a comment
+# `// sleep: exempt <reason>` naming what offers no event.
+disallowed-methods = [
+    { path = "seeddesk_wait::pause", reason = "a pause waits for nothing: wait for the event itself through seeddesk_wait (a descriptor, a process, a thread, a Shared value, a file change); a pause on a peer that offers no event at all carries #[allow(clippy::disallowed_methods)] // sleep: exempt <reason>", allow-invalid = true },
+    { path = "std::thread::sleep", reason = "a pause waits for nothing: wait for the event itself through seeddesk_wait (a descriptor, a process, a thread, a Shared value, a file change); a wait on a peer that offers no event at all carries #[allow(clippy::disallowed_methods)] // sleep: exempt <reason>" },
+    { path = "std::thread::sleep_ms", reason = "a pause waits for nothing: wait for the event itself through seeddesk_wait (a descriptor, a process, a thread, a Shared value, a file change); a wait on a peer that offers no event at all carries #[allow(clippy::disallowed_methods)] // sleep: exempt <reason>" },
+    { path = "std::thread::sleep_until", reason = "a pause waits for nothing: wait for the event itself through seeddesk_wait (a descriptor, a process, a thread, a Shared value, a file change); a wait on a peer that offers no event at all carries #[allow(clippy::disallowed_methods)] // sleep: exempt <reason>", allow-invalid = true },
+    { path = "std::thread::park_timeout", reason = "a timed park that nothing unparks is a pause, and a pause waits for nothing: wait for the event itself through seeddesk_wait (a descriptor, a process, a thread, a Shared value, a file change); a wait on a peer that offers no event at all carries #[allow(clippy::disallowed_methods)] // sleep: exempt <reason>" },
+    { path = "std::thread::park_timeout_ms", reason = "a timed park that nothing unparks is a pause, and a pause waits for nothing: wait for the event itself through seeddesk_wait (a descriptor, a process, a thread, a Shared value, a file change); a wait on a peer that offers no event at all carries #[allow(clippy::disallowed_methods)] // sleep: exempt <reason>" },
+    { path = "std::sync::Condvar::wait_timeout", reason = "a timed condvar wait without a seeddesk_wait Bound hides fixed-interval polling: use seeddesk_wait::Shared::wait_until (or wait_condvar_until with a real condition and Bound), or event-driven descriptors via seeddesk_wait::first_ready" },
+    { path = "std::sync::Condvar::wait_timeout_while", reason = "a timed condvar wait without a seeddesk_wait Bound hides fixed-interval polling: use seeddesk_wait::Shared::wait_until (or wait_condvar_until with a real condition and Bound), or event-driven descriptors via seeddesk_wait::first_ready" },
+    { path = "std::sync::Condvar::wait_timeout_ms", reason = "a timed condvar wait without a seeddesk_wait Bound hides fixed-interval polling: use seeddesk_wait::Shared::wait_until (or wait_condvar_until with a real condition and Bound), or event-driven descriptors via seeddesk_wait::first_ready" },
+    { path = "std::hint::spin_loop", reason = "busy-spinning burns CPU instead of waiting for an event: block through seeddesk_wait (Wake, Shared, first_ready); a lock-free atomic retry carries #[allow(clippy::disallowed_methods)] with a comment explaining why" },
+    { path = "libc::sleep", reason = "a pause waits for nothing: wait for the event itself through seeddesk_wait (a descriptor, a process, a thread, a Shared value, a file change); a wait on a peer that offers no event at all carries #[allow(clippy::disallowed_methods)] // sleep: exempt <reason>", allow-invalid = true },
+    { path = "libc::usleep", reason = "a pause waits for nothing: wait for the event itself through seeddesk_wait (a descriptor, a process, a thread, a Shared value, a file change); a wait on a peer that offers no event at all carries #[allow(clippy::disallowed_methods)] // sleep: exempt <reason>", allow-invalid = true },
+    { path = "libc::nanosleep", reason = "a pause waits for nothing: wait for the event itself through seeddesk_wait (a descriptor, a process, a thread, a Shared value, a file change); a wait on a peer that offers no event at all carries #[allow(clippy::disallowed_methods)] // sleep: exempt <reason>", allow-invalid = true },
+    { path = "libc::clock_nanosleep", reason = "a pause waits for nothing: wait for the event itself through seeddesk_wait (a descriptor, a process, a thread, a Shared value, a file change); a wait on a peer that offers no event at all carries #[allow(clippy::disallowed_methods)] // sleep: exempt <reason>", allow-invalid = true },
+    { path = "rustix::thread::nanosleep", reason = "a pause waits for nothing: wait for the event itself through seeddesk_wait (a descriptor, a process, a thread, a Shared value, a file change); a wait on a peer that offers no event at all carries #[allow(clippy::disallowed_methods)] // sleep: exempt <reason>", allow-invalid = true },
+    { path = "rustix::thread::clock_nanosleep_relative", reason = "a pause waits for nothing: wait for the event itself through seeddesk_wait (a descriptor, a process, a thread, a Shared value, a file change); a wait on a peer that offers no event at all carries #[allow(clippy::disallowed_methods)] // sleep: exempt <reason>", allow-invalid = true },
+    { path = "rustix::thread::clock_nanosleep_absolute", reason = "a pause waits for nothing: wait for the event itself through seeddesk_wait (a descriptor, a process, a thread, a Shared value, a file change); a wait on a peer that offers no event at all carries #[allow(clippy::disallowed_methods)] // sleep: exempt <reason>", allow-invalid = true },
+    { path = "std::fs::write", reason = "fs::write creates the file before it fills it, so a reader waiting for it reads it empty or half-written: use seeddesk_atomic_file::write; a statement that must write in place (a kernel file, a FIFO) carries #[allow(clippy::disallowed_methods)] // atomic-write: exempt <reason>" },
+    { path = "std::fs::File::create", reason = "File::create empties the file before it is refilled, so a reader waiting for it reads it empty or half-written: use seeddesk_atomic_file::Replacing; a statement that must write in place (a live log, a lock file) carries #[allow(clippy::disallowed_methods)] // atomic-write: exempt <reason>" },
+    { path = "std::fs::File::lock", reason = "hold the lock through seeddesk_app_storage::lock::HeldLock, which ends it for every copy of its descriptor when dropped" },
+    { path = "std::fs::File::try_lock", reason = "hold the lock through seeddesk_app_storage::lock::HeldLock, which ends it for every copy of its descriptor when dropped" },
+    { path = "std::fs::File::lock_shared", reason = "hold the lock through seeddesk_app_storage::lock::HeldLock, which ends it for every copy of its descriptor when dropped" },
+    { path = "std::fs::File::try_lock_shared", reason = "hold the lock through seeddesk_app_storage::lock::HeldLock, which ends it for every copy of its descriptor when dropped" },
+    { path = "rustix::fs::flock", reason = "hold the lock through seeddesk_app_storage::lock::HeldLock, which ends it for every copy of its descriptor when dropped", allow-invalid = true },
+    { path = "libc::flock", reason = "hold the lock through seeddesk_app_storage::lock::HeldLock, which ends it for every copy of its descriptor when dropped", allow-invalid = true },
+]

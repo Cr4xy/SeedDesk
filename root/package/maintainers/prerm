@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+case "$1" in
+    remove|deconfigure)
+        # Keep every console login instance backed by a unit file while the
+        # package's files go: the console PolicyKit rule may outlive the
+        # template. Installing the package again lifts the mask; boot clears it.
+        systemctl mask --runtime seeddesk-login@.service || echo 'SeedDesk warning: new SeedDesk console logins could not be switched off for the package removal; removal continues.' >&2
+        systemctl stop seeddesk-network.socket seeddesk-network.service seeddesk-privileged.socket seeddesk-privileged.service seeddesk-privileged-io.socket seeddesk-privileged-io.service seeddesk-privileged-priority.socket seeddesk-privileged-priority.service || true
+        systemctl stop seeddesk-login-preparer.socket seeddesk-host-runtime.service || true
+        # No root process keeps a login's storage; this finishes nothing an
+        # earlier package's spawner left, which ends with the boot.
+        /usr/lib/seeddesk/spawner/seeddesk-spawner --maintenance-recover || echo 'SeedDesk recovery warning: some old storage remains for review; package removal continues.' >&2
+        /usr/bin/python3 -I -B /usr/lib/seeddesk/ddc/access.py remove || echo 'SeedDesk warning: unchanged monitor brightness grants could not all be revoked; review the host permission record.' >&2
+        if command -v semodule >/dev/null 2>&1 && semodule -l 2>/dev/null | grep -qx seeddesk-login; then
+            semodule -r seeddesk-login || echo 'SeedDesk warning: the SELinux rule for SeedDesk logins could not be removed; remove it with semodule -r seeddesk-login.' >&2
+        fi
+        ;;
+esac

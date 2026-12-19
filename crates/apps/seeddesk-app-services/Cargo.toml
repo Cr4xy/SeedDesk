@@ -1,0 +1,48 @@
+[package]
+name = "seeddesk-app-services"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+# Shared application code; never a member or dependency of the root workspace.
+[workspace]
+
+[features]
+test-support = ["seeddesk-app-storage/test-support"]
+# Builds for the scripted footage recorder only, never production
+# (`seeddesk_app_window::footage`): the recording's machine opens a file with
+# SeedDesk's own apps alone, never with a program installed on the machine
+# that records.
+footage = []
+
+[dependencies]
+seeddesk-private-text = { path = "../../seeddesk-private-text" }
+seeddesk-tool-sandbox = { path = "../../seeddesk-tool-sandbox" }
+calloop = "=0.14.5"
+seeddesk-app-storage = { path = "../seeddesk-app-storage" }
+# The session's service wire formats, spoken from the source the desktop uses,
+# and the desktop-portal file filters a file question carries.
+seeddesk-service-wire = { path = "../../seeddesk-service-wire" }
+# The MIME association files every app reads and writes.
+seeddesk-host-paths = { path = "../../seeddesk-host-paths" }
+seeddesk-locale = { path = "../../seeddesk-locale" }
+# The exclusive rename a move that never replaces a name is made with.
+seeddesk-filesystem = { path = "../../seeddesk-filesystem" }
+seeddesk-atomic-file = { path = "../../seeddesk-atomic-file" }
+seeddesk-wait = { path = "../../seeddesk-wait" }
+rustix = { version = "=1.1.6", features = ["fs", "net", "process", "thread", "mount", "pty", "termios", "time"] }
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.157"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+
+[dev-dependencies]
+seeddesk-app-storage = { path = "../seeddesk-app-storage", features = ["test-support"] }
+# Test services listen on a kernel-chosen abstract name (`user_service_socket::autobind`).
+seeddesk-service-wire = { path = "../../seeddesk-service-wire", features = ["test-support"] }

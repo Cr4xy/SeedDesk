@@ -1,0 +1,7 @@
+{
+  "schema": 1,
+  "candidates": [
+    {"path": "/usr/bin/rustup"},
+    {"path": "/usr/bin/rustup-init", "argv0": "rustup"}
+  ]
+}

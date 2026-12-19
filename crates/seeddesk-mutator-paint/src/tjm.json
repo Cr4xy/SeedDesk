@@ -1,0 +1,220 @@
+{
+  "cleanup.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-paint",
+      "clippy-seeddesk-mutator-paint",
+      "build-rust-mutator-libraries",
+      "tests-mutator-lib-seeddesk-mutator-paint",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-ui",
+      "tests-mutator-frontend",
+      "theme-ratchet",
+      "build-rust-mutator-backend",
+      "clippy-seeddesk-mutator-backend"
+    ]
+  },
+  "events.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-paint",
+      "clippy-seeddesk-mutator-paint",
+      "build-rust-mutator-libraries",
+      "tests-mutator-lib-seeddesk-mutator-paint",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-ui",
+      "tests-mutator-frontend",
+      "theme-ratchet",
+      "build-rust-mutator-backend",
+      "clippy-seeddesk-mutator-backend"
+    ]
+  },
+  "gpu.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-paint",
+      "clippy-seeddesk-mutator-paint",
+      "build-rust-mutator-libraries",
+      "tests-mutator-lib-seeddesk-mutator-paint",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-ui",
+      "tests-mutator-frontend",
+      "theme-ratchet",
+      "build-rust-mutator-backend",
+      "clippy-seeddesk-mutator-backend"
+    ]
+  },
+  "ids.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-paint",
+      "clippy-seeddesk-mutator-paint",
+      "build-rust-mutator-libraries",
+      "tests-mutator-lib-seeddesk-mutator-paint",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-ui",
+      "tests-mutator-frontend",
+      "theme-ratchet",
+      "build-rust-mutator-backend",
+      "clippy-seeddesk-mutator-backend"
+    ]
+  },
+  "international.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-paint",
+      "clippy-seeddesk-mutator-paint",
+      "build-rust-mutator-libraries",
+      "tests-mutator-lib-seeddesk-mutator-paint",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-ui",
+      "tests-mutator-frontend",
+      "theme-ratchet",
+      "build-rust-mutator-backend",
+      "clippy-seeddesk-mutator-backend"
+    ]
+  },
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-paint",
+      "clippy-seeddesk-mutator-paint",
+      "build-rust-mutator-libraries",
+      "tests-mutator-lib-seeddesk-mutator-paint",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-ui",
+      "tests-mutator-frontend",
+      "theme-ratchet",
+      "build-rust-mutator-backend",
+      "clippy-seeddesk-mutator-backend"
+    ]
+  },
+  "markdown.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-paint",
+      "clippy-seeddesk-mutator-paint",
+      "build-rust-mutator-libraries",
+      "tests-mutator-lib-seeddesk-mutator-paint",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-ui",
+      "tests-mutator-frontend",
+      "theme-ratchet",
+      "build-rust-mutator-backend",
+      "clippy-seeddesk-mutator-backend"
+    ]
+  },
+  "paint.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-paint",
+      "clippy-seeddesk-mutator-paint",
+      "build-rust-mutator-libraries",
+      "tests-mutator-lib-seeddesk-mutator-paint",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-ui",
+      "tests-mutator-frontend",
+      "theme-ratchet",
+      "build-rust-mutator-backend",
+      "clippy-seeddesk-mutator-backend"
+    ]
+  },
+  "shaping.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-paint",
+      "clippy-seeddesk-mutator-paint",
+      "build-rust-mutator-libraries",
+      "tests-mutator-lib-seeddesk-mutator-paint",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-ui",
+      "tests-mutator-frontend",
+      "theme-ratchet",
+      "build-rust-mutator-backend",
+      "clippy-seeddesk-mutator-backend"
+    ]
+  },
+  "skins.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-paint",
+      "clippy-seeddesk-mutator-paint",
+      "build-rust-mutator-libraries",
+      "tests-mutator-lib-seeddesk-mutator-paint",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-ui",
+      "tests-mutator-frontend",
+      "theme-ratchet",
+      "build-rust-mutator-backend",
+      "clippy-seeddesk-mutator-backend"
+    ]
+  },
+  "test_support.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-paint",
+      "clippy-seeddesk-mutator-paint",
+      "build-rust-mutator-libraries",
+      "tests-mutator-lib-seeddesk-mutator-paint",
+      "tests-mutator-lib-seeddesk-mutator-test-jobs",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-ui",
+      "tests-mutator-frontend"
+    ]
+  },
+  "theme.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-paint",
+      "clippy-seeddesk-mutator-paint",
+      "build-rust-mutator-libraries",
+      "tests-mutator-lib-seeddesk-mutator-paint",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-ui",
+      "tests-mutator-frontend",
+      "theme-ratchet",
+      "build-rust-mutator-backend",
+      "clippy-seeddesk-mutator-backend"
+    ]
+  },
+  "time.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-paint",
+      "clippy-seeddesk-mutator-paint",
+      "build-rust-mutator-libraries",
+      "tests-mutator-lib-seeddesk-mutator-paint",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-ui",
+      "tests-mutator-frontend",
+      "theme-ratchet",
+      "build-rust-mutator-backend",
+      "clippy-seeddesk-mutator-backend"
+    ]
+  }
+}

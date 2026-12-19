@@ -1,0 +1,22 @@
+{
+  "background.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-headless-session",
+      "vm-desktop-gpu-scene"
+    ]
+  },
+  "timing.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-headless-session",
+      "vm-desktop-gpu-scene"
+    ]
+  }
+}

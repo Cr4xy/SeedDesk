@@ -1,0 +1,10 @@
+{
+  "performance.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "build-rust-core",
+      "clippy-seeddesk-core"
+    ],
+    "flake": true
+  }
+}

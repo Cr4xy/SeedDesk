@@ -1,0 +1,46 @@
+{
+  "cases": [
+    {
+      "id": "settings.mouse-frame",
+      "package": "app:settings",
+      "test": "input_performance::full_frame",
+      "component": "app:settings",
+      "units": "buffer pixels in the page",
+      "description": "Paint the whole Mouse & Touchpad page with a pointer trail",
+      "sources": [
+        "crates/input/src/mouse/paint.rs",
+        "crates/input/src/mouse/art.rs",
+        "crates/input/src/mouse/performance.rs"
+      ],
+      "tags": [
+        "settings",
+        "mouse",
+        "pointer",
+        "raster",
+        "frame",
+        "budget"
+      ]
+    },
+    {
+      "id": "settings.mouse-motion",
+      "package": "app:settings",
+      "test": "input_performance::pointer_motion",
+      "component": "app:settings",
+      "units": "buffer pixels in the page",
+      "description": "Repaint the Mouse & Touchpad page's practice area with a pointer trail",
+      "sources": [
+        "crates/input/src/mouse/paint.rs",
+        "crates/input/src/mouse/art.rs",
+        "crates/input/src/mouse/performance.rs"
+      ],
+      "tags": [
+        "settings",
+        "mouse",
+        "pointer",
+        "raster",
+        "frame",
+        "budget"
+      ]
+    }
+  ]
+}

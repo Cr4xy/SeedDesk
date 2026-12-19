@@ -1,0 +1,26 @@
+{
+  "seeddesk-host-userns": {
+    "jobs": [
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "tests-root-bin-seeddeskctl",
+      "tests-root-nd-bin-seeddeskctl",
+      "py-gate-lanes",
+      "tests-workflow",
+      "vm-desktop-services"
+    ]
+  },
+  "seeddesk-userns-exec": {
+    "jobs": [
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "tests-root-bin-seeddeskctl",
+      "tests-root-nd-bin-seeddeskctl",
+      "py-gate-lanes",
+      "tests-workflow",
+      "vm-desktop-services"
+    ]
+  }
+}

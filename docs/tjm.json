@@ -1,0 +1,31 @@
+{
+  "APPS.md": {
+    "jobs": []
+  },
+  "ARCHITECTURE.md": {
+    "jobs": []
+  },
+  "DEVELOPING.md": {
+    "jobs": []
+  },
+  "FILES_AND_DEVICES.md": {
+    "jobs": [
+      "py-dependency-security"
+    ]
+  },
+  "INSTALLING.md": {
+    "jobs": []
+  },
+  "LOOK_AND_FEEL.md": {
+    "jobs": []
+  },
+  "MUTATOR.md": {
+    "jobs": []
+  },
+  "TESTING.md": {
+    "jobs": []
+  },
+  "USING_SEEDDESK.md": {
+    "jobs": []
+  }
+}

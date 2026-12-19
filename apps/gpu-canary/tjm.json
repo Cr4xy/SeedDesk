@@ -1,0 +1,70 @@
+{
+  "Cargo.lock": {
+    "jobs": [
+      "build-rust-app-gpu-canary",
+      "osv-app-gpu-canary",
+      "clippy-app-gpu-canary",
+      "tests-app-gpu-canary",
+      "tests-shared-seeddesk-app-gpu",
+      "build-app-gpu-canary",
+      "doctests-seeddesk-app-gpu",
+      "doctests-seeddesk-app-ui",
+      "tests-shared-seeddesk-app-ui",
+      "check-app-gpu-canary",
+      "tests-shared-seeddesk-locale",
+      "tests-shared-seeddesk-app-drawing",
+      "tests-shared-seeddesk-app-media",
+      "tests-shared-seeddesk-app-services",
+      "tests-shared-seeddesk-app-storage",
+      "tests-shared-seeddesk-app-widgets",
+      "tests-shared-seeddesk-app-window",
+      "clippy-seeddesk-app-gpu",
+      "py-apps-catalog"
+    ]
+  },
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-app-gpu-canary",
+      "build-rust-app-gpu-canary",
+      "osv-app-gpu-canary",
+      "clippy-app-gpu-canary",
+      "tests-app-gpu-canary",
+      "tests-shared-seeddesk-app-gpu",
+      "build-app-gpu-canary",
+      "doctests-seeddesk-app-gpu",
+      "doctests-seeddesk-app-ui",
+      "tests-shared-seeddesk-app-ui",
+      "check-app-gpu-canary",
+      "tests-shared-seeddesk-locale",
+      "tests-shared-seeddesk-app-drawing",
+      "tests-shared-seeddesk-app-media",
+      "tests-shared-seeddesk-app-services",
+      "tests-shared-seeddesk-app-storage",
+      "tests-shared-seeddesk-app-widgets",
+      "tests-shared-seeddesk-app-window",
+      "clippy-seeddesk-app-gpu",
+      "py-apps-catalog"
+    ]
+  },
+  "Makefile": {
+    "jobs": [
+      "clippy-app-gpu-canary",
+      "build-app-gpu-canary",
+      "check-app-gpu-canary"
+    ]
+  },
+  "seeddesk-app.toml": {
+    "jobs": [
+      "vm-desktop-services",
+      "py-vm-harness-runtime",
+      "build-app-gpu-canary",
+      "check-app-gpu-canary",
+      "app-catalog"
+    ]
+  },
+  "theme-ratchet.json": {
+    "jobs": [
+      "check-app-gpu-canary"
+    ]
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "main.rs": {
+    "jobs": [
+      "fmt-app-task-manager-recorder",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ]
+  }
+}

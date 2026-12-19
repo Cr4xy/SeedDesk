@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "source": "root/package/network/system-seeddesk-network.service",
+      "path": "usr/lib/systemd/system/seeddesk-network.service",
+      "root": true
+    },
+    {
+      "source": "root/package/network/system-seeddesk-network.socket",
+      "path": "usr/lib/systemd/system/seeddesk-network.socket",
+      "root": true
+    },
+    {
+      "source": "root/package/network/sockets.target.d-60-seeddesk-network.conf",
+      "path": "usr/lib/systemd/system/sockets.target.d/60-seeddesk-network.conf",
+      "root": true
+    }
+  ]
+}

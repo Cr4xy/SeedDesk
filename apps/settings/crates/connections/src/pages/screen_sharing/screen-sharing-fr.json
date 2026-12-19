@@ -1,0 +1,19 @@
+{
+  "title": "Partage d'écran",
+  "explanation": "Certains programmes, comme les serveurs de streaming de jeux, doivent partager votre écran quand personne n'est devant l'ordinateur pour l'approuver. Lorsque cette option est activée, un programme qui demande à être mémorisé propose « Partager et mémoriser » la prochaine fois que vous l'approuvez. Seuls des écrans entiers sont mémorisés, jamais le contrôle de votre ordinateur. Le verrouillage de l'écran arrête toujours tout partage.",
+  "remember-heading": "Mémoriser le partage d'écran",
+  "remember-is-off": "Mémoriser le partage d'écran : désactivé",
+  "remember-is-on": "Mémoriser le partage d'écran : activé",
+  "remember-detail": "Désactiver cette option oublie tous les programmes ci-dessous.",
+  "loading": "Lecture des programmes mémorisés…",
+  "unreadable": "Les programmes mémorisés ne peuvent pas être affichés pour le moment.",
+  "none": "Aucun programme n'est encore mémorisé.",
+  "displays": "Écrans : {displays}",
+  "forget": "Oublier",
+  "refresh": "Actualiser",
+  "unavailable": "Les choix de partage d'écran sont inaccessibles. Actualisez pour réessayer.",
+  "unconfirmed": "Le bureau n'a pas répondu à temps ; on ne sait donc pas si votre dernière modification a été appliquée. Actualisez pour voir ce qui s'applique maintenant.",
+  "invalid-reply": "La réponse du bureau n'a pas pu être lue. Actualisez pour réessayer.",
+  "invalid-selection": "Ce choix ne correspond plus à ce qu'affiche le bureau. Actualisez, puis choisissez de nouveau.",
+  "desktop-problem": "Le bureau a signalé un problème avec le partage d'écran :"
+}

@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=SeedDesk
+Comment=The desktop you develop while you use it
+Exec=/usr/lib/seeddesk/console-login
+DesktopNames=SeedDesk

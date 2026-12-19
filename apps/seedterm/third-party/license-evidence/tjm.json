@@ -1,0 +1,9 @@
+{
+  "sources.json": {
+    "jobs": [
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  }
+}

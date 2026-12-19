@@ -1,0 +1,110 @@
+{
+  "media-access.json": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-workflow",
+      "vm-desktop-camera",
+      "py-root-components"
+    ]
+  },
+  "maintainers.json": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  },
+  "network.json": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  },
+  "unlock.json": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-workflow",
+      "vm-desktop-services",
+      "py-root-components"
+    ]
+  },
+  "pacman.json": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  },
+  "ddc.json": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  },
+  "spawner.json": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-workflow",
+      "py-root-components",
+      "tests-core",
+      "vm-desktop-account-session"
+    ]
+  },
+  "console.json": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-workflow",
+      "py-root-components",
+      "tests-core"
+    ]
+  },
+  "power.json": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  },
+  "kernel.json": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  },
+  "dnf.json": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  },
+  "userns.json": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-workflow",
+      "vm-desktop-services",
+      "py-root-components"
+    ]
+  },
+  "privileged.json": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-workflow",
+      "py-root-components",
+      "tests-core"
+    ]
+  },
+  "printing.json": {
+    "jobs": [
+      "py-root-components"
+    ]
+  },
+  "saved-builds.json": {
+    "jobs": [
+      "py-root-components"
+    ]
+  }
+}

@@ -1,0 +1,92 @@
+{
+  "agent.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-bluetooth",
+      "@app-test-builds-using-seeddesk-app-bluetooth",
+      "@app-tests-of-seeddesk-app-bluetooth",
+      "@app-payloads-using-seeddesk-app-bluetooth",
+      "doctests-seeddesk-app-bluetooth",
+      "@app-checks-exercising-seeddesk-app-bluetooth",
+      "clippy-seeddesk-app-bluetooth"
+    ]
+  },
+  "link.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-bluetooth",
+      "@app-test-builds-using-seeddesk-app-bluetooth",
+      "@app-tests-of-seeddesk-app-bluetooth",
+      "@app-payloads-using-seeddesk-app-bluetooth",
+      "doctests-seeddesk-app-bluetooth",
+      "@app-checks-exercising-seeddesk-app-bluetooth",
+      "clippy-seeddesk-app-bluetooth"
+    ]
+  },
+  "mod.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-bluetooth",
+      "@app-test-builds-using-seeddesk-app-bluetooth",
+      "@app-tests-of-seeddesk-app-bluetooth",
+      "@app-payloads-using-seeddesk-app-bluetooth",
+      "doctests-seeddesk-app-bluetooth",
+      "@app-checks-exercising-seeddesk-app-bluetooth",
+      "clippy-seeddesk-app-bluetooth"
+    ]
+  },
+  "pairing.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-bluetooth",
+      "@app-test-builds-using-seeddesk-app-bluetooth",
+      "@app-tests-of-seeddesk-app-bluetooth",
+      "@app-payloads-using-seeddesk-app-bluetooth",
+      "doctests-seeddesk-app-bluetooth",
+      "@app-checks-exercising-seeddesk-app-bluetooth",
+      "clippy-seeddesk-app-bluetooth"
+    ]
+  },
+  "pairing_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-bluetooth",
+      "@app-tests-of-seeddesk-app-bluetooth",
+      "clippy-seeddesk-app-bluetooth"
+    ],
+    "flake": true
+  },
+  "pair_worker.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-bluetooth",
+      "@app-test-builds-using-seeddesk-app-bluetooth",
+      "@app-tests-of-seeddesk-app-bluetooth",
+      "@app-payloads-using-seeddesk-app-bluetooth",
+      "doctests-seeddesk-app-bluetooth",
+      "@app-checks-exercising-seeddesk-app-bluetooth",
+      "clippy-seeddesk-app-bluetooth"
+    ]
+  },
+  "pair_worker_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-bluetooth",
+      "@app-tests-of-seeddesk-app-bluetooth",
+      "clippy-seeddesk-app-bluetooth"
+    ],
+    "flake": true
+  },
+  "ordinary.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-bluetooth",
+      "@app-test-builds-using-seeddesk-app-bluetooth",
+      "@app-tests-of-seeddesk-app-bluetooth",
+      "@app-payloads-using-seeddesk-app-bluetooth",
+      "doctests-seeddesk-app-bluetooth",
+      "@app-checks-exercising-seeddesk-app-bluetooth",
+      "clippy-seeddesk-app-bluetooth"
+    ]
+  },
+  "ordinary_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-bluetooth",
+      "@app-tests-of-seeddesk-app-bluetooth",
+      "clippy-seeddesk-app-bluetooth"
+    ],
+    "flake": true
+  }
+}

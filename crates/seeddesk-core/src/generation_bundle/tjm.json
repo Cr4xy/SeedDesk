@@ -1,0 +1,20 @@
+{
+  "lifetime.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-core",
+      "tests-core",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager"
+    ]
+  }
+}

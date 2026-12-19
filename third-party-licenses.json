@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "files": {
+    "crates/seeddesk-mutator-backend/src/fixtures/notepad-close-experiment.json": "MIT",
+    "crates/seeddesk-mutator/tests/fixtures/input-method-display.md": "MIT",
+    "crates/seeddesk-text/data/emoji/emoji.tsv": "Unicode-3.0",
+    "crates/seeddesk-appearance/data/soft-click.wav": "MIT",
+    "crates/seeddesk-text/fonts/Cabin.ttf": "OFL-1.1",
+    "crates/seeddesk-text/fonts/DejaVuSans.ttf": "Bitstream-Vera AND LicenseRef-Arev-Fonts",
+    "crates/seeddesk-text/fonts/DejaVuSansMono-Bold.ttf": "Bitstream-Vera AND LicenseRef-Arev-Fonts",
+    "crates/seeddesk-text/fonts/DejaVuSansMono.ttf": "Bitstream-Vera AND LicenseRef-Arev-Fonts",
+    "crates/seeddesk-text/fonts/DejaVuSerif.ttf": "Bitstream-Vera AND LicenseRef-Arev-Fonts",
+    "crates/seeddesk-text/fonts/JetBrainsMono.ttf": "OFL-1.1",
+    "crates/seeddesk-text/fonts/NotoColorEmoji-COLRv1.ttf": "OFL-1.1",
+    "crates/seeddesk-text/fonts/NotoSansCJKsc-Regular.otf": "OFL-1.1",
+    "crates/seeddesk-text/fonts/NotoSansDevanagari.ttf": "OFL-1.1",
+    "crates/seeddesk-text/fonts/NotoSansMath-Regular.ttf": "OFL-1.1",
+    "crates/seeddesk-text/fonts/Orbitron.ttf": "OFL-1.1",
+    "crates/seeddesk-text/fonts/SpaceGrotesk-Regular.ttf": "OFL-1.1",
+    "sdscheduler/third-party/nlohmann/json.hpp": "MIT AND BSD-3-Clause AND Apache-2.0"
+  }
+}

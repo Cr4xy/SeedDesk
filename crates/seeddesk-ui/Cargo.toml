@@ -1,0 +1,39 @@
+[package]
+name = "seeddesk-ui"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[dependencies]
+# Unconditional exact reexports preserve the existing API in every configuration.
+seeddesk-appearance = { path = "../seeddesk-appearance" }
+seeddesk-accessibility = { path = "../seeddesk-accessibility" }
+seeddesk-interaction = { path = "../seeddesk-interaction" }
+# The desktop-portal file filters (`file_chooser`), which apps reach without
+# any of this crate's drawing and text.
+seeddesk-service-wire = { path = "../seeddesk-service-wire" }
+seeddesk-text = { path = "../seeddesk-text" }
+# The app-call and inventory contracts the core shares.
+seeddesk-ui-contract = { path = "../seeddesk-ui-contract" }
+# The existing Notepad rendezvous transfers captured descriptor ownership.
+seeddesk-wait = { path = "../seeddesk-wait" }
+# Surface and service request documents keep their existing encoding.
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.157"
+
+[dev-dependencies]
+# Network preference fixtures publish complete documents before reading them back.
+seeddesk-atomic-file = { path = "../seeddesk-atomic-file" }
+
+[[bin]]
+name = "seeddesk-theme-check"
+path = "src/bin/seeddesk-theme-check.rs"
+test = false
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"

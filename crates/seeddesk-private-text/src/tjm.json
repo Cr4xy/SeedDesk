@@ -1,0 +1,35 @@
+{
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-private-text",
+      "build-rust-private-text",
+      "clippy-seeddesk-private-text",
+      "tests-private-text",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-renderer",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-core",
+      "tests-core",
+      "@app-payloads-using-seeddesk-app-ui",
+      "@app-test-builds-using-seeddesk-app-ui",
+      "@app-checks-exercising-seeddesk-app-ui",
+      "@app-tests-of-seeddesk-app-ui",
+      "@app-tests-of-seeddesk-app-commons",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-private-text",
+      "build-runtime-renderer",
+      "build-rust-private-text",
+      "clippy-seeddesk-private-text",
+      "tests-private-text"
+    ],
+    "flake": true
+  }
+}

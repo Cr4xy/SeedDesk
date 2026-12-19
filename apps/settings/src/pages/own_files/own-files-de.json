@@ -1,0 +1,18 @@
+{
+  "title": "Zugriff auf SeedDesks Dateien",
+  "explanation": "SeedDesk fragt, bevor eine App in der Sandbox oder ein Flatpak einen Ordner oder eine Datei erhält, die zu SeedDesks eigenen Ordnern gehören oder diese enthalten. Antworten, die mit „Immer erlauben“ gemerkt wurden, erscheinen hier. Das Vergessen wirkt beim nächsten Öffnen dieses Orts; bereits erteilter Zugriff bleibt bestehen, bis die App geschlossen wird oder die Ordnerfreigabe endet.",
+  "loading": "Gemerkte Antworten werden gelesen…",
+  "unreadable": "Gemerkte Antworten können gerade nicht angezeigt werden.",
+  "none": "Derzeit ist keine App dauerhaft erlaubt.",
+  "access-write": "kann Dateien ändern",
+  "access-read": "kann Dateien lesen",
+  "forget": "Vergessen",
+  "refresh": "Aktualisieren",
+  "unavailable": "Die gemerkten Antworten sind nicht erreichbar. Drücken Sie auf Aktualisieren, um es erneut zu versuchen.",
+  "unconfirmed": "Der Desktop hat nicht rechtzeitig geantwortet, daher ist unbekannt, ob Ihre letzte Änderung gespeichert wurde. Drücken Sie auf Aktualisieren, um den aktuellen Stand zu sehen.",
+  "invalid-reply": "Die Antwort des Desktops konnte nicht gelesen werden. Drücken Sie auf Aktualisieren, um es erneut zu versuchen.",
+  "invalid-selection": "Dieser Eintrag passt nicht mehr zur Liste des Desktops. Drücken Sie auf Aktualisieren und versuchen Sie es erneut.",
+  "desktop-mismatch": "Einstellungen und dieser Desktop sind sich beim Zugriff auf SeedDesks Dateien nicht einig. Starten Sie SeedDesk neu oder öffnen Sie Einstellungen erneut und versuchen Sie es dann noch einmal.",
+  "desktop-invalid-entry": "Der Desktop hat diesen Eintrag abgewiesen. Drücken Sie auf Aktualisieren und versuchen Sie es erneut.",
+  "desktop-refused": "Der Desktop hat diese Anfrage abgewiesen. Drücken Sie auf Aktualisieren, um es erneut zu versuchen."
+}

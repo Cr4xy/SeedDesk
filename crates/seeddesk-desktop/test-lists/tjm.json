@@ -1,0 +1,43 @@
+{
+  "features.toml": {
+    "jobs": [
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features"
+    ]
+  },
+  "normal.toml": {
+    "jobs": [
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-private-bus",
+      "tests-desktop-test-protocol-compatibility",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "tests-desktop-lib-seeddesk-portal-service",
+      "tests-desktop-lib-seeddesk-shell-paint",
+      "tests-desktop-lib-seeddesk-shell-workspace",
+      "tests-desktop-lib-seeddesk-window-policy",
+      "tests-desktop-lib-seeddesk-shell-status",
+      "tests-desktop-lib-seeddesk-session-policy",
+      "tests-desktop-lib-seeddesk-shell-accessibility",
+      "tests-desktop-lib-seeddesk-shell-notifications",
+      "tests-desktop-lib-seeddesk-shell-capture",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "tests-desktop-lib-seeddesk-desktop-applications",
+      "tests-desktop-lib-seeddesk-portal-policy",
+      "tests-desktop-lib-seeddesk-desktop-input",
+      "tests-desktop-lib-seeddesk-portal-contract"
+    ]
+  },
+  "exemptions.toml": {
+    "jobs": [
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features"
+    ]
+  }
+}

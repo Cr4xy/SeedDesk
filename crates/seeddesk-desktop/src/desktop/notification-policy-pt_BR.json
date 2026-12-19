@@ -1,0 +1,9 @@
+{
+  "read": "As escolhas de notificação valem para esta sessão. Não foi possível ler as configurações salvas. Tente lê-las novamente antes de salvar.",
+  "save": "As escolhas de notificação valem para esta sessão, mas não foi possível salvá-las. Tente salvar novamente.",
+  "capacity": "Não há espaço para salvar esta escolha de notificação. Redefina primeiro uma escolha que não esteja em uso.",
+  "invalid-request": "As Configurações enviaram uma solicitação de notificação inválida. Feche e abra as Configurações novamente.",
+  "edits-blocked": "Responda à pergunta aberta da área de trabalho ou desbloqueie a área de trabalho antes de alterar as escolhas de notificação.",
+  "missing-source": "Essa origem de notificações não está disponível. Atualize a lista e escolha-a novamente.",
+  "settings-only": "Somente as Configurações podem ler ou alterar as escolhas de notificação."
+}

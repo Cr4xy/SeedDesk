@@ -1,0 +1,51 @@
+[package]
+name = "seeddesk-shell-notifications"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[features]
+default = []
+# Export explicit fixtures without globally selecting a fake implementation.
+test-support = []
+
+[dependencies]
+# Preserve existing fresh instance/request/file identities.
+uuid = { version = "1.17", features = ["v4"] }
+# Shared desktop protocol, session locations and authenticated transport.
+seeddesk-core = { path = "../seeddesk-core" }
+# Preserve existing serialized domain records.
+serde = { version = "1.0", features = ["derive", "rc"] }
+# Preserve bounded JSON messages and reload records.
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
+# Existing structured error propagation and context.
+anyhow = "1.0"
+# Owned cancellable transport waits and reader lifetimes.
+# Atomic service-file publication.
+seeddesk-atomic-file = { path = "../seeddesk-atomic-file" }
+# Existing Unix peer, descriptor and service primitives.
+libc = "0.2"
+# Owned service test and staging directories.
+tempfile = "3.20"
+# Shared notification content and helper wire remain below admission.
+seeddesk-portal-contract = { path = "../seeddesk-portal-contract" }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+
+[dev-dependencies]
+# Deterministic service peer fixtures and manual behavior time.
+seeddesk-test-seal = { path = "../seeddesk-test-seal" }
+seeddesk-core = { path = "../seeddesk-core", features = ["harness-clock", "lock-contention"] }
+
+[package.metadata.seeddesk]
+# Structural checks follow this role rather than a package-name prefix.
+desktop-role = "domain"

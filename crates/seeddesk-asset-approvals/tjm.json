@@ -1,0 +1,31 @@
+{
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-seeddesk-asset-approvals",
+      "clippy-seeddesk-asset-approvals",
+      "build-rust-asset-approvals",
+      "tests-asset-approvals",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "@app-test-builds-using-seeddesk-asset-repositories",
+      "clippy-seeddesk-asset-repositories",
+      "clippy-seeddesk-mutator",
+      "tests-root-lib-seeddesk-asset-repositories",
+      "tests-root-nd-lib-seeddesk-asset-repositories",
+      "tests-mutator-others",
+      "@app-payloads-using-seeddesk-asset-repositories",
+      "@app-checks-exercising-seeddesk-asset-repositories",
+      "py-test-job-coverage",
+      "@app-lockfiles-using-seeddesk-asset-repositories",
+      "osv-root",
+      "build-runtime-root",
+      "clippy-seeddesk",
+      "tests-root-lib-seeddesk",
+      "tests-root-headless-session"
+    ]
+  }
+}

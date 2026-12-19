@@ -1,0 +1,17 @@
+{
+  "log_shim.c": {
+    "jobs": [
+      "py-apps-catalog"
+    ]
+  },
+  "mod.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "py-gate-records",
+      "py-apps-catalog"
+    ]
+  }
+}

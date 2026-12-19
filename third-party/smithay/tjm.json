@@ -1,0 +1,49 @@
+{
+  "Cargo.toml": {
+    "jobs": [
+      "build-runtime-root",
+      "build-rust-root-all-features",
+      "py-apps-catalog",
+      "osv-root",
+      "tests-smithay-robustness"
+    ]
+  },
+  "LICENSE.txt": {
+    "jobs": [
+      "py-apps-catalog"
+    ]
+  },
+  "README.md": {
+    "jobs": [
+      "py-apps-catalog"
+    ]
+  },
+  "build.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-rust-root-all-features",
+      "py-apps-catalog",
+      "py-gate-records"
+    ]
+  },
+  "test_gbm_bo_create_with_modifiers2.c": {
+    "jobs": [
+      "build-runtime-root",
+      "build-rust-root-all-features",
+      "py-apps-catalog"
+    ]
+  },
+  "test_gbm_bo_get_fd_for_plane.c": {
+    "jobs": [
+      "build-runtime-root",
+      "build-rust-root-all-features",
+      "py-apps-catalog"
+    ]
+  },
+  "upstream-base.json": {
+    "jobs": [
+      "py-apps-catalog",
+      "py-dependency-updates"
+    ]
+  }
+}

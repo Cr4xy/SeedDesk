@@ -1,0 +1,41 @@
+{
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-gpu",
+      "build-runtime-root",
+      "build-runtime-renderer",
+      "build-runtime-mutator",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "@app-test-builds-using-seeddesk-gpu",
+      "clippy-seeddesk-gpu",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-gpu",
+      "tests-root-nd-lib-seeddesk-gpu",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render",
+      "@app-payloads-using-seeddesk-gpu",
+      "py-gate-records",
+      "@app-checks-exercising-seeddesk-gpu",
+      "build-calculator-footage"
+    ]
+  },
+  "rank.wgsl": {
+    "jobs": [
+      "build-runtime-root",
+      "build-runtime-mutator",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "@app-test-builds-using-seeddesk-gpu",
+      "tests-root-lib-seeddesk-gpu",
+      "tests-root-nd-lib-seeddesk-gpu",
+      "@app-payloads-using-seeddesk-gpu",
+      "@app-checks-exercising-seeddesk-gpu",
+      "build-calculator-footage"
+    ]
+  }
+}

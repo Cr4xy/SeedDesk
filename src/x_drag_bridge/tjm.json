@@ -1,0 +1,11 @@
+{
+  "input_method.rs": {
+    "jobs": ["fmt-seeddesk", "clippy-seeddesk", "build-runtime-root", "build-rust-root-all-features", "tests-root-lib-seeddesk", "tests-root-headless-session"]
+  },
+  "origin.rs": {
+    "jobs": ["fmt-seeddesk", "clippy-seeddesk", "build-runtime-root", "build-rust-root-all-features", "tests-root-headless-session"]
+  },
+  "xim.rs": {
+    "jobs": ["fmt-seeddesk", "clippy-seeddesk", "build-runtime-root", "build-rust-root-all-features", "tests-root-lib-seeddesk", "tests-root-headless-session"]
+  }
+}

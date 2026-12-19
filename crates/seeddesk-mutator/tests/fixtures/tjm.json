@@ -1,0 +1,10 @@
+{
+  "input-method-display.md": {
+    "jobs": [
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "tests-mutator-ui",
+      "py-apps-catalog"
+    ]
+  }
+}

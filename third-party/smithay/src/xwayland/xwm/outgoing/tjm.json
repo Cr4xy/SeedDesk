@@ -1,0 +1,10 @@
+{
+  "tests.rs": {
+    "jobs": [
+      "build-rust-root-all-features",
+      "tests-smithay-robustness",
+      "py-apps-catalog"
+    ],
+    "flake": true
+  }
+}

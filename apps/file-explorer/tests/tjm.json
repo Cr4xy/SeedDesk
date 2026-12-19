@@ -1,0 +1,11 @@
+{
+  "agent_view.rs": {
+    "jobs": [
+      "fmt-app-file-explorer",
+      "build-rust-app-file-explorer",
+      "clippy-app-file-explorer",
+      "tests-app-file-explorer-agent-view"
+    ],
+    "flake": true
+  }
+}

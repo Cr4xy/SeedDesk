@@ -1,0 +1,69 @@
+{
+  "cases": [
+    {
+      "id": "paint.frame",
+      "package": "app:paint",
+      "test": "performance::redraw_the_picture_and_its_chrome",
+      "component": "app:paint",
+      "units": "buffer pixels in the window",
+      "description": "Paint the picture being edited and the wall of buttons around it",
+      "sources": [
+        "src/view.rs",
+        "src/pictures.rs"
+      ],
+      "shared_sources": {
+        "seeddesk-app-drawing": [
+          "src/canvas.rs"
+        ]
+      },
+      "tags": [
+        "raster",
+        "paint",
+        "picture",
+        "sampling",
+        "zoom",
+        "budget"
+      ]
+    },
+    {
+      "id": "paint.buttons",
+      "package": "app:paint",
+      "test": "performance::fill_the_wall_of_buttons",
+      "component": "app:paint",
+      "units": "buffer pixels of buttons",
+      "description": "Fill this window's wall of rounded buttons",
+      "sources": [
+        "src/pictures.rs"
+      ],
+      "shared_sources": {
+        "seeddesk-app-drawing": [
+          "src/canvas.rs"
+        ]
+      },
+      "tags": [
+        "raster",
+        "rounded",
+        "paint",
+        "controls",
+        "anti-aliasing"
+      ]
+    },
+    {
+      "id": "paint.flood",
+      "package": "app:paint",
+      "test": "performance::fill_a_large_connected_region",
+      "component": "app:paint",
+      "units": "connected picture pixels",
+      "description": "Measure the 4000 by 4000 connected fill and its no-op path",
+      "sources": [
+        "src/image.rs"
+      ],
+      "tags": [
+        "paint",
+        "flood",
+        "scanline",
+        "region"
+      ]
+    }
+  ]
+}

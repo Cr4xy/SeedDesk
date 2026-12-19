@@ -1,0 +1,45 @@
+{
+  "approval.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend",
+      "theme-ratchet"
+    ]
+  },
+  "asset_repository.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend",
+      "theme-ratchet"
+    ]
+  },
+  "dialog.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend",
+      "theme-ratchet"
+    ]
+  },
+  "fixtures.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  }
+}

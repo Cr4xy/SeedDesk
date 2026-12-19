@@ -1,0 +1,126 @@
+{
+  "cli_contracts.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-bin-seeddeskctl",
+      "tests-root-nd-bin-seeddeskctl"
+    ],
+    "flake": true
+  },
+  "generation_activation.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-bin-seeddeskctl",
+      "tests-root-nd-bin-seeddeskctl"
+    ],
+    "flake": true
+  },
+  "generation_bundle.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-bin-seeddeskctl",
+      "tests-root-nd-bin-seeddeskctl"
+    ],
+    "flake": true
+  },
+  "generation_canonical.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-bin-seeddeskctl",
+      "tests-root-nd-bin-seeddeskctl"
+    ],
+    "flake": true
+  },
+  "generation_protocol.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-bin-seeddeskctl",
+      "tests-root-nd-bin-seeddeskctl"
+    ],
+    "flake": true
+  },
+  "generation_publication.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-bin-seeddeskctl",
+      "tests-root-nd-bin-seeddeskctl"
+    ],
+    "flake": true
+  },
+  "preflight.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-bin-seeddeskctl",
+      "tests-root-nd-bin-seeddeskctl"
+    ],
+    "flake": true
+  },
+  "security_artifacts.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-bin-seeddeskctl",
+      "tests-root-nd-bin-seeddeskctl"
+    ],
+    "flake": true
+  },
+  "session.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-bin-seeddeskctl",
+      "tests-root-nd-bin-seeddeskctl"
+    ],
+    "flake": true
+  },
+  "session_retirement.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-bin-seeddeskctl",
+      "tests-root-nd-bin-seeddeskctl",
+      "vm-desktop-reload",
+      "vm-desktop-autostart",
+      "vm-full-session-chain"
+    ],
+    "flake": true
+  },
+  "support.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-bin-seeddeskctl",
+      "tests-root-nd-bin-seeddeskctl"
+    ],
+    "flake": true
+  }
+}

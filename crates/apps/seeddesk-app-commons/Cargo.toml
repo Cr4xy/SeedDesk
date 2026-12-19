@@ -1,0 +1,38 @@
+[package]
+name = "seeddesk-app-commons"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+[workspace]
+
+# This workspace builds SeedDesk's own copy of the toolkit, as every app graph
+# reaching the shared window shell does (scripts/app_api.py, the root
+# `[patch.crates-io]`): the shell builds on SeedDesk's change to its windows.
+[patch.crates-io]
+smithay-client-toolkit = { path = "../../../third-party/smithay-client-toolkit" }
+
+[features]
+account = ["seeddesk-app-toolkit/account"]
+test-support = ["seeddesk-app-toolkit/test-support", "seeddesk-app-network?/test-support"]
+http = ["dep:seeddesk-app-network", "seeddesk-app-network/http"]
+sign-in = ["http", "seeddesk-app-network/sign-in"]
+# Builds for the scripted footage recorder only, never production
+# (`seeddesk_app_toolkit::footage`).
+footage = ["seeddesk-app-toolkit/footage"]
+
+[dependencies]
+seeddesk-app-toolkit = { path = "../seeddesk-app-toolkit" }
+seeddesk-app-network = { path = "../seeddesk-app-network", optional = true }
+
+# The compatibility tests run in this crate's own locked workspace with every
+# feature: no SeedDesk app builds on the facade any more, so no app graph
+# would run them.
+[dev-dependencies]
+seeddesk-app-toolkit = { path = "../seeddesk-app-toolkit", features = ["test-support"] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+[lints.clippy]
+all = { level = "deny", priority = -1 }

@@ -1,0 +1,43 @@
+{
+  "http.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-network",
+      "@app-test-builds-using-seeddesk-app-network",
+      "@app-tests-of-seeddesk-app-network",
+      "@app-payloads-using-seeddesk-app-network",
+      "@app-checks-exercising-seeddesk-app-network",
+      "clippy-seeddesk-app-network"
+    ]
+  },
+  "sign_in.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-network",
+      "@app-test-builds-using-seeddesk-app-network",
+      "@app-tests-of-seeddesk-app-network",
+      "@app-payloads-using-seeddesk-app-network",
+      "@app-checks-exercising-seeddesk-app-network",
+      "clippy-seeddesk-app-network"
+    ]
+  },
+  "web_picture.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-network",
+      "@app-test-builds-using-seeddesk-app-network",
+      "@app-tests-of-seeddesk-app-network",
+      "@app-payloads-using-seeddesk-app-network",
+      "@app-checks-exercising-seeddesk-app-network",
+      "clippy-seeddesk-app-network"
+    ]
+  },
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-network",
+      "@app-test-builds-using-seeddesk-app-network",
+      "@app-tests-of-seeddesk-app-network",
+      "@app-payloads-using-seeddesk-app-network",
+      "@app-checks-exercising-seeddesk-app-network",
+      "doctests-seeddesk-app-network",
+      "clippy-seeddesk-app-network"
+    ]
+  }
+}

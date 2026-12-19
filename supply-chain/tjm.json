@@ -1,0 +1,13 @@
+{
+  "audits.toml": {
+    "jobs": [
+      "@app-advisories",
+      "osv-root",
+      "osv-shared-seeddesk-app-commons",
+      "osv-shared-seeddesk-app-network",
+      "osv-shared-seeddesk-app-ui",
+      "py-dependency-security",
+      "osv-shared-seeddesk-app-toolkit"
+    ]
+  }
+}

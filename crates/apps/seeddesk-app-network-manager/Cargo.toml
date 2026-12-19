@@ -1,0 +1,31 @@
+[package]
+name = "seeddesk-app-network-manager"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+[workspace]
+[features]
+test-support = ["seeddesk-app-services/test-support"]
+[dependencies]
+# Native certificate/VPN files are opened with checked identity and nonblocking flags.
+rustix = { version="=1.1.6", features=["fs"] }
+# Existing identity-safe file custody and atomic profile/cache publication.
+seeddesk-atomic-file = { path="../../seeddesk-atomic-file" }
+# One canonical BlueZ radio observation/control implementation.
+seeddesk-app-bluetooth = { path = "../seeddesk-app-bluetooth" }
+# Existing bounded D-Bus, keyring, resource opening and worker custody:
+# headless service clients, no window or toolkit crate.
+seeddesk-app-services = { path = "../seeddesk-app-services" }
+# The caller-owned completion channel (`wake_channel`).
+seeddesk-app-storage = { path = "../seeddesk-app-storage" }
+# Unrendered service messages; Settings owns translation.
+seeddesk-locale = { path = "../../seeddesk-locale" }
+[dev-dependencies]
+# Disposable bus and scratch fixtures, without a page dependency.
+seeddesk-app-services = { path = "../seeddesk-app-services", features = ["test-support"] }
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+[lints.clippy]
+all = { level = "deny", priority = -1 }

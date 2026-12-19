@@ -1,0 +1,7 @@
+{
+  "org.seeddesk.root-state-activate-v1.policy": {
+    "jobs": [
+      "py-root-components"
+    ]
+  }
+}

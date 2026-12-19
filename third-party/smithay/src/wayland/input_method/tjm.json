@@ -1,0 +1,48 @@
+{
+  "input_method_handle.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-rust-root-all-features",
+      "py-apps-catalog",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "tests-smithay-robustness"
+    ]
+  },
+  "input_method_keyboard_grab.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-rust-root-all-features",
+      "py-apps-catalog",
+      "py-gate-records",
+      "tests-root-headless-session"
+    ]
+  },
+  "input_method_popup_surface.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-rust-root-all-features",
+      "py-apps-catalog",
+      "py-gate-records"
+    ]
+  },
+  "mod.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-rust-root-all-features",
+      "py-apps-catalog",
+      "py-gate-records",
+      "tests-smithay-robustness"
+    ]
+  },
+  "local.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-rust-root-all-features",
+      "py-apps-catalog",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "tests-smithay-robustness"
+    ]
+  }
+}

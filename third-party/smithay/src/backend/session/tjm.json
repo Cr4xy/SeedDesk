@@ -1,0 +1,25 @@
+{
+  "libseat.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-rust-root-all-features",
+      "py-apps-catalog",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "vm-full-fault-lifecycle",
+      "tests-root-lib-seeddesk",
+      "vm-desktop-application-shortcuts",
+      "tests-smithay-robustness"
+    ]
+  },
+  "mod.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-rust-root-all-features",
+      "py-apps-catalog",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "vm-full-fault-lifecycle"
+    ]
+  }
+}

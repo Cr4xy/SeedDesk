@@ -1,0 +1,274 @@
+# Exact helper and opt-in exemptions follow their owning implementation.
+
+[[exception]]
+kind = "lib"
+name = "seeddesk_portal_service"
+test = "appearance_import::tests::decoder_child"
+reason = "Parent appearance-import tests start the decoder with SEEDDESK_IMAGE_TEST_SOURCE and its scratch directory; standalone execution returns without assertions."
+configurations = ["no-default-features", "all-features"]
+
+[[exception]]
+kind = "bin"
+name = "seeddesk-desktop"
+test = "desktop::tests::cursor_gallery"
+reason = "Ignored cursor gallery prints pictures for a person to inspect; invoke explicitly with --ignored cursor_gallery."
+configurations = ["no-default-features", "all-features"]
+
+[[exception]]
+kind = "bin"
+name = "seeddesk-desktop"
+test = "desktop::tests::performance_background_prepare"
+reason = "Ignored performance workload registered in the opt-in performance harness; run through make perf or scripts/performance.py."
+configurations = ["no-default-features", "all-features"]
+
+[[exception]]
+kind = "bin"
+name = "seeddesk-desktop"
+test = "desktop::tests::performance_background_roundtrip"
+reason = "Ignored performance workload registered in the opt-in performance harness; run through make perf or scripts/performance.py."
+configurations = ["no-default-features", "all-features"]
+
+[[exception]]
+kind = "bin"
+name = "seeddesk-desktop"
+test = "desktop::tests::performance_frame_coalescing"
+reason = "Ignored performance workload registered in the opt-in performance harness; run through make perf or scripts/performance.py."
+configurations = ["no-default-features", "all-features"]
+
+[[exception]]
+kind = "bin"
+name = "seeddesk-desktop"
+test = "desktop::tests::performance_key_request"
+reason = "Ignored keyboard round-trip performance workload; run explicitly by exact name with --ignored."
+configurations = ["no-default-features", "all-features"]
+
+[[exception]]
+kind = "bin"
+name = "seeddesk-desktop"
+test = "desktop::tests::performance_window_move_request"
+reason = "Ignored performance workload registered in the opt-in performance harness; run through make perf or scripts/performance.py."
+configurations = ["no-default-features", "all-features"]
+
+[[exception]]
+kind = "bin"
+name = "seeddesk-desktop"
+test = "desktop::tests::performance_reader_describe"
+reason = "Ignored performance workload registered in the opt-in performance harness; run through make perf or scripts/performance.py."
+configurations = ["no-default-features", "all-features"]
+
+[[exception]]
+kind = "bin"
+name = "seeddesk-desktop"
+test = "desktop::tests::performance_menu_compose"
+reason = "Ignored performance workload registered in the opt-in performance harness; run through make perf or scripts/performance.py."
+configurations = ["no-default-features", "all-features"]
+
+[[exception]]
+kind = "bin"
+name = "seeddesk-desktop"
+test = "desktop::tests::performance_menu_hover_4k"
+reason = "Ignored performance workload registered in the opt-in performance harness; run through make perf or scripts/performance.py."
+configurations = ["no-default-features", "all-features"]
+
+[[exception]]
+kind = "bin"
+name = "seeddesk-desktop"
+test = "desktop::tests::performance_menu_hover_hd"
+reason = "Ignored performance workload registered in the opt-in performance harness; run through make perf or scripts/performance.py."
+configurations = ["no-default-features", "all-features"]
+
+[[exception]]
+kind = "bin"
+name = "seeddesk-desktop"
+test = "desktop::tests::performance_menu_scroll_4k"
+reason = "Ignored performance workload registered in the opt-in performance harness; run through make perf or scripts/performance.py."
+configurations = ["no-default-features", "all-features"]
+
+[[exception]]
+kind = "bin"
+name = "seeddesk-desktop"
+test = "desktop::tests::performance_menu_scroll_hd"
+reason = "Ignored performance workload registered in the opt-in performance harness; run through make perf or scripts/performance.py."
+configurations = ["no-default-features", "all-features"]
+
+[[exception]]
+kind = "bin"
+name = "seeddesk-desktop"
+test = "desktop::tests::performance_shell_refresh"
+reason = "Ignored performance workload registered in the opt-in performance harness; run through make perf or scripts/performance.py."
+configurations = ["no-default-features", "all-features"]
+
+[[exception]]
+kind = "bin"
+name = "seeddesk-desktop"
+test = "desktop::tests::performance_state_migration"
+reason = "Ignored performance workload registered in the opt-in performance harness; run through make perf or scripts/performance.py."
+configurations = ["no-default-features", "all-features"]
+
+[[exception]]
+kind = "bin"
+name = "seeddesk-desktop"
+test = "desktop::tests::performance_text_edit"
+reason = "Ignored performance workload registered in the opt-in performance harness; run through make perf or scripts/performance.py."
+configurations = ["no-default-features", "all-features"]
+
+[[exception]]
+kind = "bin"
+name = "seeddesk-desktop"
+test = "desktop::tests::performance_text_wrap"
+reason = "Ignored performance workload registered in the opt-in performance harness; run through make perf or scripts/performance.py."
+configurations = ["no-default-features", "all-features"]
+
+[[exception]]
+kind = "bin"
+name = "seeddesk-desktop"
+test = "desktop::tests::performance_viewport_rebuild"
+reason = "Ignored performance workload registered in the opt-in performance harness; run through make perf or scripts/performance.py."
+configurations = ["no-default-features", "all-features"]
+
+[[exception]]
+kind = "bin"
+name = "seeddesk-desktop"
+test = "desktop::tests::performance_viewport_seek"
+reason = "Ignored performance workload registered in the opt-in performance harness; run through make perf or scripts/performance.py."
+configurations = ["no-default-features", "all-features"]
+
+[[exception]]
+kind = "bin"
+name = "seeddesk-desktop"
+test = "desktop::tests::performance_warnings_scroll_4k"
+reason = "Ignored performance workload registered in the opt-in performance harness; run through make perf or scripts/performance.py."
+configurations = ["no-default-features", "all-features"]
+
+[[exception]]
+kind = "bin"
+name = "seeddesk-desktop"
+test = "desktop::tests::performance_warnings_scroll_hd"
+reason = "Ignored performance workload registered in the opt-in performance harness; run through make perf or scripts/performance.py."
+configurations = ["no-default-features", "all-features"]
+
+[[exception]]
+kind = "lib"
+name = "seeddesk_portal_service"
+test = "portal_media::tests::producer_child"
+reason = "Parent portal-media tests start the producer with its private fixture arguments; standalone execution returns without assertions."
+configurations = ["no-default-features", "all-features"]
+
+[[exception]]
+kind = "lib"
+name = "seeddesk_private_bus"
+test = "autostart_launch::component_tests::launch_helper"
+reason = "Parent autostart component tests launch this ignored subprocess entry with their owned fixture."
+configurations = ["no-default-features", "all-features"]
+
+[[exception]]
+kind = "lib"
+name = "seeddesk_storage_services"
+test = "network_locations::harness::owned_helper_process"
+reason = "Parent network-location tests start the protocol peer with HELPER_ENV and own its subreaper and fixture."
+configurations = ["no-default-features", "all-features"]
+
+[[exception]]
+kind = "lib"
+name = "seeddesk_private_bus"
+test = "app_sandbox_bus::tests::network_rules_helper"
+reason = "Parent sandbox network tests start this ignored entry inside their sandbox's namespaces as its rules helper."
+configurations = ["no-default-features", "all-features"]
+
+[[exception]]
+kind = "lib"
+name = "seeddesk_private_bus"
+test = "app_sandbox_bus::tests::network_rules_helper_beside_a_test_link"
+reason = "Parent sandbox network tests start this ignored entry inside their sandbox's namespaces as its rules helper, which also gives the sandbox a dummy link."
+configurations = ["no-default-features", "all-features"]
+
+[[exception]]
+kind = "lib"
+name = "seeddesk_private_bus"
+test = "app_sandbox_bus::tests::network_probes"
+reason = "Parent sandbox network tests start this ignored entry as their sandbox's program, to probe what the sandbox's network refuses."
+configurations = ["no-default-features", "all-features"]
+
+[[exception]]
+kind = "lib"
+name = "seeddesk_private_bus"
+test = "session_bus_lifetime_tests::lifetime_helper"
+reason = "Parent lifetime tests launch this ignored entry inside their owned namespace."
+configurations = ["no-default-features", "all-features"]
+
+[[exception]]
+kind = "lib"
+name = "seeddesk_storage_services"
+test = "sshfs_helper::tests::isolated_supervisor_child"
+reason = "Parent SSHFS tests supply the supervisor marker and inherited descriptor; standalone execution returns without assertions."
+configurations = ["no-default-features", "all-features"]
+
+[[exception]]
+kind = "lib"
+name = "seeddesk_private_bus"
+test = "tests::protected_bus_client_helper"
+reason = "Parent session-bus tests launch this ignored protected D-Bus client with their fixture."
+configurations = ["no-default-features", "all-features"]
+
+[[exception]]
+kind = "lib"
+name = "seeddesk_private_bus"
+test = "tests::session_bus_lifetime_helper"
+reason = "Parent session-bus tests launch this ignored bounded lifetime child with their fixture."
+configurations = ["no-default-features", "all-features"]
+
+[[exception]]
+kind = "bin"
+name = "seeddesk-desktop"
+test = "desktop::tests::performance_menu_transition"
+reason = "Ignored performance workload registered in the opt-in performance harness; run through make perf or scripts/performance.py."
+configurations = ["no-default-features", "all-features"]
+
+[[exception]]
+kind = "bin"
+name = "seeddesk-desktop"
+test = "desktop::tests::performance_window_transition"
+reason = "Ignored performance workload registered in the opt-in performance harness; run through make perf or scripts/performance.py."
+configurations = ["no-default-features", "all-features"]
+
+[[exception]]
+kind = "bin"
+name = "seeddesk-desktop"
+test = "desktop::tests::performance_window_drag"
+reason = "Ignored performance workload registered in the opt-in performance harness; run through make perf or scripts/performance.py."
+configurations = ["no-default-features", "all-features"]
+
+[[exception]]
+kind = "bin"
+name = "seeddesk-desktop"
+test = "desktop::tests::themed_shell::export_themed_shell_scenes"
+reason = "Ignored composed-shell workload exported for the opt-in shell.themed-scenes renderer scenario."
+configurations = ["no-default-features", "all-features"]
+
+[[exception]]
+kind = "lib"
+name = "seeddesk_private_bus"
+test = "dbus_activation_payload_tests::activation_helper"
+reason = "Parent payload component tests launch this ignored entry with an owned daemon, control peer and exact activation input."
+configurations = ["no-default-features", "all-features"]
+
+[[exception]]
+kind = "bin"
+name = "seeddesk-desktop"
+test = "desktop::tests::performance_theme_sound_synthesis"
+reason = "Ignored event-synthesis workload registered in the opt-in performance harness."
+configurations = ["no-default-features", "all-features"]
+
+[[exception]]
+kind = "bin"
+name = "seeddesk-desktop"
+test = "desktop::tests::performance_theme_ambient_generation"
+reason = "Ignored background-bed workload registered in the opt-in performance harness."
+configurations = ["no-default-features", "all-features"]
+
+[[exception]]
+kind = "bin"
+name = "seeddesk-desktop"
+test = "appearance_import::tests::decoder_child"
+reason = "Parent appearance-import tests start the decoder with SEEDDESK_IMAGE_TEST_SOURCE and its scratch directory; standalone execution returns without assertions."
+configurations = ["no-default-features", "all-features"]

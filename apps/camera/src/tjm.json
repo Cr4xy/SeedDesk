@@ -1,0 +1,60 @@
+{
+  "inspect.rs": {
+    "jobs": [
+      "fmt-app-camera",
+      "build-rust-app-camera",
+      "clippy-app-camera",
+      "tests-app-camera",
+      "build-app-camera",
+      "check-app-camera"
+    ]
+  },
+  "main.rs": {
+    "jobs": [
+      "fmt-app-camera",
+      "build-rust-app-camera",
+      "clippy-app-camera",
+      "tests-app-camera",
+      "build-app-camera",
+      "check-app-camera"
+    ]
+  },
+  "portal.rs": {
+    "jobs": [
+      "fmt-app-camera",
+      "build-rust-app-camera",
+      "clippy-app-camera",
+      "tests-app-camera",
+      "build-app-camera",
+      "check-app-camera"
+    ]
+  },
+  "style_gallery.rs": {
+    "jobs": [
+      "fmt-app-camera",
+      "build-rust-app-camera",
+      "clippy-app-camera",
+      "tests-app-camera"
+    ],
+    "flake": true
+  },
+  "tests.rs": {
+    "jobs": [
+      "fmt-app-camera",
+      "build-rust-app-camera",
+      "clippy-app-camera",
+      "tests-app-camera"
+    ],
+    "flake": true
+  },
+  "view.rs": {
+    "jobs": [
+      "fmt-app-camera",
+      "build-rust-app-camera",
+      "clippy-app-camera",
+      "tests-app-camera",
+      "build-app-camera",
+      "check-app-camera"
+    ]
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-seeddesk-pipewire",
+      "build-rust-pipewire",
+      "clippy-seeddesk-pipewire",
+      "tests-pipewire",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-root-headless-session",
+      "@app-payloads-using-seeddesk-pipewire",
+      "@app-test-builds-using-seeddesk-pipewire",
+      "@app-checks-exercising-seeddesk-pipewire",
+      "@app-lockfiles-using-seeddesk-pipewire",
+      "py-test-job-coverage",
+      "osv-root",
+      "vm-desktop-services",
+      "vm-full-capture",
+      "vm-full-media-reload"
+    ]
+  }
+}

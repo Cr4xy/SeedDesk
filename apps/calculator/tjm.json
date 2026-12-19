@@ -1,0 +1,97 @@
+{
+  "Cargo.lock": {
+    "jobs": [
+      "build-rust-app-calculator",
+      "osv-app-calculator",
+      "clippy-app-calculator",
+      "tests-app-calculator",
+      "tests-shared-seeddesk-app-gpu",
+      "tests-shared-seeddesk-app-ui",
+      "build-app-calculator",
+      "tests-root-actual-clients",
+      "check-app-calculator",
+      "tests-shared-seeddesk-locale",
+      "tests-shared-seeddesk-app-documents",
+      "tests-shared-seeddesk-app-drawing",
+      "tests-shared-seeddesk-app-media",
+      "tests-shared-seeddesk-app-services",
+      "tests-shared-seeddesk-app-storage",
+      "tests-shared-seeddesk-app-widgets",
+      "tests-shared-seeddesk-app-window",
+      "build-calculator-footage"
+    ]
+  },
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-app-calculator",
+      "build-rust-app-calculator",
+      "osv-app-calculator",
+      "clippy-app-calculator",
+      "tests-app-calculator",
+      "tests-shared-seeddesk-app-gpu",
+      "tests-shared-seeddesk-app-ui",
+      "build-app-calculator",
+      "tests-root-actual-clients",
+      "check-app-calculator",
+      "tests-shared-seeddesk-locale",
+      "tests-shared-seeddesk-app-documents",
+      "tests-shared-seeddesk-app-drawing",
+      "tests-shared-seeddesk-app-media",
+      "tests-shared-seeddesk-app-services",
+      "tests-shared-seeddesk-app-storage",
+      "tests-shared-seeddesk-app-widgets",
+      "tests-shared-seeddesk-app-window",
+      "build-calculator-footage"
+    ]
+  },
+  "Makefile": {
+    "jobs": [
+      "clippy-app-calculator",
+      "build-app-calculator",
+      "tests-root-actual-clients",
+      "check-app-calculator",
+      "build-calculator-footage"
+    ]
+  },
+  "icon.png": {
+    "jobs": [
+      "build-app-calculator",
+      "tests-root-actual-clients",
+      "check-app-calculator",
+      "app-catalog",
+      "build-rust-app-calculator",
+      "clippy-app-calculator",
+      "tests-app-calculator",
+      "build-calculator-footage"
+    ]
+  },
+  "performance.json": {
+    "jobs": [
+      "check-app-calculator",
+      "build-rust-app-calculator",
+      "app-catalog",
+      "build-calculator-footage"
+    ]
+  },
+  "seeddesk-app.toml": {
+    "jobs": [
+      "vm-full-media-reload",
+      "vm-mutator-window-control-toolkits",
+      "py-vm-harness-runtime",
+      "build-app-calculator",
+      "tests-root-actual-clients",
+      "check-app-calculator",
+      "app-catalog",
+      "build-rust-app-calculator",
+      "clippy-app-calculator",
+      "tests-app-calculator",
+      "build-calculator-footage"
+    ]
+  },
+  "theme-ratchet.json": {
+    "jobs": [
+      "check-app-calculator",
+      "build-calculator-footage"
+    ]
+  }
+}

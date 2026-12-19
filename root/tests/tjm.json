@@ -1,0 +1,202 @@
+{
+  "test_host_kernel_settings.py": {
+    "jobs": [
+      "py-root-components"
+    ],
+    "flake": true
+  },
+  "test_host_requirements.py": {
+    "jobs": [
+      "py-root-components"
+    ],
+    "flake": true
+  },
+  "test_root_package_transactions.py": {
+    "jobs": [
+      "py-root-components"
+    ],
+    "flake": true
+  },
+  "test_host_rpm_package.py": {
+    "jobs": [
+      "py-root-components"
+    ],
+    "flake": true
+  },
+  "test_root_setup.py": {
+    "jobs": [
+      "py-root-components"
+    ],
+    "flake": true
+  },
+  "test_host_dependency_packages.py": {
+    "jobs": [
+      "py-root-components"
+    ],
+    "flake": true
+  },
+  "test_root_archive_transfer.py": {
+    "jobs": [
+      "py-root-components"
+    ],
+    "flake": true
+  },
+  "test_maintenance_program.py": {
+    "jobs": [
+      "py-root-components"
+    ],
+    "flake": true
+  },
+  "test_host_root_helper_build.py": {
+    "jobs": [
+      "py-root-components"
+    ],
+    "flake": true
+  },
+  "gate_script_fixture.py": {
+    "jobs": [
+      "py-root-components"
+    ],
+    "flake": true
+  },
+  "host_unit_fixture.py": {
+    "jobs": [
+      "py-root-components"
+    ],
+    "flake": true
+  },
+  "run.py": {
+    "jobs": [
+      "py-root-components"
+    ],
+    "flake": true
+  },
+  "check_explicit_setup_checks_identity_before_installed_recovery_status.py": {
+    "jobs": [
+      "py-root-components"
+    ],
+    "flake": true
+  },
+  "check_native_claims_and_controller_share_the_kernel_capability_and_detect_changes.py": {
+    "jobs": [
+      "py-root-components"
+    ],
+    "flake": true
+  },
+  "test_privileged_hid.py": {
+    "jobs": [
+      "py-root-components"
+    ],
+    "flake": true
+  },
+  "check_native_install_script_integrity_matches_libalpm_metadata_permissions.py": {
+    "jobs": [
+      "py-root-components"
+    ],
+    "flake": true
+  },
+  "check_claim_recovery.py": {
+    "jobs": [
+      "py-root-components"
+    ],
+    "flake": true
+  },
+  "check_native_group_holds_refuse_missing_dependencies_and_changed_repository_groups.py": {
+    "jobs": [
+      "py-root-components"
+    ],
+    "flake": true
+  },
+  "test_dedicated_cores.py": {
+    "jobs": [
+      "py-root-components",
+      "tests-root-lib-seeddesk"
+    ],
+    "flake": true
+  },
+  "test_privileged_service.py": {
+    "jobs": [
+      "py-root-components"
+    ],
+    "flake": true
+  },
+  "test_network_service.py": {
+    "jobs": [
+      "py-root-components"
+    ],
+    "flake": true
+  },
+  "test_host_claim_recovery.py": {
+    "jobs": [
+      "py-root-components"
+    ],
+    "flake": true
+  },
+  "test_ddc_acl.py": {
+    "jobs": [
+      "py-root-components"
+    ],
+    "flake": true
+  },
+  "test_printing_admin.py": {
+    "jobs": [
+      "py-root-components"
+    ],
+    "flake": true
+  },
+  "printing_helper_fixture.py": {
+    "jobs": [
+      "py-root-components"
+    ],
+    "flake": true
+  },
+  "test_crate_standing_download.py": {
+    "jobs": [
+      "py-root-components"
+    ],
+    "flake": true
+  },
+  "test_hardware_fixes.py": {
+    "jobs": [
+      "py-root-components"
+    ],
+    "flake": true
+  },
+  "test_console_login.py": {
+    "jobs": [
+      "py-root-components"
+    ],
+    "flake": true
+  },
+  "test_root_states.py": {
+    "jobs": [
+      "py-root-components"
+    ],
+    "flake": true
+  },
+  "test_root_saved_builds.py": {
+    "jobs": [
+      "py-root-components"
+    ],
+    "flake": true
+  },
+  "test_dependency_security.py": {
+    "jobs": [
+      "py-root-components"
+    ],
+    "flake": true
+  },
+  "privileged_service_fixture.py": {
+    "jobs": [
+      "py-root-components",
+      "tests-root-lib-seeddesk"
+    ],
+    "flake": true
+  },
+  "root_test_fixture.py": {
+    "jobs": [
+      "py-root-components"
+    ],
+    "flake": true
+  }
+}

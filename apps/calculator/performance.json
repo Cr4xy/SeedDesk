@@ -1,0 +1,642 @@
+{
+  "cases": [
+    {
+      "id": "calculator.keypad",
+      "package": "app:calculator",
+      "test": "performance::redraw_the_keypad",
+      "component": "app:calculator",
+      "units": "buffer pixels in the window",
+      "description": "Paint a keypad window, which is two dozen rounded keys and a typed line",
+      "sources": [
+        "src/paint.rs"
+      ],
+      "shared_sources": {
+        "seeddesk-app-drawing": [
+          "src/canvas.rs"
+        ]
+      },
+      "tags": [
+        "raster",
+        "paint",
+        "calculator",
+        "keypad",
+        "rounded",
+        "budget"
+      ]
+    },
+    {
+      "id": "calculator.plot",
+      "package": "app:calculator",
+      "test": "performance::redraw_a_plotted_curve",
+      "component": "app:calculator",
+      "units": "buffer pixels in the window",
+      "description": "Paint a plotted curve, which is what a pointer moving over the plot repaints",
+      "sources": [
+        "src/plot.rs"
+      ],
+      "shared_sources": {
+        "seeddesk-app-widgets": [
+          "src/chart.rs",
+          "src/chart/stroke.rs"
+        ],
+        "seeddesk-app-drawing": [
+          "src/canvas.rs"
+        ]
+      },
+      "tags": [
+        "raster",
+        "paint",
+        "calculator",
+        "plot",
+        "curve",
+        "budget"
+      ]
+    },
+    {
+      "id": "calculator.cloud",
+      "package": "app:calculator",
+      "test": "performance::redraw_a_dense_point_cloud",
+      "component": "app:calculator",
+      "units": "buffer pixels of the plot",
+      "description": "Paint a two-million-point family again, a block for every device pixel it covers, as each frame does while it is on show",
+      "sources": [
+        "src/plot.rs",
+        "src/paint.rs"
+      ],
+      "shared_sources": {
+        "seeddesk-app-drawing": [
+          "src/canvas.rs"
+        ]
+      },
+      "tags": [
+        "raster",
+        "paint",
+        "calculator",
+        "plot",
+        "cloud",
+        "points",
+        "budget"
+      ]
+    },
+    {
+      "id": "calculator.space",
+      "package": "app:calculator",
+      "test": "performance::turn_a_curve_through_space",
+      "component": "app:calculator",
+      "units": "buffer pixels in the window",
+      "description": "Turn a Lorenz attractor and paint it again, which is what a drag over a curve through space repaints",
+      "sources": [
+        "src/space.rs",
+        "src/orbit.rs",
+        "src/paint.rs"
+      ],
+      "shared_sources": {
+        "seeddesk-app-drawing": [
+          "src/canvas.rs"
+        ]
+      },
+      "tags": [
+        "raster",
+        "paint",
+        "calculator",
+        "space",
+        "curve",
+        "budget"
+      ]
+    },
+    {
+      "id": "calculator.keys",
+      "package": "app:calculator",
+      "test": "performance::fill_a_keypads_worth_of_rounded_boxes",
+      "component": "app:calculator",
+      "units": "buffer pixels in the window",
+      "description": "Fill a keypad's worth of rounded boxes, the shape every control in this window is",
+      "sources": [],
+      "shared_sources": {
+        "seeddesk-app-drawing": [
+          "src/canvas.rs"
+        ]
+      },
+      "tags": [
+        "raster",
+        "rounded",
+        "calculator",
+        "anti-aliasing",
+        "controls"
+      ]
+    },
+    {
+      "id": "calculator.escape",
+      "package": "app:calculator",
+      "test": "performance::work_out_an_escape_picture",
+      "component": "app:calculator",
+      "units": "buffer pixels in the plot",
+      "description": "Work out the escape picture of a Julia set to its finest level on the processor, which is what a plot of one costs before it is still",
+      "sources": [
+        "src/plot.rs",
+        "src/complex.rs",
+        "src/eval.rs"
+      ],
+      "tags": [
+        "plot",
+        "escape",
+        "fractal",
+        "calculator",
+        "cpu"
+      ]
+    },
+    {
+      "id": "calculator.escape-card",
+      "package": "app:calculator",
+      "test": "performance::work_out_an_escape_picture_on_the_card",
+      "component": "app:calculator",
+      "units": "buffer pixels in the plot",
+      "description": "Draw the same escape picture on the graphics card the run finds, every pass of it, and read it back",
+      "sources": [
+        "src/gpu.rs",
+        "src/shader.rs",
+        "src/plane.wgsl"
+      ],
+      "tags": [
+        "plot",
+        "escape",
+        "fractal",
+        "calculator",
+        "gpu",
+        "shader"
+      ]
+    },
+    {
+      "id": "calculator.complex-hypot",
+      "package": "app:calculator",
+      "test": "performance::evaluate_complex_hypot",
+      "component": "app:calculator",
+      "units": "complex expression evaluations",
+      "description": "Evaluate a pre-parsed complex Hypot expression at ordinary finite nonzero inputs; scale multiplies the number of samples",
+      "sources": [
+        "src/complex.rs",
+        "src/complex_range.rs"
+      ],
+      "tags": [
+        "calculator",
+        "cpu",
+        "complex",
+        "hypot",
+        "finite",
+        "numeric"
+      ]
+    },
+    {
+      "id": "calculator.complex-hypot-cancellation",
+      "package": "app:calculator",
+      "test": "performance::evaluate_cancelling_complex_hypot",
+      "component": "app:calculator",
+      "units": "complex expression evaluations",
+      "description": "Evaluate pre-parsed Hypot with 2^1000 and 2^-1000 components whose squared real parts cancel; scale multiplies the number of samples",
+      "sources": [
+        "src/complex.rs",
+        "src/complex_range.rs"
+      ],
+      "tags": [
+        "calculator",
+        "cpu",
+        "complex",
+        "hypot",
+        "cancellation",
+        "range",
+        "numeric"
+      ]
+    },
+    {
+      "id": "calculator.complex-hypot-zero",
+      "package": "app:calculator",
+      "test": "performance::evaluate_zero_operand_complex_hypot",
+      "component": "app:calculator",
+      "units": "complex expression evaluations",
+      "description": "Evaluate pre-parsed complex Hypot through its exact zero-operand identity on either side of the principal-root cut; scale multiplies the number of samples",
+      "sources": [
+        "src/complex.rs"
+      ],
+      "tags": [
+        "calculator",
+        "cpu",
+        "complex",
+        "hypot",
+        "zero",
+        "numeric"
+      ]
+    },
+    {
+      "id": "calculator.zeta-negative-real",
+      "package": "app:calculator",
+      "test": "performance::evaluate_zeta_on_the_negative_real_axis",
+      "component": "app:calculator",
+      "units": "zeta evaluations",
+      "description": "Evaluate zeta at the fixed negative real scalar -7.5 through reflection; scale multiplies the number of evaluations",
+      "sources": [
+        "src/zeta.rs",
+        "src/complex.rs"
+      ],
+      "tags": [
+        "calculator",
+        "cpu",
+        "complex",
+        "zeta",
+        "reflection",
+        "negative",
+        "scalar"
+      ]
+    },
+    {
+      "id": "calculator.zeta-reflection-sweep",
+      "package": "app:calculator",
+      "test": "performance::evaluate_zeta_reflection_sweep",
+      "component": "app:calculator",
+      "units": "zeta evaluations",
+      "description": "Sweep negative real parts and large positive or negative imaginary parts through CPU zeta reflection; scale multiplies the number of samples",
+      "sources": [
+        "src/zeta.rs",
+        "src/complex.rs"
+      ],
+      "tags": [
+        "calculator",
+        "cpu",
+        "complex",
+        "zeta",
+        "reflection",
+        "sweep",
+        "range"
+      ]
+    },
+    {
+      "id": "calculator.complex-sum-simple",
+      "package": "app:calculator",
+      "test": "performance::sum_simple_complex_terms",
+      "component": "app:calculator",
+      "units": "complex series terms",
+      "description": "Evaluate a pre-parsed long sum of one simple complex value, including component compensation; scale multiplies its term count",
+      "sources": [
+        "src/complex.rs",
+        "src/eval.rs"
+      ],
+      "tags": [
+        "calculator",
+        "cpu",
+        "complex",
+        "sum",
+        "compensation",
+        "simple",
+        "series"
+      ]
+    },
+    {
+      "id": "calculator.complex-sum-cancellation",
+      "package": "app:calculator",
+      "test": "performance::sum_cancelling_complex_terms",
+      "component": "app:calculator",
+      "units": "complex series terms",
+      "description": "Evaluate a pre-parsed alternating harmonic sum with cancellation in both complex components; scale multiplies its term count",
+      "sources": [
+        "src/complex.rs",
+        "src/eval.rs"
+      ],
+      "tags": [
+        "calculator",
+        "cpu",
+        "complex",
+        "sum",
+        "compensation",
+        "cancellation",
+        "series"
+      ]
+    },
+    {
+      "id": "calculator.recovery-capture",
+      "package": "app:calculator",
+      "test": "performance::capture_a_long_session",
+      "component": "app:calculator",
+      "units": "entered lines in the session",
+      "description": "Take the copy a closing window hands to the recovery writer from a long synthetic session; scale multiplies its entered lines",
+      "sources": [
+        "src/app.rs",
+        "src/recovery.rs",
+        "src/tape.rs"
+      ],
+      "tags": [
+        "calculator",
+        "recovery",
+        "session",
+        "snapshot",
+        "persistent",
+        "close"
+      ]
+    },
+    {
+      "id": "calculator.recovery-append-while-held",
+      "package": "app:calculator",
+      "test": "performance::enter_a_line_while_a_copy_is_held",
+      "component": "app:calculator",
+      "units": "entered lines",
+      "description": "Clone, append one line and release the copied path while another snapshot is held, always at the same fixture length; scale multiplies the starting history length",
+      "sources": [
+        "src/tape.rs"
+      ],
+      "tags": [
+        "calculator",
+        "recovery",
+        "session",
+        "persistent",
+        "append",
+        "history"
+      ]
+    },
+    {
+      "id": "calculator.recovery-encode",
+      "package": "app:calculator",
+      "test": "performance::encode_a_long_session",
+      "component": "app:calculator",
+      "units": "entered lines in the session",
+      "description": "Encode the whole copy of a long synthetic session as the recovery writer does when a window closes; scale multiplies its entered lines",
+      "sources": [
+        "src/recovery.rs",
+        "src/tape.rs"
+      ],
+      "tags": [
+        "calculator",
+        "recovery",
+        "session",
+        "encode",
+        "close"
+      ]
+    },
+    {
+      "id": "calculator.recovery-decode",
+      "package": "app:calculator",
+      "test": "performance::read_back_a_long_session",
+      "component": "app:calculator",
+      "units": "entered lines in the session",
+      "description": "Read back and check the copy of a long synthetic session as the next start does before offering it; scale multiplies its entered lines",
+      "sources": [
+        "src/recovery.rs",
+        "src/tape.rs"
+      ],
+      "tags": [
+        "calculator",
+        "recovery",
+        "session",
+        "decode",
+        "startup"
+      ]
+    },
+    {
+      "id": "calculator.history-long",
+      "package": "app:calculator",
+      "test": "performance::paint_a_long_history",
+      "component": "app:calculator",
+      "units": "entered lines in the list",
+      "description": "Paint a window whose list holds a long synthetic session, reading only the rows in view; scale multiplies the list's length",
+      "sources": [
+        "src/paint.rs",
+        "src/tape.rs",
+        "src/app.rs"
+      ],
+      "tags": [
+        "calculator",
+        "raster",
+        "paint",
+        "history",
+        "persistent",
+        "lookup"
+      ]
+    },
+    {
+      "id": "calculator.bessel-tiny",
+      "package": "app:calculator",
+      "test": "performance::bessel_of_tiny_arguments",
+      "component": "app:calculator",
+      "units": "Bessel orders",
+      "description": "Work out Bessel functions of a tiny argument from order nought to order 3000, where the value underflows; scale multiplies the orders",
+      "sources": [
+        "src/bessel.rs"
+      ],
+      "tags": [
+        "calculator",
+        "cpu",
+        "bessel",
+        "series",
+        "underflow",
+        "budget"
+      ]
+    },
+    {
+      "id": "calculator.lcm-large",
+      "package": "app:calculator",
+      "test": "performance::lcm_past_every_whole_number_type",
+      "component": "app:calculator",
+      "units": "operands",
+      "description": "Least common multiple of whole numbers just below 2^53, past every whole-number type; scale multiplies the operands",
+      "sources": [
+        "src/whole.rs"
+      ],
+      "tags": [
+        "calculator",
+        "cpu",
+        "lcm",
+        "whole",
+        "exact",
+        "range"
+      ]
+    },
+    {
+      "id": "calculator.lcm-small",
+      "package": "app:calculator",
+      "test": "performance::lcm_within_128_bits",
+      "component": "app:calculator",
+      "units": "operands",
+      "description": "Least common multiple of small whole numbers within 128 bits, the fast path; scale multiplies the operands",
+      "sources": [
+        "src/whole.rs"
+      ],
+      "tags": [
+        "calculator",
+        "cpu",
+        "lcm",
+        "whole",
+        "fast-path"
+      ]
+    },
+    {
+      "id": "calculator.realness-nested",
+      "package": "app:calculator",
+      "test": "performance::classify_a_nested_real_expression",
+      "component": "app:calculator",
+      "units": "nesting levels",
+      "description": "Decide that a deeply nested square root of a polynomial is real, on a tree built beforehand; scale multiplies the nesting",
+      "sources": [
+        "src/realness.rs"
+      ],
+      "tags": [
+        "calculator",
+        "cpu",
+        "realness",
+        "classify",
+        "depth"
+      ]
+    },
+    {
+      "id": "calculator.solve-certified",
+      "package": "app:calculator",
+      "test": "performance::solve_and_certify_a_polynomial",
+      "component": "app:calculator",
+      "units": "complete equation solves",
+      "description": "Solve and certify a fixed degree-four equation end to end, including source masks, constant frontier, materialization and certification; scale multiplies complete solves",
+      "sources": [
+        "src/solve.rs",
+        "src/solve/source.rs",
+        "src/solve/certificate.rs",
+        "src/solve/polynomial.rs",
+        "src/solve/integer.rs",
+        "src/solve/search.rs"
+      ],
+      "tags": [
+        "calculator",
+        "cpu",
+        "solve",
+        "certificate",
+        "exact",
+        "polynomial"
+      ]
+    },
+    {
+      "id": "calculator.derivative-product",
+      "package": "app:calculator",
+      "test": "performance::materialize_a_product_derivative",
+      "component": "app:calculator",
+      "units": "product factors",
+      "description": "Analyze recipes, materialize and release a product derivative; scale multiplies factors while keeping final output within the existing limit",
+      "sources": [
+        "src/derive.rs",
+        "src/expr.rs"
+      ],
+      "tags": [
+        "calculator",
+        "cpu",
+        "derivative",
+        "recipes",
+        "expansion"
+      ]
+    },
+    {
+      "id": "calculator.quadrature-ordinary",
+      "package": "app:calculator",
+      "test": "performance::integrate_an_ordinary_polynomial",
+      "component": "app:calculator",
+      "units": "complete integrals",
+      "description": "Integrate a quadratic polynomial with the existing fifteen-point rule, including independently scaled estimates and uncertainty; scale multiplies complete integrals",
+      "sources": [
+        "src/quadrature.rs",
+        "src/complex_range.rs"
+      ],
+      "tags": [
+        "calculator",
+        "cpu",
+        "quadrature",
+        "ordinary",
+        "scaled"
+      ]
+    },
+    {
+      "id": "calculator.quadrature-range",
+      "package": "app:calculator",
+      "test": "performance::integrate_a_large_value_over_a_tiny_interval",
+      "component": "app:calculator",
+      "units": "complete integrals",
+      "description": "Integrate a near-overflow constant over a tiny interval with finite result, including scaled estimates and uncertainty; scale multiplies complete integrals",
+      "sources": [
+        "src/quadrature.rs",
+        "src/complex_range.rs"
+      ],
+      "tags": [
+        "calculator",
+        "cpu",
+        "quadrature",
+        "range",
+        "scaled"
+      ]
+    },
+    {
+      "id": "calculator.derivative-evaluate",
+      "package": "app:calculator",
+      "test": "performance::evaluate_generated_derivatives",
+      "component": "app:calculator",
+      "units": "evaluated derivative expressions",
+      "description": "Evaluate prebuilt generated Hypot, Midpoint and quotient-component derivatives at ordinary inputs; scale multiplies fixed evaluations",
+      "sources": [
+        "src/derive.rs",
+        "src/eval.rs",
+        "src/complex.rs",
+        "src/complex_range.rs"
+      ],
+      "tags": [
+        "calculator",
+        "cpu",
+        "numeric",
+        "derivative-evaluate"
+      ]
+    },
+    {
+      "id": "calculator.derivative-range",
+      "package": "app:calculator",
+      "test": "performance::evaluate_generated_derivatives_at_range_limits",
+      "component": "app:calculator",
+      "units": "evaluated derivative expressions",
+      "description": "Evaluate prebuilt generated derivatives at fixed finite range-limit inputs with independent expected finite results; scale multiplies evaluations",
+      "sources": [
+        "src/derive.rs",
+        "src/eval.rs",
+        "src/complex.rs",
+        "src/complex_range.rs"
+      ],
+      "tags": [
+        "calculator",
+        "cpu",
+        "numeric",
+        "derivative-range"
+      ]
+    },
+    {
+      "id": "calculator.substitution",
+      "package": "app:calculator",
+      "test": "performance::substitute_a_bounded_expression",
+      "component": "app:calculator",
+      "units": "complete substitutions",
+      "description": "Parse, preflight, materialize and release a fixed bounded call substitution with definitions built beforehand; scale multiplies complete substitutions",
+      "sources": [
+        "src/expr.rs"
+      ],
+      "tags": [
+        "calculator",
+        "cpu",
+        "numeric",
+        "substitution"
+      ]
+    },
+    {
+      "id": "calculator.gamma-real",
+      "package": "app:calculator",
+      "test": "performance::evaluate_real_gamma_and_reflection",
+      "component": "app:calculator",
+      "units": "gamma evaluations",
+      "description": "Evaluate real gamma at ordinary and reflected finite arguments through the production dispatcher; scale multiplies fixed evaluations",
+      "sources": [
+        "src/eval.rs"
+      ],
+      "tags": [
+        "calculator",
+        "cpu",
+        "numeric",
+        "gamma-real"
+      ]
+    }
+  ]
+}

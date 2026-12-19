@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="seeddesk_window_menu_v1">
+  <copyright>
+    Copyright (c) 2026 Brotcrunsher and SeedDesk contributors
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+  </copyright>
+
+  <description summary="entries a window contributes to the desktop's menu for it">
+    The desktop offers a menu for every window it lists, reached by pressing
+    the window's button on the bar with the secondary pointer button. The
+    desktop composes that menu itself: what closing, minimizing, or maximizing
+    a window means, where the menu stands, and how it is drawn are all desktop
+    policy no client takes part in.
+
+    This is how a client adds entries of its own to that menu. A client names
+    each entry with a tag of its own choosing and a label to show, and is told
+    that tag back when the user picks the entry. Nothing else about the menu is
+    exposed: a client never learns that the menu opened, where it stands, or
+    what else it carries, and it cannot draw into it.
+
+    Entries are staged and applied as one set, so a menu is never shown
+    half-updated. A client that has declared nothing, or that closes its menu
+    object, simply contributes nothing.
+  </description>
+
+  <interface name="seeddesk_window_menu_manager_v1" version="1">
+    <description summary="declares window menus for surfaces">
+      A global that hands out one window menu per surface.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="stop using the manager">
+        Destroying the manager does not affect the menus it created; each of
+        those lives until its own object is destroyed.
+      </description>
+    </request>
+
+    <request name="get_window_menu">
+      <description summary="obtain the window menu of one surface">
+        Creates the window menu of `surface`. The surface must be one the
+        client has given a window role, or gives one to later; the entries
+        take effect from the moment the desktop lists a window for it.
+
+        Asking twice for the same surface without destroying the first menu
+        returns an inert second object. Its requests have no effect, but it
+        remains valid until the client destroys it; one mistaken declaration
+        must not terminate the window's Wayland connection.
+      </description>
+      <arg name="id" type="new_id" interface="seeddesk_window_menu_v1"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+  </interface>
+
+  <interface name="seeddesk_window_menu_v1" version="1">
+    <description summary="one window's contributed menu entries">
+      The set of entries one window contributes to the desktop's menu for it.
+
+      `add_entry` and `clear` stage a new set; `commit` replaces the shown set
+      with the staged one and clears the staging area. A committed set stands
+      until the next commit or until this object is destroyed.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="withdraw every contributed entry">
+        The window's menu keeps only the desktop's own entries from here on.
+      </description>
+    </request>
+
+    <request name="add_entry">
+      <description summary="stage one entry">
+        Appends one entry to the staged set, after every entry staged since
+        the last commit. `tag` is the client's own name for the entry and is
+        what an `activated` event carries back; it means nothing to the
+        desktop beyond being distinct within one set.
+
+        The desktop accepts at most 8 entries in a set and a label of at most
+        48 characters. Exceeding either limit or repeating a tag invalidates
+        the complete staged transaction. Its commit is discarded, preserving
+        the last valid menu, and the client can start again with clear.
+      </description>
+      <arg name="tag" type="uint" summary="the client's own name for this entry"/>
+      <arg name="label" type="string" summary="what the entry reads"/>
+    </request>
+
+    <request name="clear">
+      <description summary="drop everything staged since the last commit">
+        Staging nothing and committing is how a client withdraws its entries
+        while keeping the object.
+      </description>
+    </request>
+
+    <request name="commit">
+      <description summary="show the staged set">
+        Replaces the entries the desktop shows for this window with the staged
+        set and empties the staging area.
+      </description>
+    </request>
+
+    <event name="activated">
+      <description summary="the user picked one entry">
+        Carries the tag the entry was staged under. A tag that has since been
+        committed away is never sent: the desktop activates only an entry it
+        is currently showing.
+      </description>
+      <arg name="tag" type="uint" summary="the tag of the entry that was picked"/>
+    </event>
+  </interface>
+</protocol>

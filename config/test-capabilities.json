@@ -1,0 +1,278 @@
+{
+  "schema": 1,
+  "capabilities": {
+    "accessible-kvm": "A usable KVM device exposed to the test environment.",
+    "fixture-user-xattrs": "User extended attributes supported by the temporary fixture filesystem.",
+    "network-tap-device": "A usable network tap device (/dev/net/tun) that the Test Worker Pool passes into the test environment, so a test can connect a network namespace of its own.",
+    "delegated-test-cgroups": "Writable Test Worker Pool cgroup delegation with memory control for children and kernel subtree retirement for an admitted runner's owned fixture.",
+    "private-test-pipewire-server": "The private PipeWire protocol server and its verified PipeWire core and WirePlumber support.",
+    "private-test-pulseaudio-server": "The verified PulseAudio executable for the explicit private PulseAudio protocol probe.",
+    "systemd-unit-verifier": "The host systemd package provides systemd-analyze verify for checking installed unit ordering in a scratch root; an explicit Python graph checks ordering when unavailable.",
+    "compiler-trace": "strace with seccomp filtering, and a sandbox that lets a test trace the compiler it starts, so the compiler cache can see every file a compilation read.",
+    "pdf-hardware-copy-preservation": "The installed PDF filter preserves hardware copies for the IPP backend instead of also expanding them in the PDF.",
+    "pdf-device-rgb-preservation": "The installed PDF filter preserves DeviceRGB colour interpretation instead of injecting a different default colour space.",
+    "installed-cups-scheduler-account-access": "The ordinary account can read and execute the installed CUPS scheduler, so a private scheduler copy can run.",
+    "apparmor-policy-parser": "An installed, usable AppArmor policy parser for the scratch-root policy syntax check without loading kernel policy.",
+    "lightdm-wayland-session-tty": "The installed LightDM hands PAM a terminal that exists for a Wayland session, so pam_selinux can open that session with SELinux enforcing.",
+    "archive-rar4-stored-multi-volume": "The selected system 7-Zip engine provides the RAR4 decoder required by stored multi-volume RAR fixtures; this claims no RAR5 or compressed-method coverage.",
+    "pasta-in-loopback-network": "The installed pasta starts in a network with no interface to reach outside through, as every sealed test's network (loopback alone) is, so a sealed test can connect a network namespace with it."
+  },
+  "skips": [
+    {
+      "runner": "rust",
+      "package": "seeddesk-private-bus",
+      "target": "lib:seeddesk_private_bus",
+      "test": "app_sandbox_bus::tests::the_real_pasta_connects_a_sandbox_with_internet_and_ends_with_it",
+      "capability": "network-tap-device",
+      "reason": "pasta connects the sandbox's network through a network tap device it creates in that namespace"
+    },
+    {
+      "runner": "rust",
+      "package": "seeddesk-private-bus",
+      "target": "lib:seeddesk_private_bus",
+      "test": "app_sandbox_bus::tests::the_real_pasta_connects_a_sandbox_with_internet_and_ends_with_it",
+      "capability": "pasta-in-loopback-network",
+      "reason": "the test starts the real pasta inside its seal, whose network is loopback alone"
+    },
+    {
+      "runner": "rust",
+      "package": "seeddesk-mutator-backend",
+      "target": "lib:seeddesk_mutator_backend",
+      "test": "workspace::sandbox_tests::direct_outer_build_sandbox_preserves_usable_kvm_when_available",
+      "capability": "accessible-kvm",
+      "reason": "Must pass a usable KVM device into the direct build sandbox"
+    },
+    {
+      "runner": "rust",
+      "package": "seeddesk-core",
+      "target": "lib:seeddesk_core",
+      "test": "performance::background_io::tests::a_vm_run_is_a_qemu_process_in_a_vm_job_and_is_charged_its_own_io",
+      "capability": "fixture-user-xattrs",
+      "reason": "Must attach real cgroup labels to the filesystem fixture"
+    },
+    {
+      "runner": "python",
+      "module": "test_private_pipewire_server",
+      "capability": "private-test-pipewire-server",
+      "reason": "The explicit backend probe requires its installed protocol provider; replacing the host audio provider is unnecessary."
+    },
+    {
+      "runner": "python",
+      "module": "test_private_pulseaudio_server",
+      "capability": "private-test-pulseaudio-server",
+      "reason": "The explicit backend probe requires its installed protocol provider; replacing the host audio provider is unnecessary."
+    },
+    {
+      "runner": "python",
+      "module": "test_compiler_cache_trace",
+      "capability": "compiler-trace",
+      "reason": "The compiler cache records the checkout's own libraries, and those a procedural macro runs in, only from a trace of what they read; without a tracer it keeps them private, which test_compiler_cache covers."
+    },
+    {
+      "runner": "vm",
+      "mode": "desktop",
+      "case": "printing",
+      "check": "receiver-page-sequence",
+      "capability": "pdf-hardware-copy-preservation",
+      "reason": "The receiver page-sequence assertion requires PDF filters to preserve the copy count for the IPP backend"
+    },
+    {
+      "runner": "vm",
+      "mode": "desktop",
+      "case": "printing",
+      "check": "receiver-exact-colour",
+      "capability": "pdf-device-rgb-preservation",
+      "reason": "Exact receiver colour equality requires the PDF filter to preserve the source DeviceRGB interpretation"
+    },
+    {
+      "runner": "rust",
+      "package": "seeddesk",
+      "target": "lib:seeddesk",
+      "test": "compositor::headless::printing::the_exact_portal_response_names_the_real_scheduler_job_delivered_to_the_receiver",
+      "capability": "installed-cups-scheduler-account-access",
+      "reason": "The test must read and run an independent private copy of the installed CUPS scheduler"
+    },
+    {
+      "runner": "rust",
+      "package": "seeddesk",
+      "target": "lib:seeddesk",
+      "test": "compositor::headless::printing_services::a_real_receiver_failure_is_terminal_and_does_not_resubmit_the_document",
+      "capability": "installed-cups-scheduler-account-access",
+      "reason": "The test must read and run an independent private copy of the installed CUPS scheduler"
+    },
+    {
+      "runner": "rust",
+      "package": "seeddesk",
+      "target": "lib:seeddesk",
+      "test": "compositor::headless::printing_services::an_abrupt_printing_owner_exit_reaps_the_held_document_and_all_services",
+      "capability": "installed-cups-scheduler-account-access",
+      "reason": "The test must read and run an independent private copy of the installed CUPS scheduler"
+    },
+    {
+      "runner": "rust",
+      "package": "seeddesk",
+      "target": "lib:seeddesk",
+      "test": "compositor::headless::printing_services::real_cups_holds_a_received_pdf_until_explicit_completion_and_reaps_its_services",
+      "capability": "installed-cups-scheduler-account-access",
+      "reason": "The test must read and run an independent private copy of the installed CUPS scheduler"
+    },
+    {
+      "runner": "rust",
+      "package": "seeddesk",
+      "target": "lib:seeddesk",
+      "test": "compositor::headless::printing_services::real_lpoptions_persists_preferences_only_in_the_private_home",
+      "capability": "installed-cups-scheduler-account-access",
+      "reason": "The test must read and run an independent private copy of the installed CUPS scheduler"
+    },
+    {
+      "runner": "rust",
+      "package": "seeddesk",
+      "target": "bin:seeddeskctl",
+      "test": "user_namespaces::tests::namespace_policy_parses_without_loading_policy",
+      "capability": "apparmor-policy-parser",
+      "reason": "This syntax check must execute the installed AppArmor policy parser; ownership and publication are checked independently without it"
+    },
+    {
+      "runner": "vm",
+      "mode": "desktop",
+      "case": "display-manager-account",
+      "capability": "lightdm-wayland-session-tty",
+      "reason": "The display-manager login opens LightDM's Wayland autologin session, and every later step of the case runs inside that session"
+    },
+    {
+      "runner": "rust",
+      "package": "seeddesk-app-file-ops",
+      "target": "lib:seeddesk_app_file_ops",
+      "test": "archive::tests::stored_rar4_multi_volume_sets_extract_from_their_volumes_beside_them",
+      "capability": "archive-rar4-stored-multi-volume",
+      "reason": "Extraction of the stored RAR4 volumes requires the system engine to include its Rar decoder; ZIP, volume-name custody and sandbox/publication checks remain independent."
+    }
+  ],
+  "probes": {
+    "delegated-test-cgroups": {
+      "kind": "delegated-test-cgroups"
+    },
+    "accessible-kvm": {
+      "kind": "kvm"
+    },
+    "fixture-user-xattrs": {
+      "kind": "user-xattrs"
+    },
+    "network-tap-device": {
+      "kind": "network-tap"
+    },
+    "private-test-pipewire-server": {
+      "kind": "private-pulse-server",
+      "backend": "pipewire"
+    },
+    "private-test-pulseaudio-server": {
+      "kind": "private-pulse-server",
+      "backend": "pulse"
+    },
+    "installed-cups-scheduler-account-access": {
+      "kind": "installed-cups-scheduler-access"
+    },
+    "apparmor-policy-parser": {
+      "kind": "apparmor-policy-parser"
+    },
+    "compiler-trace": {
+      "kind": "compiler-trace"
+    },
+    "archive-rar4-stored-multi-volume": {
+      "kind": "system-7zip-rar4"
+    },
+    "pasta-in-loopback-network": {
+      "kind": "pasta-loopback-network"
+    }
+  },
+  "providers": {
+    "delegated-test-cgroups": {
+      "name": "writable Test Worker Pool cgroup delegation",
+      "none": "The kernel memory controller and the pool's delegated background group provide this capability; it is not an optional test package."
+    },
+    "accessible-kvm": {
+      "name": "a usable KVM device",
+      "none": "KVM comes from the processor, its firmware settings and the kernel; the server's own KVM checks name its repair."
+    },
+    "network-tap-device": {
+      "name": "a network tap device in each job",
+      "none": "The kernel's tun driver provides the device, and the Test Worker Pool passes it into each job; no package provides it."
+    },
+    "fixture-user-xattrs": {
+      "name": "extended attributes in temporary folders",
+      "none": "This is a property of the filesystem holding temporary folders, not of an installed package."
+    },
+    "private-test-pipewire-server": {
+      "name": "the PipeWire sound server",
+      "packages": {
+        "ubuntu": [
+          "pipewire-pulse",
+          "pipewire-bin",
+          "wireplumber"
+        ],
+        "arch": [
+          "pipewire-pulse",
+          "pipewire",
+          "wireplumber"
+        ],
+        "fedora": [
+          "pipewire-pulseaudio",
+          "pipewire",
+          "wireplumber",
+          "pipewire-utils"
+        ]
+      }
+    },
+    "private-test-pulseaudio-server": {
+      "name": "the PulseAudio sound server",
+      "packages": {
+        "ubuntu": [
+          "pulseaudio"
+        ],
+        "arch": [
+          "pulseaudio"
+        ],
+        "fedora": [
+          "pulseaudio"
+        ]
+      }
+    },
+    "installed-cups-scheduler-account-access": {
+      "name": "a print scheduler the login user may run",
+      "none": "The print server package every host profile needs installs the scheduler; whether an ordinary account may run it is the distribution's file permission choice."
+    },
+    "apparmor-policy-parser": {
+      "name": "the AppArmor policy checker",
+      "packages": {
+        "ubuntu": [
+          "apparmor"
+        ],
+        "arch": [
+          "apparmor"
+        ]
+      }
+    },
+    "compiler-trace": {
+      "name": "a system call tracer for the compiler cache",
+      "packages": {
+        "ubuntu": [
+          "strace"
+        ],
+        "arch": [
+          "strace"
+        ],
+        "fedora": [
+          "strace"
+        ]
+      }
+    },
+    "archive-rar4-stored-multi-volume": {
+      "name": "the system archive engine RAR4 decoder",
+      "none": "The required 7zip package supplies the single archive engine. Some builds omit RAR; decoder support must come from that engine, not a second backend."
+    },
+    "pasta-in-loopback-network": {
+      "name": "a pasta that starts without an outside interface",
+      "none": "The passt package provides pasta; no package is known to make the installed one start where no interface reaches outside, so the probe reads what it does."
+    }
+  }
+}

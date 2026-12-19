@@ -1,0 +1,25 @@
+{
+  "handoff.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "tests-root-bin-seeddeskctl",
+      "tests-root-nd-bin-seeddeskctl"
+    ]
+  },
+  "terminal.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "tests-root-bin-seeddeskctl",
+      "tests-root-nd-bin-seeddeskctl",
+      "vm-full-session-chain"
+    ]
+  }
+}

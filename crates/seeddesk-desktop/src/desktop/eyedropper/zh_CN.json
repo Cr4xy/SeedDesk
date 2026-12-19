@@ -1,0 +1,17 @@
+{
+  "title": "选择屏幕颜色",
+  "begin": "选择颜色",
+  "confirm": "使用颜色",
+  "cancel": "取消",
+  "question.intro": "此应用希望从屏幕读取一种颜色。",
+  "question.freeze": "“选择颜色”会冻结屏幕画面。此时尚不共享任何内容。",
+  "question.confirm": "确认某个像素后，只会共享其颜色。按 Esc 取消。",
+  "selecting.point": "移动指针，从冻结的画面中选择一个像素。",
+  "selecting.keys": "方向键每次移动一个像素。Tab / Shift+Tab 切换屏幕。",
+  "selecting.confirm": "单击像素、点按“使用颜色”或按 Enter 即可共享。按 Esc 取消。",
+  "requester.identified": "请求者",
+  "requester.unidentified": "SeedDesk 无法识别发出请求的程序。",
+  "target.coordinates": "{output}：{x}, {y}",
+  "target.none": "指向屏幕上的像素以选择它。",
+  "question.status": "您可以取消，不共享任何颜色。"
+}

@@ -1,0 +1,18 @@
+[package]
+name = "seeddesk-root-census"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[lib]
+name = "seeddesk_root_census"
+path = "lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+[dev-dependencies]
+libc = "0.2"
+seeddesk-root-atomic-file = { path = "../support/atomic-file" }
+serde_json = "1.0"
+tempfile = "3.20"

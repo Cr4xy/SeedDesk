@@ -1,0 +1,5 @@
+{
+  "unavailable": "Impossibile controllare lo spazio di archiviazione",
+  "home": "Impossibile controllare lo spazio libero nella cartella home. SeedDesk riproverà.",
+  "state": "Impossibile controllare lo spazio libero per lo stato salvato delle applicazioni. SeedDesk riproverà."
+}

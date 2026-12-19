@@ -1,0 +1,405 @@
+{
+  "app.rs": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ],
+    "flake": true
+  },
+  "busctl.rs": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ]
+  },
+  "ending.rs": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ],
+    "flake": true
+  },
+  "format.rs": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ]
+  },
+  "inspect.rs": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ]
+  },
+  "install.rs": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ]
+  },
+  "layout.rs": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ]
+  },
+  "main.rs": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ]
+  },
+  "paint.rs": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ]
+  },
+  "performance.rs": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "check-app-task-manager"
+    ],
+    "flake": true
+  },
+  "priority.rs": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ]
+  },
+  "record.rs": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ]
+  },
+  "remote.rs": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ]
+  },
+  "stalls.rs": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ]
+  },
+  "theme.rs": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ]
+  },
+  "titles.rs": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ]
+  },
+  "udisks.rs": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ]
+  },
+  "worker.rs": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ]
+  },
+  "style_gallery.rs": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin"
+    ],
+    "flake": true
+  },
+  "test_support.rs": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "check-app-task-manager"
+    ],
+    "flake": true
+  },
+  "locale.rs": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ]
+  },
+  "locale.en.json": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ]
+  },
+  "locale.de.json": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ]
+  },
+  "locale_tests.rs": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ],
+    "flake": true
+  },
+  "machines.rs": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ]
+  },
+  "locale.fr.json": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ]
+  },
+  "locale.es.json": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ]
+  },
+  "locale.pt_BR.json": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ]
+  },
+  "locale.it.json": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ]
+  },
+  "locale.nl.json": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ]
+  },
+  "locale.pl.json": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ]
+  },
+  "locale.ru.json": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ]
+  },
+  "locale.uk.json": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ]
+  },
+  "locale.tr.json": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ]
+  },
+  "locale.zh_CN.json": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ]
+  },
+  "locale.ko.json": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ]
+  },
+  "locale.ja.json": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ]
+  },
+  "locale.translations.json": {
+    "jobs": []
+  },
+  "footage.rs": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ]
+  },
+  "startup_state.rs": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ]
+  },
+  "startup_state_tests.rs": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin"
+    ],
+    "flake": true
+  }
+}

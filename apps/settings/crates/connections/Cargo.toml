@@ -1,0 +1,66 @@
+[package]
+name = "seeddesk-settings-connections"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[features]
+test-support = ["seeddesk-app-bluetooth/test-support", "seeddesk-app-network-manager/test-support", "seeddesk-settings-ui/test-support", "seeddesk-app-documents/test-support", "seeddesk-app-drawing/test-support", "seeddesk-app-media/test-support", "seeddesk-app-services/test-support", "seeddesk-app-storage/test-support", "seeddesk-app-ui/test-support", "seeddesk-app-widgets/test-support", "seeddesk-app-window/test-support", "seeddesk-atomic-file/test-support"]
+
+[dependencies]
+# Canonical native service implementations; none depends on this page family.
+seeddesk-app-bluetooth = { version="*", registry="seeddesk-app-api" }
+seeddesk-app-obex = { version="*", registry="seeddesk-app-api" }
+seeddesk-app-network-manager = { version="*", registry="seeddesk-app-api" }
+# Profile preferences retain atomic replacement across process termination.
+seeddesk-atomic-file = { version="*", registry="seeddesk-app-api" }
+
+# Private Settings contracts, palette adapters and localized page text.
+seeddesk-settings-ui = { path = "../ui" }
+# The shared app crates this app builds on: each one for what it uses
+# (docs/agents/reference/APPS.md, "Build on the shared crates first").
+seeddesk-app-documents = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-drawing = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-media = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-services = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-storage = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-widgets = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-window = { version = "*", registry = "seeddesk-app-api" }
+# Clipboard and inventory value types.
+seeddesk-app-ui = { version = "*", registry = "seeddesk-app-api" }
+# Existing generic settings forms.
+seeddesk-control-ui = { version = "*", registry = "seeddesk-app-api" }
+# Shared input, appearance and accessibility contracts.
+seeddesk-ui = { version = "*", registry = "seeddesk-app-api" }
+# Locale identity for page refreshes.
+seeddesk-locale = { version = "*", registry = "seeddesk-app-api" }
+# Existing keyboard and seat event vocabulary.
+smithay-client-toolkit = { version = "=0.21.1", default-features = false, features = ["xkbcommon"] }
+# Service and inspection value serialization.
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.157"
+
+[dev-dependencies]
+# Raw observations and disposable private service fixtures.
+seeddesk-app-bluetooth = { version="*", registry="seeddesk-app-api", features=["test-support"] }
+seeddesk-app-network-manager = { version="*", registry="seeddesk-app-api", features=["test-support"] }
+
+# The shared crates' test support: scratch directories, test windows and
+# fixtures, as every app's tests compile them.
+seeddesk-app-documents = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-drawing = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-media = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-services = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-storage = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-ui = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-widgets = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-window = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-atomic-file = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-settings-ui = { path = "../ui", features = ["test-support"] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+[lints.clippy]
+all = { level = "deny", priority = -1 }

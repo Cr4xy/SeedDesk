@@ -1,0 +1,41 @@
+[package]
+name = "seeddesk-app-network"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+[workspace]
+
+# This workspace builds SeedDesk's own copy of the toolkit, as every app graph
+# reaching the shared window shell does (scripts/app_api.py, the root
+# `[patch.crates-io]`): the shell builds on SeedDesk's change to its windows.
+[patch.crates-io]
+smithay-client-toolkit = { path = "../../../third-party/smithay-client-toolkit" }
+
+[features]
+# The bounded HTTP client alone: no picture, document or window crate.
+http-client = ["dep:ureq"]
+# The client and web pictures, which documents' rich text shows.
+http = ["http-client", "dep:seeddesk-app-documents"]
+test-support = ["seeddesk-app-storage/test-support"]
+sign-in = ["http"]
+
+[dependencies]
+seeddesk-app-storage = { path = "../seeddesk-app-storage" }
+seeddesk-app-services = { path = "../seeddesk-app-services" }
+seeddesk-app-media = { path = "../seeddesk-app-media" }
+seeddesk-app-documents = { path = "../seeddesk-app-documents", optional = true }
+seeddesk-atomic-file = { path = "../../seeddesk-atomic-file" }
+seeddesk-wait = { path = "../../seeddesk-wait" }
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.157"
+ureq = { version = "=3.5.2", default-features = false, features = ["rustls"], optional = true }
+
+[dev-dependencies]
+seeddesk-app-storage = { path = "../seeddesk-app-storage", features = ["test-support"] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+[lints.clippy]
+all = { level = "deny", priority = -1 }

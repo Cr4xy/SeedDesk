@@ -1,0 +1,172 @@
+{
+  "network_service.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk",
+      "vm-full-protocols"
+    ]
+  },
+  "agent_models.json": {
+    "jobs": [
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "clippy-seeddesk-workflow",
+      "clippy-seeddesk-mutator",
+      "tests-workflow",
+      "tests-merge-manager-repair",
+      "tests-mutator-agents",
+      "tests-mutator-frontend",
+      "py-mutator-scenarios",
+      "vm-mutator-conversation-chain"
+    ]
+  },
+  "compositor.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk",
+      "vm-full-session-chain",
+      "py-gate-lanes",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "tests-root-actual-clients"
+    ]
+  },
+  "dedicated_cores.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk"
+    ]
+  },
+  "input_thread.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk",
+      "vm-full-session-chain",
+      "vm-full-keyboard-clipboard",
+      "py-gate-records",
+      "tests-root-headless-session"
+    ]
+  },
+  "lib.rs": {
+    "jobs": [
+      "@root-library",
+      "vm-vkms-rendering",
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "fmt-seeddesk",
+      "py-gate-records"
+    ]
+  },
+  "protocol_servers.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-headless-session"
+    ]
+  },
+  "restart_handoff.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk",
+      "tests-root-nd-lib-seeddesk",
+      "tests-root-bin-seeddeskctl",
+      "check-production-root-controller",
+      "clippy-root-controller",
+      "tests-root-controller",
+      "build-rust-root-controller"
+    ]
+  },
+  "x_drag_bridge.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk",
+      "vm-full-x11",
+      "py-gate-records",
+      "tests-root-headless-session"
+    ]
+  },
+  "locations.conf": {
+    "jobs": [
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-core",
+      "tests-root-lib-seeddesk",
+      "tests-root-bin-seeddeskctl",
+      "tests-root-nd-bin-seeddeskctl",
+      "tests-mutator-workspace",
+      "py-gate-records",
+      "py-mutator-scenarios",
+      "check-production-root-controller",
+      "clippy-root-controller",
+      "tests-root-controller",
+      "build-rust-root-controller",
+      "build-rust-core",
+      "build-rust-tool-sandbox",
+      "tests-tool-sandbox",
+      "tests-sdscheduler",
+      "py-root-boundary"
+    ]
+  },
+  "privileged_hid.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk"
+    ]
+  },
+  "restart_handoff_agreement.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-no-default-features",
+      "tests-root-nd-lib-seeddesk"
+    ],
+    "flake": true
+  },
+  "desktop_action_command.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk",
+      "tests-root-nd-lib-seeddesk"
+    ]
+  }
+}

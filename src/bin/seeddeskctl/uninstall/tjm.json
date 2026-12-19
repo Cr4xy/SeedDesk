@@ -1,0 +1,59 @@
+{
+  "account.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "tests-root-bin-seeddeskctl",
+      "tests-root-nd-bin-seeddeskctl",
+      "py-gate-records"
+    ]
+  },
+  "account_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-bin-seeddeskctl",
+      "tests-root-nd-bin-seeddeskctl"
+    ],
+    "flake": true
+  },
+  "advisory.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "tests-root-bin-seeddeskctl",
+      "tests-root-nd-bin-seeddeskctl"
+    ]
+  },
+  "advisory_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-bin-seeddeskctl",
+      "tests-root-nd-bin-seeddeskctl"
+    ],
+    "flake": true
+  },
+  "dependents.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "tests-root-bin-seeddeskctl",
+      "tests-root-nd-bin-seeddeskctl",
+      "py-gate-records"
+    ]
+  }
+}

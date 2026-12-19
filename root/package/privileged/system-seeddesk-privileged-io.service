@@ -1,0 +1,44 @@
+[Unit]
+Description=SeedDesk content-free process I/O counters
+PartOf=seeddesk-privileged.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I -B /usr/lib/seeddesk/privileged-service.py process-io
+Environment=PATH=/usr/bin:/bin
+# Reading other accounts' /proc/<pid>/io needs ptrace read access and DAC
+# read bypass, never uid 0 or write authority.
+DynamicUser=yes
+AmbientCapabilities=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+CapabilityBoundingSet=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+UMask=0077
+NoNewPrivileges=yes
+SystemCallFilter=@system-service
+# Ptrace authority must never write: deny the syscalls that alter another
+# process through it, even those @system-service never grants.
+SystemCallFilter=~process_vm_writev process_vm_readv ptrace pidfd_getfd
+SystemCallErrorNumber=EPERM
+SystemCallArchitectures=native
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+PrivateDevices=yes
+ProtectHostname=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+RestrictSUIDSGID=yes
+TasksMax=32
+LimitNOFILE=256
+MemoryMax=256M
+RestrictAddressFamilies=AF_UNIX
+ProtectHome=yes
+ProtectSystem=strict
+# Reads only; /proc/<pid>/mem and every other proc attribute refuse writes.
+ReadOnlyPaths=/proc
+PrivateTmp=yes
+Restart=on-failure
+RestartSec=2s

@@ -1,0 +1,11 @@
+{
+  "title": "Uygulama başlatıcısı eklensin mi?",
+  "requester": "İsteyen",
+  "explanation": "Bu, bu uygulamanın varsayılan komutunu başlatan bir menü girdisi ekler.",
+  "name": "Başlatıcı adı",
+  "cancel": "İptal",
+  "create": "Başlatıcı ekle",
+  "up": "Yukarı kaydır",
+  "down": "Aşağı kaydır",
+  "overlay": "Uygulama başlatıcısı isteği"
+}

@@ -1,0 +1,11 @@
+{
+  "tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-core",
+      "tests-core"
+    ],
+    "flake": true
+  }
+}

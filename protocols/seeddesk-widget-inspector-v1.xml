@@ -1,0 +1,455 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="seeddesk_widget_inspector_v1">
+  <copyright>
+    Copyright (c) 2026 Brotcrunsher and SeedDesk contributors
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+  </copyright>
+
+  <description summary="source-aware inspection of the widget under a desktop point">
+    This extension lets a client describe the hierarchy it drew at a point on
+    one of its surfaces, and lets a client ask the desktop to run one modal
+    point-at-widget interaction.
+
+    The desktop owns picking policy, input capture, highlighting, hierarchy
+    selection, and which window is queried.  A surface provider owns only its
+    own hit test and source metadata.  Results are JSON values whose bounded
+    schema is defined by SeedDesk's widget_inspection module; keeping the
+    evolving hierarchy payload out of the Wayland object graph lets the
+    extension add metadata without multiplying staging requests. Version 4
+    also lets an explicitly participating surface enumerate its bounded
+    semantic forest. It is a diagnostic contract, not a general accessibility
+    interface; older providers are reported as unsupported rather than treated
+    as empty. Version 7 lets a participating surface answer app calls: typed
+    requests a Mutator chat makes of a window the person shared with it
+    through Take Over, whose bounded schema is SeedDesk's app_calls module.
+    Version 8 lets such a call pass files: each arrives as a read-only
+    descriptor before the call that names it. Version 9 lets a surface ask
+    whether one press it received was the person's own or made by an agent.
+
+    A JSON value is not bounded by what one Wayland message carries, and both
+    directions therefore send a long one in parts.  Version 2 added
+    result_chunk and picked_chunk for that; before it, a hierarchy longer than
+    one message could not be sent at all. Version 3 added a separate
+    window-process pick whose result is authenticated by the compositor rather
+    than trusted from the selected client.
+  </description>
+
+  <interface name="seeddesk_widget_inspector_manager_v1" version="9">
+    <description summary="register inspection providers and start picks"/>
+
+    <request name="destroy" type="destructor"/>
+
+    <request name="inspect_surface">
+      <description summary="provide widget inspection for one surface">
+        Registers the object as the hierarchy provider for surface.  A
+        surface has at most one live provider.  Child subsurfaces without a
+        provider inherit the nearest provider in their parent chain. A
+        duplicate or over-limit provider remains an inert object until the
+        client destroys it; it does not terminate the connection.
+      </description>
+      <arg name="id" type="new_id" interface="seeddesk_widget_inspector_v1"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+
+    <request name="pick">
+      <description summary="start one desktop-wide point-at-widget interaction">
+        The returned object receives either one picked hierarchy or one
+        cancellation.  The desktop swallows the confirming click.  Only the
+        program that offers the person this pick may start it; any other
+        client's request is cancelled at once.
+      </description>
+      <arg name="id" type="new_id" interface="seeddesk_widget_pick_v1"/>
+    </request>
+
+    <request name="pick_window_process" since="3">
+      <description summary="start one desktop-wide window-process pick">
+        The returned object receives the kernel-authenticated process behind
+        the selected window, or a cancellation. The desktop owns highlighting
+        and swallows the confirming click. The selected client cannot name a
+        process outside the launch the compositor authenticated for it. Only
+        the programs that offer the person this pick may start it; any other
+        client's request is cancelled at once.
+      </description>
+      <arg name="id" type="new_id" interface="seeddesk_window_process_pick_v1"/>
+    </request>
+  </interface>
+
+  <interface name="seeddesk_widget_inspector_v1" version="9">
+    <description summary="the hierarchy provider for one surface"/>
+
+    <request name="destroy" type="destructor"/>
+
+    <request name="result">
+      <description summary="answer an inspect event with a hierarchy">
+        Payload is a WidgetInspectionPayload JSON value, or the last part of
+        one whose earlier parts were sent with result_chunk.  Every region is
+        in surface-local scene units and every node must contain the query
+        point.  The compositor validates and translates it to desktop space. A
+        stale query is ignored; a malformed, oversized, or geometrically
+        invalid result is handled as unavailable. Neither response error
+        terminates the client's connection.
+      </description>
+      <arg name="query" type="uint"/>
+      <arg name="payload" type="string"/>
+    </request>
+
+    <request name="unavailable">
+      <description summary="the surface has no useful answer for this query"/>
+      <arg name="query" type="uint"/>
+    </request>
+
+    <request name="result_chunk" since="2">
+      <description summary="carry an earlier part of a long answer">
+        Appends part to the payload the next result request for the same query
+        completes.  Any number of chunks may precede that result.
+
+        One Wayland message carries a few kilobytes and no more: a longer one
+        is not shortened by the connection, the write fails and the connection
+        fails with it.  A hierarchy that describes a drawn shape as the boxes
+        it really covers is larger than one message long, so a provider with a
+        long answer sends it in parts rather than losing its connection to a
+        single oversized one.
+
+        Chunks whose query is not the one the following result names are
+        discarded, as are chunks for a query that never completes.  A payload
+        assembled past the schema's own size limit is handled as unavailable.
+        Neither terminates the client's connection.
+      </description>
+      <arg name="query" type="uint"/>
+      <arg name="part" type="string"/>
+    </request>
+
+    <request name="inventory_result" since="4">
+      <description summary="answer an inventory event with a bounded forest">
+        Payload is a WidgetInventoryPayload JSON value, or the last part of
+        one whose earlier parts were sent with inventory_result_chunk. Every
+        region is surface-local. The provider declares whether it enumerated
+        the complete source and the exact total when known. Malformed or
+        oversized answers become unavailable without terminating the client.
+      </description>
+      <arg name="query" type="uint"/>
+      <arg name="payload" type="string"/>
+    </request>
+
+    <request name="inventory_result_chunk" since="4">
+      <description summary="carry an earlier part of a long inventory answer">
+        Chunks have the same assembly and byte-bound rules as result_chunk.
+      </description>
+      <arg name="query" type="uint"/>
+      <arg name="part" type="string"/>
+    </request>
+
+    <request name="inventory_unavailable" since="4">
+      <description summary="this participating provider cannot answer now"/>
+      <arg name="query" type="uint"/>
+    </request>
+
+    <event name="inspect">
+      <description summary="describe what the surface drew at this point">
+        Coordinates are surface-local logical coordinates.  Query is an
+        opaque serial that the response must echo.
+      </description>
+      <arg name="query" type="uint"/>
+      <arg name="x" type="fixed"/>
+      <arg name="y" type="fixed"/>
+    </event>
+
+    <event name="inventory" since="4">
+      <description summary="enumerate this surface's bounded semantic UI">
+        Query is opaque and must be echoed. max_nodes is the hard maximum the
+        response may carry; the provider still declares the untruncated total
+        when it knows it.
+      </description>
+      <arg name="query" type="uint"/>
+      <arg name="max_nodes" type="uint"/>
+    </event>
+    <request name="target_geometry" since="5">
+      <description summary="publish only the actual current keyboard target">
+        Sent only for the current observe_target_geometry token, after input
+        or layout changed actual owner facts. Availability 0 means unavailable,
+        1 names a visible surface-local logical rectangle, 2 means the actual
+        target is offscreen. Target is a stable control identity, never a label.
+        Revisions increase within this provider lifetime. No text or inventory
+        is sent. Stale or invalid updates are ignored without disconnecting.
+      </description>
+      <arg name="observation" type="uint"/>
+      <arg name="revision_hi" type="uint"/>
+      <arg name="revision_lo" type="uint"/>
+      <arg name="target" type="string"/>
+      <arg name="availability" type="uint"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </request>
+
+    <event name="observe_target_geometry" since="5">
+      <description summary="start or retire compact current-target observation">
+        Enabled is 1 while this exact surface is observed and 0 otherwise.
+        Echo observation in every target_geometry update; a replacement token
+        retires every earlier update, even if focus later returns here.
+        Start with the current fact, then report only actual changes. This is
+        independent of reader registration and never requests a control tree.
+      </description>
+      <arg name="enabled" type="uint"/>
+      <arg name="observation" type="uint"/>
+    </event>
+
+
+    <event name="observe_pointer_target" since="6">
+      <description summary="observe actual hover identity independently of keyboard focus">
+        Enabled 1 requests the current owner fact for this token, then changes
+        after actual input or interaction-map changes. Enabled 0 retires all
+        observation and assisted state. A replacement token invalidates earlier
+        reports. Empty target and operations 0 report unavailable support.
+      </description>
+      <arg name="enabled" type="uint"/>
+      <arg name="observation" type="uint"/>
+    </event>
+
+    <request name="pointer_target" since="6">
+      <description summary="publish the actual current hover control incarnation">
+        Target is an opaque content-free incarnation; revision changes on
+        replacement, layout, availability or action meaning. Bounds are local
+        logical pixels. Operations is a bitset: primary click 1, secondary
+        click 2, cancellable drag 4. Unknown bits grant no authority. Control
+        is ordinary 0, explicitly declared aid Resume 1 or Cancel 2. Policy
+        must authenticate its controller; this metadata grants no authority.
+      </description>
+      <arg name="observation" type="uint"/>
+      <arg name="revision_hi" type="uint"/>
+      <arg name="revision_lo" type="uint"/>
+      <arg name="target" type="string"/>
+      <arg name="operations" type="uint"/>
+      <arg name="control" type="uint"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </request>
+
+    <event name="assist_pointer" since="6">
+      <description summary="reconfirm and execute one assisted operation atomically">
+        No physical input or activation serial is granted. The owner reconfirms
+        the exact target/control/revision at the point in the same dispatch as the
+        action. Operation 0 primary click, 1 secondary click, 2 begin drag,
+        3 drop, 4 cancel, 5 drag motion. Cancel aborts only the assisted hold,
+        never a physical hold or successful drop. Motion and cancel have request
+        0 and use the retained source. Successful motion and cancellation need
+        no result; refused motion reports result 0, accepted 0 and retires the
+        assisted hold. Other operations echo request exactly once in assist_pointer_result. Unsupported means
+        refused, never a guessed target or fallback synthetic button.
+      </description>
+      <arg name="request" type="uint"/>
+      <arg name="observation" type="uint"/>
+      <arg name="revision_hi" type="uint"/>
+      <arg name="revision_lo" type="uint"/>
+      <arg name="target" type="string"/>
+      <arg name="operation" type="uint"/>
+      <arg name="control" type="uint"/>
+      <arg name="x" type="fixed"/>
+      <arg name="y" type="fixed"/>
+    </event>
+
+    <request name="assist_pointer_result" since="6">
+      <description summary="the exact owner operation was accepted or refused"/>
+      <arg name="request" type="uint"/>
+      <arg name="accepted" type="uint"/>
+    </request>
+
+    <event name="call_chunk" since="7">
+      <description summary="carry an earlier part of a long app call">
+        Appends part to the request the next call event for the same query
+        completes, with the same assembly rules as result_chunk.
+      </description>
+      <arg name="query" type="uint"/>
+      <arg name="part" type="string"/>
+    </event>
+
+    <event name="call" since="7">
+      <description summary="answer one app call">
+        Request is an app_calls Request JSON value, or the last part of one
+        whose earlier parts arrived as call_chunk. The compositor sends it
+        only while the person's Take Over grant covers this window and its
+        control is not paused. Query is opaque and must be echoed exactly once
+        by call_result or call_unavailable; the provider may answer in a later
+        dispatch. The provider owns the meaning of the call and revalidates
+        any control or command against its current state before acting. A
+        call carries no input serial, activation token or clipboard authority.
+      </description>
+      <arg name="query" type="uint"/>
+      <arg name="request" type="string"/>
+    </event>
+
+    <request name="call_result_chunk" since="7">
+      <description summary="carry an earlier part of a long app call reply">
+        Chunks have the same assembly and byte-bound rules as result_chunk.
+      </description>
+      <arg name="query" type="uint"/>
+      <arg name="part" type="string"/>
+    </request>
+
+    <request name="call_picture" since="7">
+      <description summary="attach the picture the next call_result declares">
+        Picture is a memfd holding exactly size bytes of one PNG, sealed
+        against writing, shrinking and growing, so its content cannot change
+        and reading it cannot block. It must precede the call_result for the
+        same query, whose reply declares the picture's width and height. An
+        unsealed, oversized or mismatched picture makes the answer
+        unavailable without terminating the client.
+      </description>
+      <arg name="query" type="uint"/>
+      <arg name="picture" type="fd"/>
+      <arg name="size" type="uint"/>
+    </request>
+
+    <request name="call_result" since="7">
+      <description summary="answer a call event">
+        Payload is an app_calls Reply JSON value, or the last part of one whose
+        earlier parts were sent with call_result_chunk. It reports what the
+        provider actually did. A stale query is ignored; a malformed or
+        oversized reply is handled as unavailable. Neither terminates the
+        client's connection.
+      </description>
+      <arg name="query" type="uint"/>
+      <arg name="payload" type="string"/>
+    </request>
+
+    <request name="call_unavailable" since="7">
+      <description summary="this provider cannot answer this call now">
+        The provider did not act on the call.
+      </description>
+      <arg name="query" type="uint"/>
+    </request>
+
+    <event name="call_file" since="8">
+      <description summary="pass one file to the next call">
+        File is a descriptor opened for reading only on a regular file of
+        size_high * 2^32 + size_low bytes, whose own name, without any
+        directory, is name. The compositor never opens a path: the Mutator
+        opened it where the chat may read and the compositor checked its
+        access mode, type and size. Every file of a call arrives before the
+        call event for the same query, in the order of index, starting at 0;
+        the call's request names a file by its index where a file parameter
+        takes it. The provider checks the files against its declaration as
+        it checks the call, and closes every file the call does not keep
+        when the call is answered.
+      </description>
+      <arg name="query" type="uint"/>
+      <arg name="index" type="uint"/>
+      <arg name="file" type="fd"/>
+      <arg name="size_high" type="uint"/>
+      <arg name="size_low" type="uint"/>
+      <arg name="name" type="string"/>
+    </event>
+
+    <request name="check_press" since="9">
+      <description summary="ask who made one press">
+        Serial is that of a button, key, touch or pen press this client
+        received. The compositor answers with press_origin for the same
+        serial. Asked while the press is held or just after it: the answer
+        for a press the compositor no longer remembers is 0.
+
+        This is for an action that must be the person's own, such as
+        recording a microphone while a button is held. It grants nothing.
+      </description>
+      <arg name="serial" type="uint"/>
+    </request>
+
+    <event name="press_origin" since="9">
+      <description summary="whether the press was the person's own">
+        Own is 1 when the press with this serial was delivered to a surface
+        of this client from a device physically attached to the seat, and 0
+        for everything else: input a Mutator chat made through Take Over,
+        remote and virtual input, another client's press, and a press that
+        is forgotten or never happened.
+      </description>
+      <arg name="serial" type="uint"/>
+      <arg name="own" type="uint"/>
+    </event>
+
+  </interface>
+
+  <interface name="seeddesk_widget_pick_v1" version="2">
+    <description summary="one requested point-at-widget interaction"/>
+
+    <request name="destroy" type="destructor">
+      <description summary="cancel or forget this pick"/>
+    </request>
+
+    <event name="picked">
+      <description summary="the selected hierarchy and selected depth">
+        Payload is a WidgetSelection JSON value, or the last part of one whose
+        earlier parts arrived as picked_chunk.  Exactly one terminal event is
+        sent for a pick. Selections created through manager version 4 also
+        identify the compositor's canonical provider window, or explicitly
+        say the selection is shell UI, so identical client nodes in
+        overlapping windows stay distinct.
+      </description>
+      <arg name="payload" type="string"/>
+    </event>
+
+    <event name="cancelled">
+      <description summary="the interaction ended without a selection"/>
+      <arg name="reason" type="string"/>
+    </event>
+
+    <event name="picked_chunk" since="2">
+      <description summary="carry an earlier part of a long selection">
+        Appends part to the payload the following picked event completes, for
+        the same reason a provider sends a long answer in parts: one Wayland
+        message carries a few kilobytes and a selection can be larger.
+
+        A picker bound below version 2 cannot receive this event, so a
+        selection too long for one message is answered with cancelled rather
+        than with a message the connection could not carry.
+      </description>
+      <arg name="part" type="string"/>
+    </event>
+  </interface>
+
+  <interface name="seeddesk_window_process_pick_v1" version="1">
+    <description summary="one requested point-at-window-process interaction"/>
+
+    <request name="destroy" type="destructor">
+      <description summary="cancel or forget this pick"/>
+    </request>
+
+    <event name="picked">
+      <description summary="the selected window's authenticated process">
+        Pid is the broker-authenticated process responsible for the selected
+        window. Native Wayland uses the connection's kernel credentials. An
+        X11 PID hint is accepted only inside its broker-tracked launch and
+        otherwise resolves to that launch's root. Start_ticks is the same
+        Linux /proc start-time counter split into high and low halves. A
+        consumer must match both before acting, because a process number can
+        be reused after its process exits.
+      </description>
+      <arg name="pid" type="uint"/>
+      <arg name="start_ticks_hi" type="uint"/>
+      <arg name="start_ticks_lo" type="uint"/>
+    </event>
+
+    <event name="cancelled">
+      <description summary="the interaction ended without a process"/>
+      <arg name="reason" type="string"/>
+    </event>
+  </interface>
+</protocol>

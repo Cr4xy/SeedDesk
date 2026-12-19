@@ -1,0 +1,52 @@
+{
+  "Cargo.lock": {
+    "jobs": [
+      "py-release-acceptance",
+      "py-apps-catalog",
+      "@app-payloads",
+      "osv-shared-seeddesk-app-commons",
+      "osv-shared-seeddesk-app-network",
+      "tests-shared-seeddesk-app-network",
+      "build-rust-shared-seeddesk-app-commons",
+      "clippy-seeddesk-app-commons"
+    ]
+  },
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-seeddesk-app-commons",
+      "@app-test-builds-using-seeddesk-app-commons",
+      "app-catalog",
+      "py-apps-catalog",
+      "py-gate-lanes",
+      "py-test-job-coverage",
+      "@app-tests-of-seeddesk-app-commons",
+      "@app-payloads-using-seeddesk-app-commons",
+      "doctests-seeddesk-app-commons",
+      "@app-checks-exercising-seeddesk-app-commons",
+      "@app-lockfiles-using-seeddesk-app-commons",
+      "osv-shared-seeddesk-app-commons",
+      "osv-shared-seeddesk-app-network",
+      "tests-shared-seeddesk-app-network",
+      "fmt-seeddesk-app-toolkit",
+      "fmt-seeddesk-app-network",
+      "@app-test-builds-using-seeddesk-app-toolkit",
+      "@app-test-builds-using-seeddesk-app-network",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-network",
+      "@app-payloads-using-seeddesk-app-toolkit",
+      "@app-payloads-using-seeddesk-app-network",
+      "doctests-seeddesk-app-toolkit",
+      "doctests-seeddesk-app-network",
+      "@app-checks-exercising-seeddesk-app-toolkit",
+      "@app-checks-exercising-seeddesk-app-network",
+      "@app-lockfiles-using-seeddesk-app-toolkit",
+      "@app-lockfiles-using-seeddesk-app-network",
+      "clippy-seeddesk-app-commons"
+    ]
+  },
+  "third-party-licenses.json": {
+    "jobs": [
+      "py-apps-catalog"
+    ]
+  }
+}

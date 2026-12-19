@@ -1,0 +1,17 @@
+{
+  "title": "Elegir un color de la pantalla",
+  "begin": "Elegir color",
+  "confirm": "Usar color",
+  "cancel": "Cancelar",
+  "question.intro": "Esta aplicación quiere leer un color de su pantalla.",
+  "question.freeze": "Elegir color congela la pantalla. Todavía no se comparte nada.",
+  "question.confirm": "Al confirmar un píxel solo se comparte su color. Esc cancela.",
+  "selecting.point": "Mueva el puntero para seleccionar un píxel de la pantalla congelada.",
+  "selecting.keys": "Las flechas mueven un píxel. Tab / Shift+Tab cambian de pantalla.",
+  "selecting.confirm": "Haga clic en un píxel, o use Usar color o Enter, para compartirlo. Esc cancela.",
+  "requester.identified": "Solicitado por",
+  "requester.unidentified": "SeedDesk no puede identificar el programa que hace la solicitud.",
+  "target.coordinates": "{output}: {x}, {y}",
+  "target.none": "Apunte a un píxel de la pantalla para seleccionarlo.",
+  "question.status": "Puede cancelar sin compartir ningún color."
+}

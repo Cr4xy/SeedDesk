@@ -1,0 +1,205 @@
+{
+  "arch_install.py": {
+    "jobs": [
+      "py-fresh-install-footprint"
+    ]
+  },
+  "cleanup.py": {
+    "jobs": [
+      "py-fresh-install-footprint"
+    ]
+  },
+  "desktop_checks.py": {
+    "jobs": [
+      "py-fresh-install-footprint"
+    ]
+  },
+  "execution.py": {
+    "jobs": [
+      "py-fresh-install-footprint"
+    ]
+  },
+  "fedora_install.py": {
+    "jobs": [
+      "py-fresh-install-footprint"
+    ]
+  },
+  "fedora_control_evidence.json": {
+    "jobs": [
+      "py-fresh-install-footprint"
+    ]
+  },
+  "fixture_support.py": {
+    "jobs": [
+      "py-fresh-install-footprint"
+    ],
+    "flake": true
+  },
+  "footprint.py": {
+    "jobs": [
+      "py-fresh-install-footprint"
+    ]
+  },
+  "footprint_collect.py": {
+    "jobs": [
+      "py-fresh-install-footprint"
+    ]
+  },
+  "fresh_install.py": {
+    "jobs": [
+      "py-fresh-install-footprint",
+      "py-test-job-gate"
+    ]
+  },
+  "guest_harness.py": {
+    "jobs": [
+      "py-fresh-install-footprint",
+      "py-test-job-gate"
+    ]
+  },
+  "guest_profiles.py": {
+    "jobs": [
+      "py-fresh-install-footprint"
+    ]
+  },
+  "keyboard_input.py": {
+    "jobs": [
+      "py-fresh-install-footprint"
+    ]
+  },
+  "inspect_guest.py": {
+    "jobs": [
+      "py-fresh-install-footprint"
+    ]
+  },
+  "host_tools.py": {
+    "jobs": [
+      "py-fresh-install-footprint"
+    ]
+  },
+  "orphan_cleanup.py": {
+    "jobs": [
+      "py-fresh-install-footprint"
+    ]
+  },
+  "probe_packages.py": {
+    "jobs": [
+      "py-fresh-install-footprint"
+    ]
+  },
+  "package_guest.py": {
+    "jobs": [
+      "py-fresh-install-footprint"
+    ]
+  },
+  "package_scenarios.py": {
+    "jobs": [
+      "py-fresh-install-footprint"
+    ]
+  },
+  "recovery_guest.py": {
+    "jobs": [
+      "py-fresh-install-footprint"
+    ]
+  },
+  "recovery_scenarios.py": {
+    "jobs": [
+      "py-fresh-install-footprint"
+    ]
+  },
+  "service_probe.py": {
+    "jobs": [
+      "py-fresh-install-footprint"
+    ]
+  },
+  "runtime_probe.py": {
+    "jobs": [
+      "py-fresh-install-footprint"
+    ]
+  },
+  "update_guest.py": {
+    "jobs": [
+      "py-fresh-install-footprint"
+    ]
+  },
+  "update_scenarios.py": {
+    "jobs": [
+      "py-fresh-install-footprint"
+    ]
+  },
+  "stock_holds.py": {
+    "jobs": [
+      "py-fresh-install-footprint"
+    ]
+  },
+  "stock_settle.py": {
+    "jobs": [
+      "py-fresh-install-footprint"
+    ]
+  },
+  "test_footprint.py": {
+    "flake": true,
+    "jobs": [
+      "py-fresh-install-footprint"
+    ]
+  },
+  "test_ubuntu.py": {
+    "jobs": [
+      "py-fresh-install-footprint"
+    ],
+    "flake": true
+  },
+  "ubuntu_control_evidence.json": {
+    "jobs": [
+      "py-fresh-install-footprint"
+    ]
+  },
+  "ubuntu_install.py": {
+    "jobs": [
+      "py-fresh-install-footprint"
+    ]
+  },
+  "upgrade_guest.py": {
+    "jobs": [
+      "py-fresh-install-footprint"
+    ]
+  },
+  "develop_guest.py": {
+    "jobs": [
+      "py-fresh-install-footprint"
+    ]
+  },
+  "development_runner.py": {
+    "jobs": [
+      "py-fresh-install-footprint"
+    ]
+  },
+  "development_startup_observer.py": {
+    "jobs": [
+      "py-fresh-install-footprint"
+    ]
+  },
+  "development_jobs.py": {
+    "jobs": [
+      "py-fresh-install-footprint"
+    ]
+  },
+  "test_develop.py": {
+    "jobs": [
+      "py-fresh-install-footprint"
+    ],
+    "flake": true
+  },
+  "test_fedora.py": {
+    "jobs": [
+      "py-fresh-install-footprint"
+    ],
+    "flake": true
+  },
+  "test_upgrade.py": {
+    "jobs": [
+      "py-fresh-install-footprint"
+    ],
+    "flake": true
+  }
+}

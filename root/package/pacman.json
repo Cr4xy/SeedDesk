@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "source": "root/package/pacman/post_install",
+      "path": "postinst",
+      "root": true
+    },
+    {
+      "source": "root/package/pacman/pre_remove",
+      "path": "prerm",
+      "root": true
+    },
+    {
+      "source": "root/package/pacman/post_remove",
+      "path": "postrm",
+      "root": true
+    },
+    {
+      "source": "root/package/pacman/post_upgrade",
+      "path": "post_upgrade",
+      "root": true
+    }
+  ]
+}

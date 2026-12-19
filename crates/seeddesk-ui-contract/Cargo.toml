@@ -1,0 +1,31 @@
+# The plain data the shared toolkit and the core exchange: input-method
+# transactions, assisted-pointer operations, app calls, inventory identities
+# and values, application phases, the toolkit's clock hook, the desktop
+# background choice with its owned image and the names of the installed font
+# and catalog assets, and the rule by which text from elsewhere is shown on one
+# line.
+# Nothing here shapes text, paints, plays sound or holds a font, so
+# seeddesk-core builds on it without the toolkit, and every app reaches it
+# only through the toolkit crates, never the core through it.
+[package]
+name = "seeddesk-ui-contract"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[dependencies]
+# Transactions, pointer operations and app calls keep their existing wire forms.
+serde = { version = "=1.0.228", features = ["derive"] }
+# App call arguments and results are arbitrary bounded JSON values.
+serde_json = "=1.0.157"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"

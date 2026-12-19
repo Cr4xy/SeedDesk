@@ -1,0 +1,742 @@
+{
+  "app.rs": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "vm-desktop-services",
+      "vm-mutator-interactive-exchange",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "app_launcher.rs": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "vm-full-session-chain",
+      "vm-desktop-services",
+      "vm-desktop-sshfs",
+      "vm-mutator-window-control",
+      "vm-desktop-appearance",
+      "vm-desktop-application-shortcuts",
+      "vm-full-display-configuration",
+      "vm-mutator-interactive-exchange",
+      "vm-desktop-power",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "app_launcher_tests.rs": {
+    "flake": true,
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm"
+    ]
+  },
+  "appearance_tests.rs": {
+    "flake": true,
+    "jobs": [
+      "fmt-app-seedterm",
+      "vm-desktop-services",
+      "vm-mutator-interactive-exchange",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "vm-desktop-appearance",
+      "vm-desktop-application-shortcuts",
+      "build-seedterm-footage"
+    ]
+  },
+  "boxdraw.rs": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "click_sequence.rs": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "colour.rs": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "commands.rs": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "vm-desktop-services",
+      "vm-mutator-interactive-exchange",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "font.rs": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "font_cache_tests.rs": {
+    "flake": true,
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm"
+    ]
+  },
+  "geom.rs": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "grid.rs": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "hyperlink.rs": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "inspect.rs": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "vm-desktop-services",
+      "vm-mutator-interactive-exchange",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "vm-desktop-appearance",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "keys.rs": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "vm-desktop-services",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "launch.rs": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "vm-desktop-services",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "layout.rs": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "vm-desktop-services",
+      "vm-mutator-interactive-exchange",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "main.rs": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "vm-desktop-services",
+      "vm-full-protocols",
+      "vm-mutator-interactive-exchange",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "vm-desktop-appearance",
+      "check-app-seedterm",
+      "build-seedterm-footage",
+      "tests-root-footage-clients"
+    ]
+  },
+  "paint.rs": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "parser.rs": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "performance.rs": {
+    "flake": true,
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "check-app-seedterm"
+    ]
+  },
+  "pty.rs": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "vm-full-session-chain",
+      "vm-full-protocols",
+      "vm-desktop-services",
+      "vm-desktop-sshfs",
+      "vm-mutator-window-control",
+      "vm-desktop-appearance",
+      "vm-desktop-application-shortcuts",
+      "vm-full-display-configuration",
+      "vm-mutator-interactive-exchange",
+      "vm-desktop-power",
+      "build-rust-app-seedterm",
+      "py-desktop-terminal",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage",
+      "tests-root-footage-clients"
+    ]
+  },
+  "pty_chain_tests.rs": {
+    "flake": true,
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm"
+    ]
+  },
+  "pty_tests.rs": {
+    "flake": true,
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm"
+    ]
+  },
+  "repaint.rs": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "repaint_tests.rs": {
+    "flake": true,
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm"
+    ]
+  },
+  "screen.rs": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "search.rs": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "theme.rs": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "unicode_input.rs": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "wire.rs": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "unicode_adapter_tests.rs": {
+    "flake": true,
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm"
+    ]
+  },
+  "style_gallery.rs": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm"
+    ],
+    "flake": true
+  },
+  "locale.rs": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "locale.en.json": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "locale.de.json": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "locale_tests.rs": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ],
+    "flake": true
+  },
+  "composition.rs": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "composition_tests.rs": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm"
+    ],
+    "flake": true
+  },
+  "tab_lifecycle_tests.rs": {
+    "flake": true,
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm"
+    ]
+  },
+  "startup.rs": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "startup_state.rs": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "startup_state_tests.rs": {
+    "flake": true,
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm"
+    ]
+  },
+  "close_job.rs": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "close_job_tests.rs": {
+    "flake": true,
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm"
+    ]
+  },
+  "clipboard_paste_tests.rs": {
+    "flake": true,
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm"
+    ]
+  },
+  "tab_group.rs": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "vm-full-session-chain",
+      "vm-full-protocols",
+      "vm-desktop-services",
+      "vm-desktop-sshfs",
+      "vm-mutator-window-control",
+      "vm-desktop-appearance",
+      "vm-desktop-application-shortcuts",
+      "vm-full-display-configuration",
+      "vm-mutator-interactive-exchange",
+      "vm-desktop-power",
+      "build-rust-app-seedterm",
+      "py-desktop-terminal",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "tab_handoff.rs": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "terminal_text.rs": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "terminal_text_tests.rs": {
+    "flake": true,
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm"
+    ]
+  },
+  "test_support.rs": {
+    "flake": true,
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "check-app-seedterm"
+    ]
+  },
+  "locale.fr.json": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "locale.es.json": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "locale.pt_BR.json": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "locale.it.json": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "locale.nl.json": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "locale.pl.json": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "locale.ru.json": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "locale.uk.json": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "locale.tr.json": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "locale.zh_CN.json": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "locale.ko.json": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "locale.ja.json": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-app-seedterm",
+      "check-app-seedterm",
+      "build-seedterm-footage"
+    ]
+  },
+  "locale.translations.json": {
+    "jobs": []
+  },
+  "sealed_shell.rs": {
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm",
+      "build-seedterm-footage",
+      "tests-root-footage-clients"
+    ]
+  },
+  "sealed_shell_tests.rs": {
+    "flake": true,
+    "jobs": [
+      "fmt-app-seedterm",
+      "build-rust-app-seedterm",
+      "clippy-app-seedterm",
+      "tests-app-seedterm"
+    ]
+  }
+}

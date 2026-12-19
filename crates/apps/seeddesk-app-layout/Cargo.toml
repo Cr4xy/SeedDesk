@@ -1,0 +1,39 @@
+# The optional declarative layout layer for CPU-drawn app windows: one tree of
+# rows, columns, stacks, wraps, scrolls, splits, shared controls and app-drawn
+# places, from which the layout pass, painting, hit testing, keyboard focus,
+# Point at... and the bounded inventory (and so AT-SPI) are all derived. An app
+# that draws its own things keeps doing so; nothing here is required.
+[package]
+name = "seeddesk-app-layout"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+# Shared application code; never a member or dependency of the root workspace.
+[workspace]
+
+# The shared widgets build on SeedDesk's copy of the toolkit, as every app
+# graph reaching them does.
+[patch.crates-io]
+smithay-client-toolkit = { path = "../../../third-party/smithay-client-toolkit" }
+
+[dependencies]
+# The canvas, the text face, rectangles and Point at... sources it draws and
+# reports with.
+seeddesk-app-drawing = { path = "../seeddesk-app-drawing" }
+# The shared controls it lays out and paints: buttons, check boxes, switches,
+# field boxes, picker buttons, scrollbars and split panes.
+seeddesk-app-widgets = { path = "../seeddesk-app-widgets" }
+# The bounded inventory the shell turns into AT-SPI and app-call presses.
+seeddesk-app-ui = { path = "../seeddesk-app-ui" }
+# Button states, the press-by-identity grab, moved-control protection and
+# focus geometry.
+seeddesk-ui = { path = "../../seeddesk-ui" }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

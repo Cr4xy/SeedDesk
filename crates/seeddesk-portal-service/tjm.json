@@ -1,0 +1,16 @@
+{
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-seeddesk-portal-service",
+      "clippy-seeddesk-portal-service",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-portal-service"
+    ]
+  }
+}

@@ -1,0 +1,52 @@
+{
+  "bridge.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-gpu",
+      "vm-desktop-services",
+      "@app-test-builds-using-seeddesk-app-gpu",
+      "@app-tests-of-seeddesk-app-gpu",
+      "@app-payloads-using-seeddesk-app-gpu",
+      "doctests-seeddesk-app-gpu",
+      "@app-checks-exercising-seeddesk-app-gpu",
+      "build-calculator-footage",
+      "clippy-seeddesk-app-gpu"
+    ]
+  },
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-gpu",
+      "vm-desktop-services",
+      "@app-test-builds-using-seeddesk-app-gpu",
+      "@app-tests-of-seeddesk-app-gpu",
+      "@app-payloads-using-seeddesk-app-gpu",
+      "doctests-seeddesk-app-gpu",
+      "py-gate-records",
+      "@app-checks-exercising-seeddesk-app-gpu",
+      "build-calculator-footage",
+      "clippy-seeddesk-app-gpu"
+    ]
+  },
+  "layer.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-gpu",
+      "@app-test-builds-using-seeddesk-app-gpu",
+      "@app-tests-of-seeddesk-app-gpu",
+      "@app-payloads-using-seeddesk-app-gpu",
+      "doctests-seeddesk-app-gpu",
+      "@app-checks-exercising-seeddesk-app-gpu",
+      "build-calculator-footage",
+      "clippy-seeddesk-app-gpu"
+    ]
+  },
+  "layer.wgsl": {
+    "jobs": [
+      "@app-test-builds-using-seeddesk-app-gpu",
+      "@app-tests-of-seeddesk-app-gpu",
+      "@app-payloads-using-seeddesk-app-gpu",
+      "doctests-seeddesk-app-gpu",
+      "@app-checks-exercising-seeddesk-app-gpu",
+      "build-calculator-footage",
+      "clippy-seeddesk-app-gpu"
+    ]
+  }
+}

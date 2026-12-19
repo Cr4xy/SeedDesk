@@ -1,0 +1,26 @@
+{
+  "plan.rs": {
+    "jobs": [
+      "fmt-app-calculator",
+      "build-rust-app-calculator",
+      "clippy-app-calculator",
+      "tests-app-calculator",
+      "build-app-calculator",
+      "tests-root-actual-clients",
+      "check-app-calculator",
+      "build-calculator-footage"
+    ]
+  },
+  "search.rs": {
+    "jobs": [
+      "fmt-app-calculator",
+      "build-rust-app-calculator",
+      "clippy-app-calculator",
+      "tests-app-calculator",
+      "build-app-calculator",
+      "tests-root-actual-clients",
+      "check-app-calculator",
+      "build-calculator-footage"
+    ]
+  }
+}

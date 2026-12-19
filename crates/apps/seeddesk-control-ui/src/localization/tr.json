@@ -1,0 +1,7 @@
+{
+  "Cancel": "İptal",
+  "Choose {label}": "Seçin: {label}",
+  "Save changes?": "Değişiklikler kaydedilsin mi?",
+  "The About data belongs to a different app.": "Hakkında bilgileri başka bir uygulamaya ait.",
+  "The settings worker stopped before confirming your changes. Your input remains in this window.": "Ayarlar işleyicisi, değişikliklerinizi onaylamadan durdu. Girdiğiniz bilgiler bu pencerede duruyor."
+}

@@ -1,0 +1,66 @@
+{
+  "builders.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-core",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-root-lib-seeddesk",
+      "tests-root-nd-lib-seeddesk",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features"
+    ]
+  },
+  "reference.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-core",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-root-lib-seeddesk",
+      "tests-root-nd-lib-seeddesk",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features"
+    ]
+  },
+  "reference_linear.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-core",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-root-lib-seeddesk",
+      "tests-root-nd-lib-seeddesk",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features"
+    ]
+  },
+  "reference_particles.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-core",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-root-lib-seeddesk",
+      "tests-root-nd-lib-seeddesk",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features"
+    ]
+  }
+}

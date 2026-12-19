@@ -1,0 +1,11 @@
+{
+  "title": "Add an application launcher?",
+  "requester": "Requested by",
+  "explanation": "This adds a menu entry that starts this application's default command.",
+  "name": "Launcher name",
+  "cancel": "Cancel",
+  "create": "Add launcher",
+  "up": "Scroll up",
+  "down": "Scroll down",
+  "overlay": "Application launcher request"
+}

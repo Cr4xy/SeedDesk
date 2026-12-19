@@ -1,0 +1,31 @@
+{
+  "Don't allow this time": "今回は許可しない",
+  "Always block": "常にブロック",
+  "Allow this time and enable login startup": "今回は許可し、ログイン時の起動を有効にする",
+  "Always allow and enable login startup": "常に許可し、ログイン時の起動を有効にする",
+  "Allow this time": "今回は許可",
+  "Always allow": "常に許可",
+  "Keep as it is": "このままにする",
+  "Start a separate instance at next login": "次回ログイン時に別のインスタンスを起動",
+  "Confirm change": "変更を確認",
+  "This app wants to keep working in the background.": "このアプリはバックグラウンドで動作を続けようとしています。",
+  "Reason given by the app:": "アプリが示した理由：",
+  "Allowing also enables this app to start at login.": "許可すると、このアプリのログイン時の起動も有効になります。",
+  "Login startup is unavailable for this request and will not be enabled. Background access can be allowed independently.": "この要求ではログイン時の起動を利用できないため、有効にはなりません。バックグラウンドへのアクセスは個別に許可できます。",
+  "This change will disable this app's existing login startup.": "この変更により、このアプリの既存のログイン時の起動が無効になります。",
+  "No change requested.": "変更は要求されていません。",
+  "Block background access and disable this app's login startup?": "バックグラウンドへのアクセスをブロックし、このアプリのログイン時の起動を無効にしますか？",
+  "Forget the remembered background choice and remove this app's login startup?": "記憶されたバックグラウンドの選択を削除し、このアプリのログイン時の起動を解除しますか？",
+  "Remove this app's login startup?": "このアプリのログイン時の起動を解除しますか？",
+  "Disable this app's login startup?": "このアプリのログイン時の起動を無効にしますか？",
+  "Start a separate instance at next login. This may start another copy even when a running instance cannot be detected.": "次回ログイン時に別のインスタンスを起動します。実行中のインスタンスを検出できない場合でも、もう1つのコピーが起動することがあります。",
+  "Scroll up": "上へスクロール",
+  "Scroll down": "下へスクロール",
+  "Allow background activity?": "バックグラウンドでの動作を許可しますか？",
+  "Change background access?": "バックグラウンドへのアクセスを変更しますか？",
+  "Background request": "バックグラウンドの要求",
+  "Background permission is cooperative. Revoking it does not stop or freeze an unrestricted app.": "バックグラウンドの許可はアプリの協力を前提としています。取り消しても、制限のないアプリが停止または一時停止されることはありません。",
+  "waiting": {
+    "other": "ほかに {count} 件のバックグラウンドの要求が待機中です"
+  }
+}

@@ -1,0 +1,505 @@
+use super::*;
+use crate::themed_focus_or;
+use crate::ui::view::panels_localization::text as panel_text;
+
+pub(crate) const PICKER_MARGIN: i32 = 24;
+pub(crate) const PICKER_PADDING: i32 = 24;
+const PICKER_OPTION_GAP: i32 = 16;
+const PICKER_ROW_HEADING_RISE: i32 = 10;
+
+pub(crate) struct PickerLayout {
+    pub(crate) card: Area,
+    /// Every option's tile, in the order its [`PickerGrid`] offers them. Tier
+    /// choices wrap over bounded rows, and the mixed tile spans its row.
+    pub(crate) options: Vec<(PickerChoice, Area)>,
+    /// Each row's heading, the baseline it is drawn on above that row, and
+    /// whether it is the row of security models, whose heading also says what
+    /// its chats promise.
+    pub(crate) row_headings: Vec<(&'static str, i32, bool)>,
+    pub(crate) form: Option<NewAppFormLayout>,
+}
+
+pub(crate) fn picker_layout(
+    sidebar: i32,
+    width: u32,
+    height: u32,
+    form: bool,
+    grid: &PickerGrid,
+) -> PickerLayout {
+    let theme = mutator_theme();
+    let spacing = &theme.spacing().dialogs;
+    let picker_card_width = theme.metric(spacing.picker_card_width);
+    let picker_card_height = theme.metric(spacing.picker_card_height);
+    let picker_options_top = theme.metric(spacing.picker_options_top);
+    let picker_option_height = theme.metric(spacing.picker_option_height);
+    let picker_footer_height = theme.metric(spacing.picker_footer_height);
+    let picker_row_gap = theme.metric(spacing.picker_row_gap);
+    let width = i32::try_from(width).unwrap_or(i32::MAX);
+    let height = i32::try_from(height).unwrap_or(i32::MAX);
+    let content_left = sidebar;
+    let content_width = width.saturating_sub(content_left).max(1);
+    let card_width = picker_card_width
+        .min(content_width.saturating_sub(PICKER_MARGIN * 2))
+        .max(1);
+    let rows = i32::try_from(grid.rows().len()).unwrap_or(1).max(1);
+    let continuation_rows = i32::try_from(grid.continuation_rows()).unwrap_or(0);
+    let heading_gaps = (rows - 1 - continuation_rows).max(0);
+    // The security models' row and any wrapped continuation subrow (such as a 2x2
+    // Flagship group) expand the card rather than squeezing every other tile;
+    // the window's height still bounds it.
+    let security_rows = i32::try_from(grid.security_rows()).unwrap_or(0);
+    let tallest = picker_card_height
+        .saturating_add(security_rows * (picker_option_height + picker_row_gap))
+        .saturating_add(continuation_rows * (picker_option_height + PICKER_OPTION_GAP));
+    // A grid offering fewer rows than the catalog declares, because a
+    // backend is not set up, ends its card below its last row rather than
+    // leaving the rest of the card standing empty.
+    let wanted_gaps_height = heading_gaps * picker_row_gap + continuation_rows * PICKER_OPTION_GAP;
+    let tiles_height = tallest.min(
+        picker_options_top
+            + rows * picker_option_height
+            + wanted_gaps_height
+            + picker_footer_height,
+    );
+    let full_height = if form {
+        tiles_height + new_app_form_height() + NEW_APP_FOOTER_EXTRA
+    } else {
+        tiles_height
+    };
+    let card_height = full_height
+        .min(height.saturating_sub(PICKER_MARGIN * 2))
+        .max(1);
+    let card = Area {
+        x: content_left + (content_width - card_width) / 2,
+        y: ((height - card_height) / 2).max(0),
+        width: card_width,
+        height: card_height,
+    };
+    let grid_width = (card_width - PICKER_PADDING * 2).max(1);
+    let footer_height = if form {
+        picker_footer_height + NEW_APP_FOOTER_EXTRA
+    } else {
+        picker_footer_height
+    };
+    // The rows and the gaps between them share whatever height the card has
+    // below its heading, so a window too short for the whole card draws a
+    // shorter grid rather than one running out of its card.
+    let wanted_options_top = if form {
+        picker_options_top + new_app_form_height()
+    } else {
+        picker_options_top
+    };
+    let options_top = wanted_options_top.min(card_height - rows).max(0);
+    // The form takes exactly the band the tiles were moved down by, whatever
+    // is left of it in a card the window forced shorter: the fields shrink
+    // toward the grid rather than being drawn over it.
+    let form = form.then(|| {
+        let band_bottom = (options_top - NEW_APP_FORM_BOTTOM_GAP).max(0);
+        let band_top = theme.metric(spacing.new_app_form_top).min(band_bottom);
+        let band = (band_bottom - band_top).max(3);
+        // The interactive row is one line and stays one line: it is taken off
+        // the band before the fields divide what is left, and a card the
+        // window forced shorter never gives it more than a third of the band.
+        let interactive_row = (NEW_APP_INTERACTIVE_GAP
+            + theme.metric(spacing.new_app_interactive_height))
+        .min(band / 3)
+        .max(1);
+        let interactive_gap = NEW_APP_INTERACTIVE_GAP.min(interactive_row / 2);
+        let interactive_height = (interactive_row - interactive_gap).max(1);
+        let fields = (band - interactive_row).max(2);
+        let title_height = theme
+            .metric(spacing.new_app_title_height)
+            .min(fields / 2)
+            .max(1);
+        let gap = theme
+            .metric(spacing.new_app_field_gap)
+            .min((fields - title_height).max(0) / 2);
+        let description_height =
+            (fields - title_height - gap).clamp(1, new_app_description_height().max(1));
+        // The title's row opens with the location box, which says where the
+        // directory the title names goes; the title takes the rest of the
+        // row, and never less than two thirds of it.
+        let location = Area {
+            x: card.x + PICKER_PADDING,
+            y: card.y + band_top,
+            width: theme
+                .metric(spacing.new_app_location_width)
+                .min(grid_width / 3)
+                .max(1),
+            height: title_height,
+        };
+        let title_left = location.x + location.width + NEW_APP_LOCATION_GAP;
+        let title = Area {
+            x: title_left,
+            width: (card.x + PICKER_PADDING + grid_width - title_left).max(1),
+            ..location
+        };
+        let description = Area {
+            x: card.x + PICKER_PADDING,
+            y: title.y + title_height + gap,
+            width: grid_width,
+            height: description_height,
+        };
+        let create_height = theme
+            .metric(spacing.new_app_create_height)
+            .min(NEW_APP_FOOTER_EXTRA);
+        let create_width = theme.metric(spacing.new_app_create_width).min(grid_width);
+        NewAppFormLayout {
+            location,
+            title,
+            description,
+            interactive: Area {
+                y: description.y + description.height + interactive_gap,
+                height: interactive_height,
+                ..description
+            },
+            create: Area {
+                x: card.x + card_width - PICKER_PADDING - create_width,
+                y: (card.y + card_height - footer_height
+                    + (NEW_APP_FOOTER_EXTRA - create_height) / 2)
+                    .max(card.y),
+                width: create_width,
+                height: create_height,
+            },
+        }
+    });
+    let grid_height = (card_height - options_top - footer_height).max(rows);
+    let option_height = picker_option_height
+        .min((grid_height - wanted_gaps_height) / rows)
+        .max(1);
+    let available_gaps = (grid_height - option_height * rows).max(0);
+    let (row_gap, continuation_gap) = if wanted_gaps_height == 0 {
+        (0, 0)
+    } else if available_gaps >= wanted_gaps_height {
+        (picker_row_gap, PICKER_OPTION_GAP)
+    } else {
+        let scaled_heading =
+            (picker_row_gap * available_gaps / wanted_gaps_height).clamp(0, picker_row_gap);
+        let scaled_continuation =
+            (PICKER_OPTION_GAP * available_gaps / wanted_gaps_height).clamp(0, PICKER_OPTION_GAP);
+        (scaled_heading, scaled_continuation)
+    };
+    let mut row_tops = Vec::with_capacity(grid.rows().len());
+    let mut current_y = card.y + options_top;
+    for (index, row) in grid.rows().iter().enumerate() {
+        if index > 0 {
+            current_y += option_height
+                + if row.is_continuation() {
+                    continuation_gap
+                } else {
+                    row_gap
+                };
+        }
+        row_tops.push(current_y);
+    }
+    let options = grid
+        .rows()
+        .iter()
+        .enumerate()
+        .flat_map(|(row, options)| {
+            let columns = i32::try_from(options.choices.len()).unwrap_or(1).max(1);
+            let option_width = ((grid_width - PICKER_OPTION_GAP * (columns - 1)) / columns).max(1);
+            let y = row_tops[row];
+            options
+                .choices
+                .iter()
+                .enumerate()
+                .map(move |(column, choice)| {
+                    let column = i32::try_from(column).unwrap_or(0);
+                    (
+                        *choice,
+                        Area {
+                            x: card.x
+                                + PICKER_PADDING
+                                + column * (option_width + PICKER_OPTION_GAP),
+                            y,
+                            width: option_width,
+                            height: option_height,
+                        },
+                    )
+                })
+        })
+        .collect();
+    let row_headings = grid
+        .rows()
+        .iter()
+        .enumerate()
+        .map(|(row, options)| {
+            let security = options.is_security();
+            (
+                options.heading,
+                row_tops[row] - PICKER_ROW_HEADING_RISE,
+                security,
+            )
+        })
+        .collect();
+    PickerLayout {
+        card,
+        options,
+        row_headings,
+        form,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(in crate::ui::view) fn render_picker(
+    canvas: &mut Canvas<'_>,
+    sidebar: i32,
+    width: u32,
+    height: u32,
+    font: &Font,
+    highlighted: PickerChoice,
+    enabled_providers: &std::collections::BTreeSet<Backend>,
+    security: crate::SecurityOffer,
+    duplicating: bool,
+    fleet: bool,
+    flake_hunt: bool,
+    new_app: Option<&NewAppForm>,
+    location_hover: Option<usize>,
+    caret_visible: bool,
+) {
+    let theme = mutator_theme();
+    let palette = theme.palette();
+    let typography = &theme.typography().dialogs;
+    let dot_radius = theme.shape().dialogs.picker_backend_dot;
+    let grid = PickerGrid::offering_with_security(enabled_providers, security);
+    let grid = if flake_hunt {
+        grid.without_mixed()
+    } else {
+        grid
+    };
+    let layout = picker_layout(sidebar, width, height, new_app.is_some(), &grid);
+    let pixel_width = i32::try_from(width).unwrap_or(i32::MAX);
+    let pixel_height = i32::try_from(height).unwrap_or(i32::MAX);
+    veil_rect(
+        canvas,
+        sidebar,
+        0,
+        pixel_width.saturating_sub(sidebar),
+        pixel_height,
+        theme.veil(palette.card.veil),
+    );
+    let card = layout.card;
+    skins::on(canvas).dialog(card, &looks::card());
+    draw_text(
+        canvas,
+        font,
+        card.x + PICKER_PADDING,
+        card.y + 46,
+        if duplicating {
+            panel_text("p0644")
+        } else if fleet {
+            panel_text("p0645")
+        } else if flake_hunt {
+            panel_text("flake_hunt.picker_title")
+        } else if new_app.is_some() {
+            panel_text("p0646")
+        } else {
+            panel_text("p0647")
+        },
+        theme.text(typography.title),
+        theme.color(palette.dialogs.title),
+    );
+    draw_text(
+        canvas,
+        font,
+        card.x + PICKER_PADDING,
+        card.y + 72,
+        if duplicating {
+            panel_text("p0648")
+        } else if fleet {
+            panel_text("p0649")
+        } else if new_app.is_some() {
+            panel_text("p0650")
+        } else {
+            panel_text("p0651")
+        },
+        theme.text(typography.subtitle),
+        theme.color(palette.dialogs.subtitle),
+    );
+    if let (Some(form), Some(form_layout)) = (new_app, layout.form) {
+        render_new_app_form(canvas, font, card, form, form_layout, caret_visible);
+    }
+    let row_heading_size = theme.text(typography.picker_row_heading);
+    let row_heading_color = theme.color(palette.dialogs.picker_row_heading);
+    let hint_color = theme.color(palette.dialogs.picker_hint);
+    for (heading, baseline, security) in &layout.row_headings {
+        if heading.is_empty() {
+            continue;
+        }
+        draw_text(
+            canvas,
+            font,
+            card.x + PICKER_PADDING,
+            *baseline,
+            heading,
+            row_heading_size,
+            row_heading_color,
+        );
+        // A security model's promise is said where the row is named as well as on
+        // its tile, so even a tile too short for its description keeps it.
+        if *security {
+            let note_left = card.x
+                + PICKER_PADDING
+                + text_width(font, heading, row_heading_size).ceil() as i32
+                + 10;
+            draw_fitted_text(
+                canvas,
+                font,
+                note_left,
+                *baseline,
+                crate::SECURITY_MODELS_PROMISE,
+                (card.x + card.width - PICKER_PADDING - note_left).max(1),
+                row_heading_size,
+                hint_color,
+            );
+        }
+    }
+    let headline_color = theme.color(palette.dialogs.picker_headline);
+    let subhead_color = theme.color(palette.dialogs.picker_subhead);
+    let description_size = theme.text(typography.picker_description);
+    let description_color = theme.color(palette.dialogs.picker_description);
+    for &(choice, area) in &layout.options {
+        let accent = choice.accent();
+        let chosen = choice == highlighted;
+        skins::on(canvas).button(
+            area,
+            &looks::dialogs::picker_tile(chosen.then(|| themed_focus_or(accent))),
+            State::REST.selected(chosen),
+        );
+        // A model's tile carries its backend's dot. The mixed tile carries
+        // every enabled backend's, because those are the ones it hands turns
+        // to.
+        let dots = Backend::ALL
+            .into_iter()
+            .filter(|backend| match choice {
+                PickerChoice::Single(model) => model.backend() == Some(*backend),
+                PickerChoice::Mixed => enabled_providers.contains(backend),
+            })
+            .map(Backend::accent);
+        let compact = area.height < 76;
+        let tiny = area.height < 48;
+        let inset = if compact { 12 } else { 18 };
+        if !compact {
+            for (index, dot) in dots.enumerate() {
+                let offset = i32::try_from(index).unwrap_or(0) * 16;
+                rounded_rect(
+                    canvas,
+                    area.x + inset + offset,
+                    area.y + if compact { 7 } else { 14 },
+                    10,
+                    10,
+                    dot_radius,
+                    dot,
+                );
+            }
+        }
+        let text_width_limit = area.width - inset * 2;
+        let headline_size: f32 = if tiny { 11.0 } else { 17.0 };
+        let headline_baseline = area.y
+            + if tiny {
+                15
+            } else if compact {
+                22
+            } else {
+                42
+            };
+        // A security model's tile is offered only because an account is
+        // confirmed to serve it, so it carries the badge that account does.
+        let badge = match choice {
+            PickerChoice::Single(model) => model.security_offering().map(SecurityBadge::confirmed),
+            PickerChoice::Mixed => None,
+        };
+        let badge_size = (headline_size * 0.7).max(8.0);
+        let badge_width = badge.map_or(0, |badge| {
+            SECURITY_BADGE_GAP + security_badge_width(font, badge, badge_size)
+        });
+        let headline = fit_text_prefix(
+            font,
+            choice.headline(),
+            (text_width_limit - badge_width).max(1),
+            headline_size,
+        );
+        draw_text(
+            canvas,
+            font,
+            area.x + inset,
+            headline_baseline,
+            &headline,
+            headline_size,
+            headline_color,
+        );
+        if let Some(badge) = badge {
+            render_security_badge(
+                canvas,
+                font,
+                area.x
+                    + inset
+                    + text_width(font, &headline, headline_size).ceil() as i32
+                    + SECURITY_BADGE_GAP,
+                headline_baseline,
+                badge_size,
+                badge,
+            );
+        }
+        let subhead_size = if tiny { 9.0 } else { 13.0 };
+        draw_fitted_text(
+            canvas,
+            font,
+            area.x + inset,
+            area.y
+                + if tiny {
+                    31
+                } else if compact {
+                    39
+                } else {
+                    62
+                },
+            choice.subhead(),
+            text_width_limit,
+            subhead_size,
+            subhead_color,
+        );
+        if !compact {
+            draw_fitted_text(
+                canvas,
+                font,
+                area.x + inset,
+                area.y + 80,
+                choice.description(),
+                text_width_limit,
+                description_size,
+                description_color,
+            );
+        }
+    }
+    draw_centered_text(
+        canvas,
+        font,
+        card.x + card.width / 2,
+        card.y + card.height - 18,
+        if new_app.is_some() {
+            panel_text("p0652")
+        } else if fleet {
+            panel_text("p0653")
+        } else {
+            panel_text("p0654")
+        },
+        theme.text(typography.picker_hint),
+        hint_color,
+    );
+    // The location list drops down over everything the card draws, the
+    // tiles included, because it is the card's own popup.
+    if let (Some(form), Some(form_layout)) = (new_app, layout.form) {
+        if let Some(list) = form.location_list {
+            let list_layout = new_app_location_list_layout(
+                form_layout.location,
+                form.locations.len(),
+                list.first,
+                width,
+                height,
+            );
+            render_new_app_location_list(canvas, font, form, &list_layout, location_hover);
+        }
+    }
+}

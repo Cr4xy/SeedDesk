@@ -1,0 +1,159 @@
+[
+  {
+    "path": "third-party/license-evidence/nerd-fonts/LICENSE-Apache-2.0.txt",
+    "url": "https://www.apache.org/licenses/LICENSE-2.0",
+    "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+  },
+  {
+    "path": "third-party/license-evidence/nerd-fonts/LICENSE-Codicons.txt",
+    "url": "https://raw.githubusercontent.com/ryanoasis/nerd-fonts/v3.5.1/src/glyphs/codicons/LICENSE.txt",
+    "sha256": "d6239afa918961b465b07bf7411cbe34ff6685854f58553db7966f4881a0211f"
+  },
+  {
+    "path": "third-party/license-evidence/nerd-fonts/LICENSE-Devicons.txt",
+    "url": "https://raw.githubusercontent.com/devicons/devicon/v2.17.0/LICENSE",
+    "sha256": "121194741d4a915b9f5890fdd6dd95121f9b1f816517c792358d72d7c838d664"
+  },
+  {
+    "path": "third-party/license-evidence/nerd-fonts/LICENSE-Font-Awesome-7.3.1.txt",
+    "url": "https://raw.githubusercontent.com/FortAwesome/Font-Awesome/7.3.1/LICENSE.txt",
+    "sha256": "20c6f40715a567c97b80f6944beb8bb325835cab47ea7dcab89ee3b8e077eced"
+  },
+  {
+    "path": "third-party/license-evidence/nerd-fonts/LICENSE-Font-Awesome-Extension.txt",
+    "url": "https://raw.githubusercontent.com/AndreLZGava/font-awesome-extension/09d80249058ee8018a45da30add4339289dbb466/LICENCE",
+    "sha256": "b47b15d771c4507a75ff65beca3a78168d6af4cca9b45177a1aa817139c64ba5",
+    "note": "The source fonts/font-awesome-extension.ttf at this commit matches Nerd Fonts v3.5.1 src/glyphs/font-awesome-extension.ttf: Git blob 5128ce4fdf910529040097b7d668f53da37a7d1a, SHA-256 b3c40985a8f23bbe450926e87b55fb3937b0aee742805ea4a6443242e224ea33."
+  },
+  {
+    "path": "third-party/license-evidence/nerd-fonts/LICENSE-Font-Awesome.txt",
+    "url": "https://raw.githubusercontent.com/ryanoasis/nerd-fonts/v3.5.1/src/glyphs/font-awesome/LICENSE.txt",
+    "sha256": "de784a808496d49f5f80dd9d1d6e9a51cff712cfbc339e7c25155631ae3cdb5d"
+  },
+  {
+    "path": "third-party/license-evidence/nerd-fonts/LICENSE-Font-Logos.txt",
+    "url": "https://raw.githubusercontent.com/lukas-w/font-logos/v1.3.0/LICENSE",
+    "sha256": "88d9b4eb60579c191ec391ca04c16130572d7eedc4a86daa58bf28c6e14c9bcd"
+  },
+  {
+    "path": "third-party/license-evidence/nerd-fonts/LICENSE-Hack.txt",
+    "url": "https://raw.githubusercontent.com/source-foundry/Hack/v3.003/LICENSE.md",
+    "sha256": "1f61bb7c790c59b4b0ecdf304628b94e42ae4c8020094a8c3da73381ab212623"
+  },
+  {
+    "path": "third-party/license-evidence/nerd-fonts/LICENSE-IEC-Power-Symbols.txt",
+    "url": "https://raw.githubusercontent.com/jloughry/Unicode/4c79c6a81f29584e18f827b07c0bf6f02fc3ebbe/LICENSE.txt",
+    "sha256": "11aef1cdf2d58d822e6857e2574870ccc59d4900052bf5c098e319d750e7ac3d",
+    "note": "Unicode_IEC_symbol_font.otf at this commit is byte-identical to Nerd Fonts v3.5.1 src/glyphs/Unicode_IEC_symbol_font.otf: SHA-256 6fac775371f33ea71d2136d5c516ea46287c8627576fb673de1a21bd1b0a7f89."
+  },
+  {
+    "path": "third-party/license-evidence/nerd-fonts/LICENSE-JetBrainsMono.txt",
+    "url": "https://raw.githubusercontent.com/ryanoasis/nerd-fonts/v3.5.1/patched-fonts/JetBrainsMono/Ligatures/OFL.txt",
+    "sha256": "30f0c136e3c88e422d0791acd97238870f9054a9729bc34cf2ff0d4ed8cac4ad"
+  },
+  {
+    "path": "third-party/license-evidence/nerd-fonts/LICENSE-Material-Design.txt",
+    "url": "https://raw.githubusercontent.com/ryanoasis/nerd-fonts/v3.5.1/src/glyphs/materialdesign/LICENSE",
+    "sha256": "3bae6305bcaa6d10219b999f65c342034c2d40b1c0e8567fa08605e73ccba829"
+  },
+  {
+    "path": "third-party/license-evidence/nerd-fonts/LICENSE-Nerd-Fonts.txt",
+    "url": "https://raw.githubusercontent.com/ryanoasis/nerd-fonts/v3.5.1/LICENSE",
+    "sha256": "1f6ad4edae6479aaace3112ede5279a23284ae54b2a34db66357aef5f64df160"
+  },
+  {
+    "path": "third-party/license-evidence/nerd-fonts/LICENSE-Octicons.txt",
+    "url": "https://raw.githubusercontent.com/ryanoasis/nerd-fonts/v3.5.1/src/glyphs/octicons/LICENSE",
+    "sha256": "4f886642f9e8d99eeadd484acdac011c3fde8a338faf52f5ca1408c13b9a9b63"
+  },
+  {
+    "path": "third-party/license-evidence/nerd-fonts/LICENSE-Pomicons.txt",
+    "url": "https://raw.githubusercontent.com/ryanoasis/nerd-fonts/v3.5.1/src/glyphs/pomicons/LICENSE",
+    "sha256": "cb4797a9745683f287c28833db596e9d68ec43082d59359b3a49c504f0f610ce"
+  },
+  {
+    "path": "third-party/license-evidence/nerd-fonts/LICENSE-Powerline-Extra.txt",
+    "url": "https://raw.githubusercontent.com/ryanoasis/nerd-fonts/v3.5.1/src/glyphs/powerline-extra/LICENSE",
+    "sha256": "544307a58e6826c24145b2af1c3578b53e2e21ae0e6c67ab4c6abd544304d26a"
+  },
+  {
+    "path": "third-party/license-evidence/nerd-fonts/LICENSE-Powerline-Symbols.txt",
+    "url": "https://raw.githubusercontent.com/ryanoasis/nerd-fonts/v3.5.1/src/glyphs/powerline-symbols/LICENSE.txt",
+    "sha256": "46d5355e4734468135d8e4a30d0916292cc4df2b3ec30aa68c866f82497933be"
+  },
+  {
+    "path": "third-party/license-evidence/nerd-fonts/LICENSE-Seti.txt",
+    "url": "https://raw.githubusercontent.com/jesseweed/seti-ui/v0.8.1/LICENSE.md",
+    "sha256": "d4d2d888c6a0a220a7b0e2d6013cf37539b0e05ef937002b3b33bdb364575b88"
+  },
+  {
+    "path": "third-party/license-evidence/nerd-fonts/LICENSE-Weather-Icons.txt",
+    "url": "https://raw.githubusercontent.com/ryanoasis/nerd-fonts/v3.5.1/src/glyphs/weather-icons/OFL.txt",
+    "sha256": "69cdedc8a4f57a30d68e4f045af8b9cce0ec3b1a6e7eec1ad41737c894f26790"
+  },
+  {
+    "path": "third-party/license-evidence/nerd-fonts/README-Codicons-Nerd-Fonts.md",
+    "url": "https://raw.githubusercontent.com/ryanoasis/nerd-fonts/v3.5.1/src/glyphs/codicons/README.md",
+    "sha256": "2ab4584b783e38c111f177be7f5a2a5ae2778a1a1fe5ea67e209fd6e6670bb32"
+  },
+  {
+    "path": "third-party/license-evidence/nerd-fonts/README-Codicons-upstream.md",
+    "url": "https://raw.githubusercontent.com/microsoft/vscode-codicons/v0.0.45/README.md",
+    "sha256": "940627a4abfb7b8616b495fbdda353ea4401b154c890b1327b7e180dddf69294"
+  },
+  {
+    "path": "third-party/license-evidence/nerd-fonts/README-Devicons-legacy.md",
+    "url": "https://raw.githubusercontent.com/ryanoasis/nerd-fonts/v3.5.1/src/glyphs/devicons/vorillaz/README.md",
+    "sha256": "4772f570f66011a1f0d2b1358f48809c472cea8439cfca54f66a9ed9ad34c828"
+  },
+  {
+    "path": "third-party/license-evidence/nerd-fonts/README-Devicons.md",
+    "url": "https://raw.githubusercontent.com/ryanoasis/nerd-fonts/v3.5.1/src/glyphs/devicons/README.md",
+    "sha256": "1ec5863be66142485155e542d217b09e3801cc111d8011119eaf0bf43fee7310"
+  },
+  {
+    "path": "third-party/license-evidence/nerd-fonts/README-Font-Awesome-Extension.md",
+    "url": "https://raw.githubusercontent.com/AndreLZGava/font-awesome-extension/09d80249058ee8018a45da30add4339289dbb466/README.md",
+    "sha256": "286e163928a042b3a3514a6e2d5cafb00ec86b613c84670f660717387d44be54"
+  },
+  {
+    "path": "third-party/license-evidence/nerd-fonts/README-Font-Awesome.md",
+    "url": "https://raw.githubusercontent.com/ryanoasis/nerd-fonts/v3.5.1/src/glyphs/font-awesome/README.md",
+    "sha256": "9c3cfc2d795121fb0214e71288e32b4beba5d7f350ca8a35b003c618c123aae8"
+  },
+  {
+    "path": "third-party/license-evidence/nerd-fonts/README-JetBrainsMono.md",
+    "url": "https://raw.githubusercontent.com/ryanoasis/nerd-fonts/v3.5.1/patched-fonts/JetBrainsMono/Ligatures/README.md",
+    "sha256": "eaf2685b73fe318c788a218659077042060e950836c25f871af3b35884d14669"
+  },
+  {
+    "path": "third-party/license-evidence/nerd-fonts/README-Material-Design.md",
+    "url": "https://raw.githubusercontent.com/ryanoasis/nerd-fonts/v3.5.1/src/glyphs/materialdesign/README.md",
+    "sha256": "7afc59be7303f6877297db80c1ea8f506bcf4e18290ff85e1bba1584ffa0555b"
+  },
+  {
+    "path": "third-party/license-evidence/nerd-fonts/README-Pomicons.md",
+    "url": "https://raw.githubusercontent.com/ryanoasis/nerd-fonts/v3.5.1/src/glyphs/pomicons/README.md",
+    "sha256": "c0de5db022d38bc135ceb3d1d0c892b2a36a0deb2d4df5e728c964e952edeacd"
+  },
+  {
+    "path": "third-party/license-evidence/nerd-fonts/README-Powerline-Extra.md",
+    "url": "https://raw.githubusercontent.com/ryanoasis/nerd-fonts/v3.5.1/src/glyphs/powerline-extra/README.md",
+    "sha256": "5c79ad0af0366752aac6a0887126554e74c84cecff9b56e1e411758000d3e8cc"
+  },
+  {
+    "path": "third-party/license-evidence/nerd-fonts/README-Powerline-Symbols.md",
+    "url": "https://raw.githubusercontent.com/ryanoasis/nerd-fonts/v3.5.1/src/glyphs/powerline-symbols/README.md",
+    "sha256": "c6cde819271276da3f8faa35a1163d902f2a903e9eb375646dd473c0c582cdef"
+  },
+  {
+    "path": "third-party/license-evidence/nerd-fonts/README-Weather-Icons.md",
+    "url": "https://raw.githubusercontent.com/erikflowers/weather-icons/2.0.10/README.md",
+    "sha256": "1854ba6df3083a336c6e951ed0e2c61bbf862cf4930b7861592331ce8d041159"
+  },
+  {
+    "path": "third-party/license-evidence/nerd-fonts/README-glyphs.md",
+    "url": "https://raw.githubusercontent.com/ryanoasis/nerd-fonts/v3.5.1/src/glyphs/README.md",
+    "sha256": "b3382c86b928820ff4135bc4c2cf0da5d871b3c2262b72711a00b21f2daf534a"
+  }
+]

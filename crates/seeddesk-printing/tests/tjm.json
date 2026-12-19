@@ -1,0 +1,34 @@
+{
+  "document.pdf": {
+    "jobs": [
+      "vm-desktop-printing",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "@app-test-builds-using-seeddesk-printing",
+      "tests-desktop-bin-seeddesk-desktop",
+      "@app-checks-exercising-seeddesk-printing",
+      "build-rust-root-all-features",
+      "tests-root-headless-session"
+    ]
+  },
+  "fixture.py": {
+    "jobs": [
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "@app-test-builds-using-seeddesk-printing",
+      "tests-desktop-bin-seeddesk-desktop",
+      "@app-tests-of-seeddesk-printing",
+      "@app-checks-exercising-seeddesk-printing"
+    ],
+    "flake": true
+  },
+  "spooler.rs": {
+    "jobs": [
+      "fmt-seeddesk-printing",
+      "@app-test-builds-using-seeddesk-printing",
+      "@app-tests-of-seeddesk-printing",
+      "clippy-seeddesk-printing"
+    ],
+    "flake": true
+  }
+}

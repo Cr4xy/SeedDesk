@@ -1,0 +1,17 @@
+{
+  "title": "Escolher uma cor da tela",
+  "begin": "Escolher cor",
+  "confirm": "Usar cor",
+  "cancel": "Cancelar",
+  "question.intro": "Este aplicativo quer ler uma cor da sua tela.",
+  "question.freeze": "Escolher cor congela a tela. Nada é compartilhado ainda.",
+  "question.confirm": "Confirmar um pixel compartilha apenas a cor dele. Esc cancela.",
+  "selecting.point": "Mova o ponteiro para selecionar um pixel da tela congelada.",
+  "selecting.keys": "As setas movem um pixel. Tab / Shift+Tab trocam de tela.",
+  "selecting.confirm": "Clique em um pixel, em Usar cor ou pressione Enter para compartilhá-lo. Esc cancela.",
+  "requester.identified": "Solicitado por",
+  "requester.unidentified": "O SeedDesk não consegue identificar o programa solicitante.",
+  "target.coordinates": "{output}: {x}, {y}",
+  "target.none": "Aponte para um pixel da tela para selecioná-lo.",
+  "question.status": "Você pode cancelar sem compartilhar uma cor."
+}

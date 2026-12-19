@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "source": "root/package/privileged/seeddesk-privileged-account-v1.json",
+      "path": "usr/lib/seeddesk/privileged-account-v1.json",
+      "root": true
+    },
+    {
+      "source": "root/package/privileged/system-seeddesk-privileged.service",
+      "path": "usr/lib/systemd/system/seeddesk-privileged.service",
+      "root": true
+    },
+    {
+      "source": "root/package/privileged/system-seeddesk-privileged.socket",
+      "path": "usr/lib/systemd/system/seeddesk-privileged.socket",
+      "root": true
+    },
+    {
+      "source": "root/package/privileged/sockets.target.d-60-seeddesk-privileged.conf",
+      "path": "usr/lib/systemd/system/sockets.target.d/60-seeddesk-privileged.conf",
+      "root": true
+    },
+    {
+      "source": "root/package/privileged/system-seeddesk-privileged-io.service",
+      "path": "usr/lib/systemd/system/seeddesk-privileged-io.service",
+      "root": true
+    },
+    {
+      "source": "root/package/privileged/system-seeddesk-privileged-io.socket",
+      "path": "usr/lib/systemd/system/seeddesk-privileged-io.socket",
+      "root": true
+    },
+    {
+      "source": "root/package/privileged/system-seeddesk-privileged-priority.service",
+      "path": "usr/lib/systemd/system/seeddesk-privileged-priority.service",
+      "root": true
+    },
+    {
+      "source": "root/package/privileged/system-seeddesk-privileged-priority.socket",
+      "path": "usr/lib/systemd/system/seeddesk-privileged-priority.socket",
+      "root": true
+    }
+  ]
+}

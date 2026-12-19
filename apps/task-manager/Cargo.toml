@@ -1,0 +1,68 @@
+[package]
+name = "task-manager"
+version = "0.1.0"
+edition = "2021"
+# The kernel file lock that makes one machine's measurement one process is
+# `File::try_lock`, which is std's own since 1.89.
+rust-version = "1.89"
+license = "MIT"
+publish = false
+
+# Repository-native apps own their lockfiles and acceptance gates independently
+# of SeedDesk's root workspace.
+[workspace]
+members = ["gpu-probe", "metrics", "recorder"]
+
+[[bin]]
+name = "task-manager"
+path = "src/main.rs"
+
+[dependencies]
+seeddesk-atomic-file = { version = "*", registry = "seeddesk-app-api" }
+# The shared app crates this app builds on: each one for what it uses
+# (docs/agents/reference/APPS.md, "Build on the shared crates first").
+seeddesk-app-documents = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-drawing = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-media = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-services = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-storage = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-widgets = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-window = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-wait = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-ui = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-ui = { version = "*", registry = "seeddesk-app-api" }
+# What the window measures, shared with the headless recorder.
+task-manager-metrics = { path = "metrics" }
+# The toolkit's `Dispatch2` is how the one request this window makes of the
+# compositor itself, Find window...'s pick, has its answer delivered here; the
+# window, its keyboard and its once-a-second loop are the shared shell's.
+smithay-client-toolkit = { version = "=0.21.1", default-features = false }
+# Point at... responses use SeedDesk's bounded JSON schema.
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.157"
+# `time` reads CLOCK_MONOTONIC, the clock the broker stamps its disk census with.
+rustix = { version = "=1.1.6", features = ["event", "net", "process", "time"] }
+
+[dev-dependencies]
+# The shared crates' test support: scratch directories, test windows and
+# fixtures, as every app's tests compile them.
+seeddesk-app-documents = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-drawing = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-media = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-services = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-storage = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-ui = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-widgets = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-window = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-atomic-file = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 16
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

@@ -1,0 +1,101 @@
+{
+  "actions.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "tests-mutator-backend-others",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ],
+    "flake": true
+  },
+  "delivery.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "tests-mutator-backend-others",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ],
+    "flake": true
+  },
+  "detail.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "tests-mutator-backend-others",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ],
+    "flake": true
+  },
+  "lifecycle.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "tests-mutator-backend-others",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ],
+    "flake": true
+  },
+  "mod.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "tests-mutator-backend-others",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ],
+    "flake": true
+  },
+  "model_history.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "tests-mutator-backend-others",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ],
+    "flake": true
+  },
+  "model_projection.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "tests-mutator-backend-others",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ],
+    "flake": true
+  },
+  "prepared.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "tests-mutator-backend-others",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ],
+    "flake": true
+  },
+  "presentation.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "tests-mutator-backend-others",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ],
+    "flake": true
+  },
+  "retention_allocation.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "tests-mutator-backend-others",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ],
+    "flake": true
+  },
+  "transport.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "tests-mutator-backend-others",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ],
+    "flake": true
+  }
+}

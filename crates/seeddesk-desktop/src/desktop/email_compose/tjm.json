@@ -1,0 +1,64 @@
+{
+  "handler.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "tests-desktop-bin-seeddesk-desktop"
+    ]
+  },
+  "handler_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "operations.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-root-headless-session"
+    ]
+  },
+  "operation_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "service.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-root-headless-session"
+    ]
+  },
+  "service_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  }
+}

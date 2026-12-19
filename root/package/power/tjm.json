@@ -1,0 +1,43 @@
+{
+  "atomic_file.py": {
+    "jobs": [
+      "tests-root-lib-seeddesk",
+      "tests-root-nd-lib-seeddesk",
+      "py-gate-lanes",
+      "vm-vkms-rendering",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  },
+  "60-seeddesk-power.rules": {
+    "jobs": [
+      "tests-root-lib-seeddesk",
+      "tests-root-nd-lib-seeddesk",
+      "py-gate-lanes",
+      "vm-vkms-rendering",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  },
+  "host-power-access.json": {
+    "jobs": [
+      "tests-root-lib-seeddesk",
+      "tests-root-nd-lib-seeddesk",
+      "py-gate-lanes",
+      "vm-vkms-rendering",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  },
+  "lock_context.py": {
+    "jobs": [
+      "tests-root-lib-seeddesk",
+      "tests-root-nd-lib-seeddesk",
+      "py-gate-lanes",
+      "vm-vkms-rendering",
+      "tests-workflow",
+      "tests-mutator-workspace",
+      "py-root-components"
+    ]
+  }
+}

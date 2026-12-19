@@ -1,0 +1,14 @@
+{
+  "input.rs": {
+    "jobs": [
+      "py-apps-catalog",
+      "py-gate-records"
+    ]
+  },
+  "mod.rs": {
+    "jobs": [
+      "py-apps-catalog",
+      "py-gate-records"
+    ]
+  }
+}

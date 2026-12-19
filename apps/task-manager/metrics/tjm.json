@@ -1,0 +1,13 @@
+{
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-app-task-manager-metrics",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-metrics",
+      "tests-app-task-manager-bin",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ]
+  }
+}

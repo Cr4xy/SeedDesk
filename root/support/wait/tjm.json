@@ -1,0 +1,17 @@
+{
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-root-controller",
+      "check-production-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "tests-root-controller",
+      "tests-root-atomic-file",
+      "tests-root-wait",
+      "tests-root-spawner",
+      "osv-root-controller",
+      "py-apps-catalog",
+      "tests-root-maintenance"
+    ]
+  }
+}

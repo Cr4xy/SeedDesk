@@ -1,0 +1,91 @@
+{
+  "display-manager-adoption-v1": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-workflow",
+      "vm-desktop-account-session",
+      "py-root-components"
+    ]
+  },
+  "selinux-seeddesk-login.cil": {
+    "jobs": [
+      "py-gate-lanes",
+      "vm-full-session-chain",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  },
+  "sockets.target.d-50-seeddesk-login-preparer.conf": {
+    "jobs": [
+      "py-gate-lanes",
+      "vm-full-session-chain",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  },
+  "spawner-account-v1": {
+    "jobs": [
+      "py-gate-lanes",
+      "vm-full-session-chain",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  },
+  "spawner-protocol-v1": {
+    "jobs": [
+      "py-gate-lanes",
+      "vm-full-session-chain",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  },
+  "system-seeddesk-background-work.service": {
+    "jobs": [
+      "py-gate-lanes",
+      "vm-full-session-chain",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  },
+  "system-seeddesk-host-runtime.service": {
+    "jobs": [
+      "py-gate-lanes",
+      "vm-full-session-chain",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  },
+  "system-seeddesk-login-preparer.socket": {
+    "jobs": [
+      "py-gate-lanes",
+      "vm-full-session-chain",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  },
+  "system-seeddesk-login-preparer@.service": {
+    "jobs": [
+      "py-gate-lanes",
+      "vm-full-session-chain",
+      "tests-workflow",
+      "py-root-components",
+      "tests-root-spawner"
+    ]
+  },
+  "sysusers-seeddesk-x11-guard.conf": {
+    "jobs": [
+      "py-gate-lanes",
+      "vm-full-session-chain",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  },
+  "user-io.conf": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-workflow",
+      "vm-desktop-account-session",
+      "py-root-components"
+    ]
+  }
+}

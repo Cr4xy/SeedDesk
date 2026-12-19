@@ -1,0 +1,12 @@
+{
+  "tests.rs": {
+    "jobs": [
+      "fmt-app-settings-ui",
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings-ui",
+      "build-app-settings"
+    ],
+    "flake": true
+  }
+}

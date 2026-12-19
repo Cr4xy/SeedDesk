@@ -1,0 +1,11 @@
+{
+  "tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-paint",
+      "clippy-seeddesk-mutator-paint",
+      "build-rust-mutator-libraries",
+      "tests-mutator-lib-seeddesk-mutator-paint"
+    ],
+    "flake": true
+  }
+}

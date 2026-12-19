@@ -1,0 +1,21 @@
+# Application window systems
+
+SeedDesk GUI applications target Linux and use `seeddesk-app-commons::shell` to select a native Wayland or X11 window backend at startup, running the same field, command, drawing, clipboard, and application callbacks on both (including apps built from configured asset repositories against this version of the shared crates).
+
+## Running on another Linux desktop
+
+Launch the built application binary in that desktop's login session:
+
+- **Backend selection**: `XDG_SESSION_TYPE=x11` uses `DISPLAY`; `XDG_SESSION_TYPE=wayland` uses its Wayland connection (a failed connection in a declared Wayland session remains an error). When absent or unrecognised, an advertised Wayland socket takes precedence; otherwise `DISPLAY` selects X11. Launch with `XDG_SESSION_TYPE=x11` to select X11 explicitly when both servers are available.
+- **Wayland-to-X11 fallback**: A Wayland desktop that connects but cannot show a usable window—lacking `zxdg_decoration_manager_v1` (no title bar or close button) or `wp_cursor_shape_manager_v1` (shell cannot shape the pointer)—gets an X11 window instead whenever `DISPLAY` names its X server, framed by the host desktop like any other. SeedDesk offers both protocols, so its apps stay on Wayland there.
+- **Runtime libraries**: X11 support uses `libxcb.so.1`, `libxkbcommon.so.0`, and `libxkbcommon-x11.so.0`. The compiled Wayland backend also links `libwayland-client.so.0`, including when selecting X11. GPU acceleration also needs a Vulkan loader and a working graphics driver (Calculator and GPU Canary fall back to software rendering when no suitable hardware adapter exists). Building on one distribution does not remove its libc compatibility requirements on another.
+- **X11 input, scaling, and pacing**: Creates ordinary decorated windows managed by the host desktop. Reads the server's current XKB keymap, effective modifiers, and layout group; uses locale compose sequences and detectable repeat; supports mouse buttons, wheel, XI2 smooth scrolling, relative pointer capture, and (from XI2 2.4) touchpad pinch gestures. Window scaling follows `Xft.dpi` through the shell's existing integer scale API; adds no XIM or input-method framework. X Present notifications pace frames; servers without that extension use a bounded 60 Hz timer.
+- **Frames, GPU targets, and leases**: Software frames use bounded native image uploads with the server's TrueColor masks, padding, and byte order. GPU apps obtain an owned native window target from `Desk::target` or `Target::native`, retaining the window and connection for the GPU surface's lifetime; worker presenters hold the same window through `Target::native_lease` and `Presenter::for_leased_window`. An accepted close reaches every target and lease of the window at once: none is handed out again, presenters stop at their next frame, and on Wayland the window's roles are retired before the shell forgets it so it leaves the screen while its surface stays until the last lease is dropped. GPU selection, hardware readback, and software fallback follow the same policy on both backends.
+- **Clipboard, XDND, and idle**: Clipboard transfers support format negotiation, legacy Latin-1 text, and incremental INCR transfers without waiting for another app on the UI thread. XDND uses its own selection separate from clipboard contents, negotiates copy/move/ask, reports successful completion after adoption, and uses an input-transparent XFixes window for drag images when available. Late replies, abandoned transfers, and closed windows are bounded or cancelled. Idle inhibition uses XScreenSaver and the desktop's optional `org.freedesktop.ScreenSaver` D-Bus service; a desktop may provide neither or apply its own locking policy.
+- **SeedTerm**: Opens a normal shell on other desktops; its SeedDesk application commands are available only in SeedDesk.
+
+## Desktop services and testing
+
+Opening a window does not provide SeedDesk's desktop services. Source inspection, SeedDesk configuration, and privileged application-launch requests still need their respective services, and apps that use them retain those requirements. Standard X11 copy/paste and GPU rendering do not need SeedDesk to be the running desktop.
+
+Deterministic tests cover input, transfers, drag/drop, layouts, and GPU policy.

@@ -1,0 +1,17 @@
+{
+  "mod.rs": {
+    "jobs": [
+      "fmt-seeddesk-printing",
+      "fmt-seeddesk-desktop",
+      "@app-tests-of-seeddesk-printing",
+      "@app-checks-exercising-seeddesk-printing",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "@app-test-builds-using-seeddesk-printing",
+      "clippy-seeddesk-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "clippy-seeddesk-printing"
+    ],
+    "flake": true
+  }
+}

@@ -1,0 +1,20 @@
+[package]
+name = "seeddesk-sound"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[features]
+test-support = []
+
+[dependencies]
+rustix = { version = "=1.1.6", features = ["net", "process"] }
+seeddesk-wait = { path = "../seeddesk-wait" }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

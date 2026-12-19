@@ -1,0 +1,32 @@
+{
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-seeddesk-app-drawing",
+      "@app-test-builds-using-seeddesk-app-drawing",
+      "app-catalog",
+      "py-apps-catalog",
+      "py-gate-lanes",
+      "py-test-job-coverage",
+      "@app-tests-of-seeddesk-app-drawing",
+      "@app-payloads-using-seeddesk-app-drawing",
+      "doctests-seeddesk-app-drawing",
+      "tests-root-actual-clients",
+      "@app-checks-exercising-seeddesk-app-drawing",
+      "@app-lockfiles-using-seeddesk-app-drawing",
+      "osv-shared-seeddesk-app-commons",
+      "osv-shared-seeddesk-app-network",
+      "osv-shared-seeddesk-app-drawing",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-app-drawing"
+    ]
+  },
+  "Cargo.lock": {
+    "jobs": [
+      "osv-shared-seeddesk-app-drawing",
+      "py-apps-catalog",
+      "tests-shared-seeddesk-app-drawing",
+      "clippy-seeddesk-app-drawing"
+    ]
+  }
+}

@@ -1,0 +1,102 @@
+schema = 1
+id = "notepad"
+title = "Notepad"
+description = "Edit several text files at once in persistent tabs"
+keywords = [
+    "notepad",
+    "text",
+    "editor",
+    "edit",
+    "write",
+    "notes",
+    "txt",
+    "file",
+    "tabs",
+]
+binary = "notepad"
+width = 960
+height = 680
+icon = "icon.png"
+open_path = true
+command_argv = true
+
+[opens]
+types = [
+    "text/*",
+    "application/json",
+    "application/javascript",
+    "application/sql",
+    "application/toml",
+    "application/xml",
+    "application/x-javascript",
+    "application/x-shellscript",
+    "application/x-yaml",
+    "application/yaml",
+    "application/*+json",
+    "application/*+xml",
+]
+
+[locales.de]
+title = "Texteditor"
+description = "Mehrere Textdateien in dauerhaft gespeicherten Tabs bearbeiten"
+keywords = ["Texteditor", "Text", "Bearbeiten", "Schreiben", "Notizen", "Datei", "Tabs", "Markdown"]
+
+[locales.fr]
+title = "Éditeur de texte"
+description = "Modifier plusieurs fichiers texte à la fois dans des onglets conservés"
+keywords = ["bloc-notes", "rédiger", "écrire", "notes", "Markdown"]
+
+[locales.es]
+title = "Editor de texto"
+description = "Editar varios archivos de texto a la vez en pestañas que se conservan"
+keywords = ["bloc de notas", "escribir", "notas", "documento", "Markdown"]
+
+[locales.pt_BR]
+title = "Editor de texto"
+description = "Editar vários arquivos de texto ao mesmo tempo em abas que permanecem salvas"
+keywords = ["bloco de notas", "escrever", "notas", "documento", "Markdown"]
+
+[locales.it]
+title = "Editor di testo"
+description = "Modificare più file di testo contemporaneamente in schede persistenti"
+keywords = ["blocco note", "scrivere", "note", "documento", "Markdown"]
+
+[locales.nl]
+title = "Kladblok"
+description = "Meerdere tekstbestanden tegelijk bewerken in blijvende tabbladen"
+keywords = ["teksteditor", "tekst", "schrijven", "notities", "bestand", "Markdown"]
+
+[locales.pl]
+title = "Notatnik"
+description = "Edycja wielu plików tekstowych jednocześnie w trwałych kartach"
+keywords = ["edytor tekstu", "tekst", "pisanie", "notatki", "plik", "Markdown"]
+
+[locales.ru]
+title = "Блокнот"
+description = "Редактирование нескольких текстовых файлов одновременно на сохраняемых вкладках"
+keywords = ["текстовый редактор", "текст", "писать", "заметки", "файл", "Markdown"]
+
+[locales.uk]
+title = "Блокнот"
+description = "Редагування кількох текстових файлів одночасно на вкладках, що зберігаються"
+keywords = ["текстовий редактор", "текст", "писати", "нотатки", "файл", "Markdown"]
+
+[locales.tr]
+title = "Metin Düzenleyici"
+description = "Birden çok metin dosyasını kalıcı sekmelerde aynı anda düzenleyin"
+keywords = ["not defteri", "yazı", "yazma", "notlar", "editör", "Markdown"]
+
+[locales.zh_CN]
+title = "文本编辑器"
+description = "在持久保留的标签页中同时编辑多个文本文件"
+keywords = ["记事本", "写作", "笔记", "文档", "Markdown"]
+
+[locales.ko]
+title = "텍스트 편집기"
+description = "유지되는 탭에서 여러 텍스트 파일을 한꺼번에 편집합니다"
+keywords = ["메모장", "글쓰기", "메모", "문서", "Markdown"]
+
+[locales.ja]
+title = "テキストエディター"
+description = "保持されるタブで複数のテキストファイルを同時に編集します"
+keywords = ["メモ帳", "編集", "書く", "メモ", "タブ", "Markdown"]

@@ -1,0 +1,37 @@
+# A person asks a new Opus chat to make the desktop look like a spaceship;
+# its agent switches the theme, and the person puts the Mutator away.
+display 1280x720@30
+lead-in 300ms
+app mutator
+new-chat "Spaceship" model claude-opus55
+mark empty
+open "Mutator"
+wait 600ms
+mark opened
+click control button "New chat" in "Mutator"
+wait 300ms
+click control button "Opus 5.5" in "Mutator"
+wait 300ms
+type "Make my desktop look like a spaceship!" cadence 110ms
+key enter
+wait 300ms
+key enter
+wait 300ms
+mark sent
+progress "Spaceship" "Looking at the installed themes"
+wait 400ms
+progress "Spaceship" "Looking at the installed themes and their skins" update
+wait 300ms
+reply "Spaceship" <<END cadence 60ms
+Done: your desktop now uses **Sci-fi**.
+
+You can switch back any time in Settings.
+END
+mark replied
+wait 400ms
+theme sci-fi
+mark themed
+wait 600ms
+click control window_control "Minimize" in "Mutator"
+wait 800ms
+mark minimized

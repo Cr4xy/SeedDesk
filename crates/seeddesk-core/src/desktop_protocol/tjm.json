@@ -1,0 +1,591 @@
+{
+  "actions.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "tests-core",
+      "tests-root-lib-seeddesk",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "vm-desktop-services",
+      "vm-full-session-chain",
+      "py-gate-records",
+      "build-rust-core",
+      "tests-root-headless-session"
+    ]
+  },
+  "applications.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "tests-core",
+      "tests-root-lib-seeddesk",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "vm-desktop-services",
+      "vm-full-session-chain",
+      "py-gate-records",
+      "build-rust-core"
+    ]
+  },
+  "capture.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "tests-core",
+      "tests-root-lib-seeddesk",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "vm-full-capture",
+      "vm-full-media-reload",
+      "vm-vkms-rendering",
+      "py-gate-records",
+      "build-rust-core"
+    ]
+  },
+  "catalog.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "tests-core",
+      "tests-root-lib-seeddesk",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "vm-desktop-services",
+      "vm-full-media-reload",
+      "py-gate-records",
+      "build-rust-core",
+      "py-apps-catalog",
+      "tests-desktop-bin-seeddesk-desktop"
+    ]
+  },
+  "changes.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "tests-core",
+      "tests-root-lib-seeddesk",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-test-protocol-compatibility",
+      "vm-desktop-services",
+      "vm-full-session-chain",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "build-rust-core"
+    ]
+  },
+  "clipboard.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "tests-core",
+      "tests-root-lib-seeddesk",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "vm-full-x11",
+      "py-gate-records",
+      "build-rust-core"
+    ]
+  },
+  "desktop_tools.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-core",
+      "tests-core",
+      "tests-root-headless-session",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features"
+    ]
+  },
+  "display.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "tests-core",
+      "tests-root-lib-seeddesk",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "vm-full-session-chain",
+      "vm-full-display-configuration",
+      "tests-root-headless-session",
+      "py-gate-records",
+      "build-rust-core"
+    ]
+  },
+  "events.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "tests-core",
+      "tests-root-lib-seeddesk",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "vm-desktop-services",
+      "vm-full-session-chain",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "build-rust-core"
+    ]
+  },
+  "executables.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "tests-core",
+      "tests-root-lib-seeddesk",
+      "py-gate-records",
+      "build-rust-core"
+    ]
+  },
+  "input_routing.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-core",
+      "tests-core"
+    ]
+  },
+  "input_routing_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-core",
+      "tests-core"
+    ],
+    "flake": true
+  },
+  "key_descriptions.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-core",
+      "tests-core"
+    ]
+  },
+  "manifest.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "tests-core",
+      "tests-root-lib-seeddesk",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "tests-desktop-test-protocol-compatibility",
+      "vm-desktop-services",
+      "vm-full-media-reload",
+      "py-gate-records",
+      "build-rust-core",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-root-headless-session"
+    ]
+  },
+  "migration.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "tests-core",
+      "tests-root-lib-seeddesk",
+      "tests-root-headless-session",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "vm-desktop-reload",
+      "vm-full-media-reload",
+      "py-gate-records",
+      "build-rust-core"
+    ]
+  },
+  "pointer_devices.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "tests-core",
+      "tests-root-lib-seeddesk",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "build-rust-core"
+    ]
+  },
+  "policy.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "tests-core",
+      "tests-root-lib-seeddesk",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "vm-desktop-services",
+      "vm-full-session-chain",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "build-rust-core"
+    ]
+  },
+  "power.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "tests-core",
+      "tests-root-lib-seeddesk",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "vm-desktop-power",
+      "py-gate-records",
+      "build-rust-core"
+    ]
+  },
+  "services.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "tests-core",
+      "tests-root-lib-seeddesk",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "vm-desktop-services",
+      "py-gate-records",
+      "build-rust-core",
+      "tests-root-headless-session"
+    ]
+  },
+  "session.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "tests-core",
+      "tests-root-lib-seeddesk",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "vm-desktop-services",
+      "vm-full-session-chain",
+      "tests-root-headless-session",
+      "py-gate-records",
+      "build-rust-core"
+    ]
+  },
+  "state.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "tests-core",
+      "tests-root-lib-seeddesk",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "vm-desktop-services",
+      "vm-full-session-chain",
+      "vm-full-media-reload",
+      "py-gate-records",
+      "build-rust-core",
+      "tests-root-headless-session"
+    ]
+  },
+  "tablet.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-core",
+      "tests-core"
+    ]
+  },
+  "tablet_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-core",
+      "tests-core"
+    ],
+    "flake": true
+  },
+  "window.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "tests-core",
+      "tests-root-lib-seeddesk",
+      "tests-root-headless-session",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "vm-desktop-services",
+      "vm-full-session-chain",
+      "py-gate-records",
+      "build-rust-core"
+    ]
+  },
+  "wire.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "tests-core",
+      "tests-root-lib-seeddesk",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-test-protocol-compatibility",
+      "vm-desktop-services",
+      "vm-full-session-chain",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "build-rust-core"
+    ]
+  },
+  "text_input.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-core",
+      "tests-core",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-root-headless-session"
+    ]
+  },
+  "transfer_mediation.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "tests-core",
+      "tests-root-lib-seeddesk",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "vm-desktop-services",
+      "py-gate-records",
+      "build-rust-core"
+    ]
+  },
+  "sensors.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "tests-core",
+      "tests-root-lib-seeddesk",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "vm-desktop-power",
+      "py-gate-records",
+      "build-rust-core"
+    ]
+  },
+  "sensors_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-core",
+      "tests-core"
+    ],
+    "flake": true
+  },
+  "pointer_assist.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "tests-core",
+      "tests-root-lib-seeddesk",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "build-rust-core"
+    ]
+  },
+  "keyboard_delivery.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-core",
+      "tests-core",
+      "tests-root-headless-session",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features"
+    ]
+  },
+  "keyboard_delivery_tests.rs": {
+    "flake": true,
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-core",
+      "tests-core"
+    ]
+  },
+  "invisible_text.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "tests-core",
+      "tests-root-lib-seeddesk",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "vm-desktop-services",
+      "vm-full-media-reload",
+      "py-gate-records",
+      "build-rust-core",
+      "py-apps-catalog",
+      "tests-desktop-bin-seeddesk-desktop"
+    ]
+  }
+}

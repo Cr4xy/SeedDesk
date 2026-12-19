@@ -1,0 +1,22 @@
+# SSHFS session folders
+
+File Explorer and shared app choosers use one same-user socket service ([network-location service](../../../crates/seeddesk-storage-services/src/network_locations.rs)) for saved SSHFS locations, retaining preferences, health and questions across windows/desktop reloads. Bookmarks retain location fields and the original OpenSSH alias, never passwords, passphrases or runtime tokens. Askpass answers go only to the matching helper; Debug output is redacted. Static host discovery is a bounded parser, not a substitute for OpenSSH configuration.
+
+## Mounting, agent & isolation
+
+- SSHFS runs as the desktop user in a foreground process group. The broker's [session-filesystem primitive](../../../crates/seeddesk-core/src/session_filesystems.rs) mounts the opaque leaf identifier's folder via the distribution's `fusermount3` in the session view every app shares (host mounts propagate in; session mounts never propagate back) and hands the mounted FUSE device to SSHFS.
+- Unmount checks the kernel mount identity, never forces/lazily detaches busy mounts, never deletes remote/unknown contents, and removes the empty folder afterwards. Mount numbers may be reused (not proof of a fresh connection); recovery verifies refusal from the dead filesystem and restored access through a new helper, not a different mount number.
+- The login SSH agent's user-owned socket is opened where the session cannot name it and handed to the network-location service as a held descriptor; SSH reaches it as `/proc/<service pid>/fd/<number>`, retaining permissions/peer credentials without exposing its host directory. Only the account's own socket qualifies. New connections resolve the user manager's advertised socket again after agent restart; existing sessions retain their lease.
+- The fixture uses OpenSSH `ssh-agent`, not hardware tokens, GPG/keyrings, external confirmation windows or custom ProxyCommand. Batch mode suppresses OpenSSH/SeedDesk questions; independent hooks/agents can still prompt.
+
+## I/O, subreaper & contracts
+
+- File browsing and connection work run away from UI threads. Health needs FUSE type plus an uncached remote root attribute request; statfs can be answered locally, and directory/attribute caching is disabled for fresh observations. Bounded helper stderr becomes connection detail, never authentication-answer logs.
+- While the supervisor stays alive, the production subreaper (`PR_SET_CHILD_SUBREAPER` + `/proc` child walking) tracks and kills normal dumpable same-UID helper/proxy descendants, including `setsid`-detached and environment-cleared ones. Kernel-delayed killed children remain tracked; admission refuses when the bounded reaper fills, so an ordinary disconnect does not abandon those descendants. Non-dumpable (`PR_SET_DUMPABLE=0`) or setuid proxy helpers (where `/proc/<pid>/task/*/children` returns `EACCES`) and an abrupt `SIGKILL` of the supervisor lie outside userspace subreaping.
+- Notepad performs mounted-path I/O on workers, keeps the local draft and matches replies to exact tab/revision: late Save cannot mark newer edits saved, late Reload cannot erase newer input, and matching readback cannot certify a failed write. SSHFS uses `fsync@openssh.com` only when advertised; without it, acknowledged writes do not prove remote durability, even after local fsync. Remote errors can conceal disk exhaustion: report recovery guidance without guessing the cause or starting another filesystem request. Other apps retain their own I/O contract and can wait during outages.
+
+## Testing & packaging
+
+- The disposable VM fixture owns two SSH servers, keys/host keys, aliases/includes, ports, jump host and known_hosts; it uses no host configuration, keys, data or mounts, and directly proves zero server space and retained partial output in its exhaustion case.
+- Run the `sshfs`, `sshfs-recovery` and `sshfs-authentication` [focused VM cases](TESTING.md#focused-vm-layers); exhaustion belongs to recovery. [Service peers](NETWORK_LOCATION_TESTS.md) provide separate policy/custody evidence.
+- Uses the distribution's SSHFS, FUSE 3 and OpenSSH packages. Primary contracts: [ssh_config](https://man.openbsd.org/ssh_config), [ssh](https://man.openbsd.org/ssh) and [SSHFS](https://github.com/libfuse/sshfs/blob/master/sshfs.rst). [SMB, HTTPS WebDAV and NFS](NETWORK_LOCATIONS.md) use the shared writable GVfs bridge instead; there is no second SFTP browser or general backend/plugin system.

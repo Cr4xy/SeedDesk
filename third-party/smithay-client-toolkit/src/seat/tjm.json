@@ -1,0 +1,100 @@
+{
+  "input_method.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-root-all-features",
+      "@app-test-builds-using-seeddesk-app-ui",
+      "@app-payloads-using-seeddesk-app-ui",
+      "py-apps-catalog",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "input_method_v3.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-root-all-features",
+      "@app-test-builds-using-seeddesk-app-ui",
+      "@app-payloads-using-seeddesk-app-ui",
+      "py-apps-catalog",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "keyboard_filter.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-root-all-features",
+      "@app-test-builds-using-seeddesk-app-ui",
+      "@app-payloads-using-seeddesk-app-ui",
+      "py-apps-catalog",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "mod.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-root-all-features",
+      "@app-test-builds-using-seeddesk-app-ui",
+      "@app-payloads-using-seeddesk-app-ui",
+      "py-apps-catalog",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "pointer_constraints.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-root-all-features",
+      "@app-test-builds-using-seeddesk-app-ui",
+      "@app-payloads-using-seeddesk-app-ui",
+      "py-apps-catalog",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "relative_pointer.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-root-all-features",
+      "@app-test-builds-using-seeddesk-app-ui",
+      "@app-payloads-using-seeddesk-app-ui",
+      "py-apps-catalog",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "touch.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-root-all-features",
+      "@app-test-builds-using-seeddesk-app-ui",
+      "@app-payloads-using-seeddesk-app-ui",
+      "py-apps-catalog",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  }
+}

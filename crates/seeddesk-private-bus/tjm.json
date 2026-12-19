@@ -1,0 +1,16 @@
+{
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-seeddesk-private-bus",
+      "clippy-seeddesk-private-bus",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-private-bus"
+    ]
+  }
+}

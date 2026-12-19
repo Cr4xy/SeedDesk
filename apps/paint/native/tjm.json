@@ -1,0 +1,12 @@
+{
+  "qr_shim.cpp": {
+    "jobs": [
+      "build-rust-app-paint",
+      "clippy-app-paint",
+      "tests-app-paint-native",
+      "tests-app-paint-qr-helper",
+      "build-app-paint",
+      "check-app-paint"
+    ]
+  }
+}

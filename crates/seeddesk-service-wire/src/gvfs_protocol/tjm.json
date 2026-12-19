@@ -1,0 +1,53 @@
+{
+  "socket.rs": {
+    "jobs": [
+      "fmt-seeddesk-service-wire",
+      "clippy-seeddesk-service-wire",
+      "build-rust-service-wire",
+      "tests-service-wire",
+      "clippy-seeddesk-core",
+      "build-rust-core",
+      "tests-core",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-lib-seeddesk-private-bus",
+      "build-rust-shared-seeddesk-app-commons",
+      "tests-shared-seeddesk-app-commons",
+      "vm-desktop-transfer-devices",
+      "vm-desktop-network-shares",
+      "build-rust-shared-seeddesk-app-toolkit",
+      "build-rust-shared-seeddesk-app-network",
+      "tests-shared-seeddesk-app-toolkit",
+      "tests-shared-seeddesk-app-network",
+      "build-rust-shared-seeddesk-app-services",
+      "tests-shared-seeddesk-app-services",
+      "@app-tests-of-seeddesk-app-services"
+    ]
+  },
+  "tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-service-wire",
+      "clippy-seeddesk-service-wire",
+      "build-rust-service-wire",
+      "tests-service-wire",
+      "clippy-seeddesk-core",
+      "build-rust-core",
+      "tests-core",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-lib-seeddesk-private-bus",
+      "build-rust-shared-seeddesk-app-commons",
+      "tests-shared-seeddesk-app-commons",
+      "build-rust-shared-seeddesk-app-toolkit",
+      "build-rust-shared-seeddesk-app-network",
+      "tests-shared-seeddesk-app-toolkit",
+      "tests-shared-seeddesk-app-network",
+      "build-rust-shared-seeddesk-app-services",
+      "tests-shared-seeddesk-app-services",
+      "@app-tests-of-seeddesk-app-services"
+    ],
+    "flake": true
+  }
+}

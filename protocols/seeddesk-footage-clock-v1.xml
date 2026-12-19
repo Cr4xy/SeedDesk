@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="seeddesk_footage_clock_v1">
+  <copyright>
+    Copyright (c) 2026 Brotcrunsher and SeedDesk contributors
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+  </copyright>
+
+  <description summary="the recorder's clock, carried into an application">
+    The scripted footage recorder plays a demo inside a headless session whose
+    clock stands still until the recorder moves it, one display refresh at a
+    time. An application built for footage (never a production build, which
+    neither binds nor knows this global) takes its time from here instead of
+    the machine: its caret blinks, its animations and its timers follow the
+    recorder's frames exactly, however long a frame takes to compose.
+
+    Only the headless session's recorder offers this global. No compositor a
+    person uses offers it.
+  </description>
+
+  <interface name="seeddesk_footage_clock_v1" version="1">
+    <description summary="time for one client, and its answer that it caught up">
+      Bound once by a client, which until the first `time` stands at the time
+      it was launched with. The compositor sends `time` whenever the recorder
+      moves its clock or asks the client to catch up, and only at points where
+      it has itself taken in everything the client sent before. The client
+      draws once for each time, after taking in every event before it; what
+      arrives later waits for the next time.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="stop taking time from the recorder"/>
+    </request>
+
+    <event name="time">
+      <description summary="the time is now this">
+        From here on the client's monotonic time is `elapsed` past the
+        session's start, and its time of day is `wall` past the Unix epoch.
+        Time never runs backwards; the same time may be sent again with a
+        newer serial, which asks the client to say once more when it caught up.
+      </description>
+      <arg name="serial" type="uint" summary="names this time in the answer"/>
+      <arg name="elapsed_sec_hi" type="uint"/>
+      <arg name="elapsed_sec_lo" type="uint"/>
+      <arg name="elapsed_nsec" type="uint"/>
+      <arg name="wall_sec_hi" type="uint"/>
+      <arg name="wall_sec_lo" type="uint"/>
+      <arg name="wall_nsec" type="uint"/>
+    </event>
+
+    <event name="cue">
+      <description summary="the demo script asks something of this client">
+        A line of the demo script that only the application itself can play,
+        such as an agent's answer streaming into a Mutator chat, as plain text
+        the application's footage build reads (`docs/agents/reference/FOOTAGE.md`).
+        It is sent at the script instant it belongs to and taken in like any
+        other event; what it changes is drawn with the next `time`. A client
+        that knows no cue ignores it.
+      </description>
+      <arg name="text" type="string"/>
+    </event>
+
+    <request name="settled">
+      <description summary="everything that time asked of the client is done">
+        Sent once the client has handled every event up to and including the
+        `time` named by `serial`, finished whatever work of its own that time
+        or those events started, drawn and committed every window that was
+        due, and has nothing left to do until more time passes or another
+        event arrives. Because requests arrive in order, every commit the
+        client made on account of that time reaches the compositor first.
+      </description>
+      <arg name="serial" type="uint" summary="the time this answers"/>
+    </request>
+  </interface>
+</protocol>

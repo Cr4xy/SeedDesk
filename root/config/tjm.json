@@ -1,0 +1,41 @@
+{
+  "rustup-selector.json": {
+    "jobs": [
+      "py-root-components"
+    ]
+  },
+  "user-namespace-policy.json": {
+    "jobs": [
+      "py-root-components"
+    ]
+  },
+  "host-kernel-settings.json": {
+    "jobs": [
+      "py-root-components"
+    ]
+  },
+  "host-requirements.json": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "check-production-root-controller",
+      "tests-root-controller",
+      "tests-root-maintenance",
+      "py-root-components",
+      "py-root-boundary"
+    ]
+  },
+  "locations.conf": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "check-production-root-controller",
+      "tests-root-controller",
+      "tests-root-maintenance",
+      "py-root-components",
+      "py-root-boundary"
+    ]
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-seeddesk-gpu",
+      "build-runtime-root",
+      "build-runtime-renderer",
+      "build-runtime-mutator",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "@app-test-builds-using-seeddesk-gpu",
+      "app-catalog",
+      "clippy-seeddesk-gpu",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-gpu",
+      "tests-root-nd-lib-seeddesk-gpu",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render",
+      "py-apps-catalog",
+      "py-gate-lanes",
+      "py-test-job-coverage",
+      "@app-payloads-using-seeddesk-gpu",
+      "@app-lockfiles-using-seeddesk-gpu",
+      "osv-root",
+      "@app-checks-exercising-seeddesk-gpu",
+      "build-calculator-footage"
+    ]
+  }
+}

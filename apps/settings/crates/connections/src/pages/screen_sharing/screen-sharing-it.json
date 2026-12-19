@@ -1,0 +1,19 @@
+{
+  "title": "Condivisione schermo",
+  "explanation": "Alcuni programmi, come i server di streaming di giochi, devono condividere lo schermo quando nessuno è al computer per approvarlo. Quando questa opzione è attiva, un programma che chiede di essere memorizzato offre Condividi e memorizza la prossima volta che lo approvi. Vengono memorizzati solo schermi interi, mai il controllo del computer. Bloccare lo schermo interrompe comunque ogni condivisione.",
+  "remember-heading": "Memorizza la condivisione schermo",
+  "remember-is-off": "Memorizza la condivisione schermo: disattivata",
+  "remember-is-on": "Memorizza la condivisione schermo: attivata",
+  "remember-detail": "Disattivandola, tutti i programmi qui sotto vengono dimenticati.",
+  "loading": "Lettura dei programmi memorizzati…",
+  "unreadable": "Al momento non è possibile mostrare i programmi memorizzati.",
+  "none": "Nessun programma ancora memorizzato.",
+  "displays": "Schermi: {displays}",
+  "forget": "Dimentica",
+  "refresh": "Aggiorna",
+  "unavailable": "Le scelte di condivisione schermo non sono raggiungibili. Aggiorna per riprovare.",
+  "unconfirmed": "Il desktop non ha risposto in tempo, quindi non si sa se la tua ultima modifica è stata applicata. Aggiorna per vedere cosa vale ora.",
+  "invalid-reply": "Impossibile leggere la risposta del desktop. Aggiorna per riprovare.",
+  "invalid-selection": "Questa scelta non corrisponde più a ciò che mostra il desktop. Aggiorna, poi scegli di nuovo.",
+  "desktop-problem": "Il desktop ha segnalato un problema con la condivisione schermo:"
+}

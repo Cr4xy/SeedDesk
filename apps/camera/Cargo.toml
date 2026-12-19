@@ -1,0 +1,55 @@
+[package]
+name = "camera"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+# Repository-native apps own their lockfiles and acceptance gates independently
+# of SeedDesk's root Cargo workspace.
+[workspace]
+
+[[bin]]
+name = "camera"
+path = "src/main.rs"
+
+[dependencies]
+# The shared app crates this app builds on: each one for what it uses
+# (docs/agents/reference/APPS.md, "Build on the shared crates first").
+seeddesk-app-drawing = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-services = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-widgets = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-window = { version = "*", registry = "seeddesk-app-api" }
+# The GPU presenter the picture is drawn with, and its layer pipeline that
+# lays an image over a frame.
+seeddesk-app-gpu = { version = "*", registry = "seeddesk-app-api" }
+# The app's own identity, which its window and its stall records are named
+# by, and the vocabulary of a Point at... answer and inventory.
+seeddesk-app-ui = { version = "*", registry = "seeddesk-app-api" }
+# The shared PipeWire consumer that shows one camera from the portal's remote.
+seeddesk-pipewire = { version = "*", registry = "seeddesk-app-api" }
+# Point at... answers are serialized by the shell.
+serde = "1.0"
+
+[dev-dependencies]
+# The shared crates' test support: scratch directories, test windows and
+# fixtures, as every app's tests compile them.
+seeddesk-app-drawing = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-services = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-ui = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-widgets = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-window = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+# The tests read the inventory as the shell would send it.
+serde_json = "1.0"
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 16
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

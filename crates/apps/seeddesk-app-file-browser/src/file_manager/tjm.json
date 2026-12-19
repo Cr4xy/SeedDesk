@@ -1,0 +1,12 @@
+{
+  "browser.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-browser",
+      "@app-test-builds-using-seeddesk-app-file-browser",
+      "tests-shared-seeddesk-app-file-browser",
+      "@app-payloads-using-seeddesk-app-file-browser",
+      "@app-checks-exercising-seeddesk-app-file-browser",
+      "clippy-seeddesk-app-file-browser"
+    ]
+  }
+}

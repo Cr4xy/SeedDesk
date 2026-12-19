@@ -1,0 +1,20 @@
+{
+  "choose_application": "E-Mail-Anwendung auswählen",
+  "opening": "E-Mail-Entwurf wird geöffnet…",
+  "no_capable_handler": "Keine installierte E-Mail-Anwendung kann diesen Entwurf öffnen.",
+  "no_capable_attachment_handler": "Keine installierte E-Mail-Anwendung kann diesen Entwurf mit allen Anhängen öffnen.",
+  "invalid_request": "Dieser E-Mail-Entwurf enthält ein Feld, das nicht verwendet werden kann.",
+  "transport_limit": "Diese E-Mail-Anwendung kann den vollständigen Entwurf nicht übernehmen. Wählen Sie eine andere E-Mail-Anwendung.",
+  "unavailable": "Der E-Mail-Entwurf kann gerade nicht vorbereitet werden. Versuchen Sie es in Kürze erneut.",
+  "attachment_unreadable": "Ein E-Mail-Anhang konnte nicht gelesen werden.",
+  "attachment_changed": "Ein E-Mail-Anhang wurde während der Vorbereitung verändert.",
+  "attachments_unavailable": "Die E-Mail-Anhänge konnten hier nicht vorbereitet werden.",
+  "storage_full": "Es ist nicht genügend Speicherplatz vorhanden, um die E-Mail-Anhänge vorzubereiten.",
+  "cancelled": "Das Öffnen des E-Mail-Entwurfs wurde abgebrochen.",
+  "handoff_failed": "Der E-Mail-Entwurf konnte nicht an die E-Mail-Anwendung übergeben werden.",
+  "handoff_unconfirmed": "Die E-Mail-Anwendung hat den Entwurf möglicherweise geöffnet, dies aber nicht bestätigt. Prüfen Sie dies, bevor Sie es erneut versuchen.",
+  "handoff_requested": "Die E-Mail-Anwendung wurde gebeten, einen Entwurf zu öffnen.",
+  "default_not_saved": "Der E-Mail-Entwurf wurde übergeben, aber die Standardanwendung konnte nicht gespeichert werden.",
+  "not_opened": "E-Mail-Entwurf nicht geöffnet",
+  "draft_too_long": "Dieser E-Mail-Entwurf ist zu lang, um ihn an Ihre E-Mail-Anwendung zu übergeben."
+}

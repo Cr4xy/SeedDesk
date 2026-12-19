@@ -1,0 +1,56 @@
+# Clippy policy for the independent privileged `root/` workspace.
+#
+# Every privileged process reads time through `root/controller/clock.rs` (wall
+# time or watchdogs) so headless tests stay deterministic.
+#
+# Every file is published whole through `seeddesk_root_atomic_file`
+# (`root/support/atomic-file/`): `std::fs::write` and `File::create` create a
+# file before they fill it. A statement that must write in place — a kernel
+# file, a FIFO, a live log — carries `#[allow(clippy::disallowed_methods)]`
+# with a comment `// atomic-write: exempt <reason>`.
+#
+# Every `flock` is held through `root/support/lock-diagnostics/src/lib.rs`
+# (`HeldFlock` / `seeddesk_root_wait::FlockOwnership`), which ends it with
+# `LOCK_UN` when dropped so concurrent forks cannot extend the lock's lifetime.
+#
+# Nothing sleeps. Wait for kernel events through `seeddesk_root_wait`
+# (`root/support/wait/`). A wait on a peer that offers no event carries
+# `#[allow(clippy::disallowed_methods)]` on the narrowest item and a comment
+# `// sleep: exempt <reason>`.
+
+disallowed-methods = [
+    { path = "std::thread::sleep", reason = "a pause waits for nothing: wait for the event itself through seeddesk_root_wait; a wait on a peer that offers no event at all carries #[allow(clippy::disallowed_methods)] // sleep: exempt <reason>" },
+    { path = "std::thread::sleep_ms", reason = "a pause waits for nothing: wait for the event itself through seeddesk_root_wait; a wait on a peer that offers no event at all carries #[allow(clippy::disallowed_methods)] // sleep: exempt <reason>" },
+    { path = "std::thread::sleep_until", reason = "a pause waits for nothing: wait for the event itself through seeddesk_root_wait; a wait on a peer that offers no event at all carries #[allow(clippy::disallowed_methods)] // sleep: exempt <reason>", allow-invalid = true },
+    { path = "std::thread::park_timeout", reason = "a timed park that nothing unparks is a pause: wait for the event itself through seeddesk_root_wait; a wait on a peer that offers no event at all carries #[allow(clippy::disallowed_methods)] // sleep: exempt <reason>" },
+    { path = "std::thread::park_timeout_ms", reason = "a timed park that nothing unparks is a pause: wait for the event itself through seeddesk_root_wait; a wait on a peer that offers no event at all carries #[allow(clippy::disallowed_methods)] // sleep: exempt <reason>" },
+    { path = "std::sync::Condvar::wait_timeout", reason = "a timed condvar wait without a seeddesk_root_wait Bound hides fixed-interval polling and bypasses clock bounds: wait on event-driven descriptors via seeddesk_root_wait::first_ready" },
+    { path = "std::sync::Condvar::wait_timeout_while", reason = "a timed condvar wait without a seeddesk_root_wait Bound hides fixed-interval polling and bypasses clock bounds: wait on event-driven descriptors via seeddesk_root_wait::first_ready" },
+    { path = "std::sync::Condvar::wait_timeout_ms", reason = "a timed condvar wait without a seeddesk_root_wait Bound hides fixed-interval polling and bypasses clock bounds: wait on event-driven descriptors via seeddesk_root_wait::first_ready" },
+    { path = "std::hint::spin_loop", reason = "busy-spinning burns CPU instead of waiting for an event: block through seeddesk_root_wait; an intentional lock-free retry carries #[allow(clippy::disallowed_methods)] with a comment explaining why" },
+    { path = "libc::sleep", reason = "a pause waits for nothing: wait for the event itself through seeddesk_root_wait; a wait on a peer that offers no event at all carries #[allow(clippy::disallowed_methods)] // sleep: exempt <reason>", allow-invalid = true },
+    { path = "libc::usleep", reason = "a pause waits for nothing: wait for the event itself through seeddesk_root_wait; a wait on a peer that offers no event at all carries #[allow(clippy::disallowed_methods)] // sleep: exempt <reason>", allow-invalid = true },
+    { path = "libc::nanosleep", reason = "a pause waits for nothing: wait for the event itself through seeddesk_root_wait; a wait on a peer that offers no event at all carries #[allow(clippy::disallowed_methods)] // sleep: exempt <reason>", allow-invalid = true },
+    { path = "libc::clock_nanosleep", reason = "a pause waits for nothing: wait for the event itself through seeddesk_root_wait; a wait on a peer that offers no event at all carries #[allow(clippy::disallowed_methods)] // sleep: exempt <reason>", allow-invalid = true },
+    { path = "rustix::thread::nanosleep", reason = "a pause waits for nothing: wait for the event itself through seeddesk_root_wait; a wait on a peer that offers no event at all carries #[allow(clippy::disallowed_methods)] // sleep: exempt <reason>", allow-invalid = true },
+    { path = "rustix::thread::clock_nanosleep_relative", reason = "a pause waits for nothing: wait for the event itself through seeddesk_root_wait; a wait on a peer that offers no event at all carries #[allow(clippy::disallowed_methods)] // sleep: exempt <reason>", allow-invalid = true },
+    { path = "rustix::thread::clock_nanosleep_absolute", reason = "a pause waits for nothing: wait for the event itself through seeddesk_root_wait; a wait on a peer that offers no event at all carries #[allow(clippy::disallowed_methods)] // sleep: exempt <reason>", allow-invalid = true },
+    { path = "std::fs::write", reason = "fs::write creates the file before it fills it, so a reader waiting for it reads it empty or half-written: use seeddesk_root_atomic_file::write; a statement that must write in place (a kernel file, a FIFO) carries #[allow(clippy::disallowed_methods)] // atomic-write: exempt <reason>" },
+    { path = "std::fs::File::create", reason = "File::create empties the file before it is refilled, so a reader waiting for it reads it empty or half-written: use seeddesk_root_atomic_file::Replacing; a statement that must write in place (a live log, a lock file) carries #[allow(clippy::disallowed_methods)] // atomic-write: exempt <reason>" },
+    { path = "std::time::Instant::now", reason = "read time through root/controller/clock.rs watchdogs so tests control deadlines" },
+    { path = "std::time::Instant::elapsed", reason = "Instant::elapsed reads the machine's clock directly: use root/controller/clock.rs watchdogs" },
+    { path = "std::time::SystemTime::now", reason = "read wall time through root/controller/clock.rs::wall" },
+    { path = "std::time::SystemTime::elapsed", reason = "SystemTime::elapsed reads the machine's clock: subtract from root/controller/clock.rs::wall" },
+    { path = "libc::clock_gettime", reason = "read a kernel clock through root/controller/clock.rs", allow-invalid = true },
+    { path = "libc::gettimeofday", reason = "read wall time through root/controller/clock.rs::wall", allow-invalid = true },
+    { path = "libc::time", reason = "read wall time through root/controller/clock.rs::wall", allow-invalid = true },
+    { path = "libc::localtime", reason = "avoid reading process-global timezone state directly", allow-invalid = true },
+    { path = "libc::localtime_r", reason = "avoid reading process-global timezone state directly", allow-invalid = true },
+    { path = "libc::mktime", reason = "avoid reading process-global timezone state directly", allow-invalid = true },
+    { path = "libc::flock", reason = "hold the lock through root/support/lock-diagnostics/src/lib.rs::HeldFlock, which ends it for every copy of its descriptor when dropped", allow-invalid = true },
+    { path = "rustix::fs::flock", reason = "hold the lock through root/support/lock-diagnostics/src/lib.rs::HeldFlock, which ends it for every copy of its descriptor when dropped", allow-invalid = true },
+    { path = "std::fs::File::lock", reason = "hold the lock through root/support/lock-diagnostics/src/lib.rs::HeldFlock, which ends it for every copy of its descriptor when dropped" },
+    { path = "std::fs::File::try_lock", reason = "hold the lock through root/support/lock-diagnostics/src/lib.rs::HeldFlock, which ends it for every copy of its descriptor when dropped" },
+    { path = "std::fs::File::lock_shared", reason = "hold the lock through root/support/lock-diagnostics/src/lib.rs::HeldFlock, which ends it for every copy of its descriptor when dropped" },
+    { path = "std::fs::File::try_lock_shared", reason = "hold the lock through root/support/lock-diagnostics/src/lib.rs::HeldFlock, which ends it for every copy of its descriptor when dropped" },
+]

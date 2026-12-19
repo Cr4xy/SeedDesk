@@ -1,0 +1,33 @@
+{
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-seeddesk-workflow",
+      "clippy-seeddesk-workflow",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-workflow",
+      "py-apps-catalog",
+      "py-test-job-coverage",
+      "osv-root"
+    ]
+  },
+  "build.rs": {
+    "jobs": [
+      "fmt-seeddesk-workflow",
+      "clippy-seeddesk-workflow",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-workflow",
+      "tests-merge-manager-repair",
+      "tests-mutator-agents"
+    ]
+  }
+}

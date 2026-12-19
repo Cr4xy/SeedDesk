@@ -1,0 +1,11 @@
+{
+  "title": "¿Agregar un lanzador de aplicación?",
+  "requester": "Solicitado por",
+  "explanation": "Esto agrega una entrada de menú que inicia el comando predeterminado de esta aplicación.",
+  "name": "Nombre del lanzador",
+  "cancel": "Cancelar",
+  "create": "Agregar lanzador",
+  "up": "Desplazar hacia arriba",
+  "down": "Desplazar hacia abajo",
+  "overlay": "Solicitud de lanzador de aplicación"
+}

@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "source": "root/package/spawner/user-io.conf",
+      "path": "usr/lib/systemd/system/user@__DESKTOP_UID__.service.d/60-seeddesk-io.conf",
+      "root": true
+    },
+    {
+      "source": "root/package/spawner/spawner-account-v1",
+      "path": "usr/lib/seeddesk/spawner/account-v1",
+      "root": true
+    },
+    {
+      "source": "root/package/spawner/spawner-protocol-v1",
+      "path": "usr/lib/seeddesk/spawner/protocol-v1",
+      "root": true
+    },
+    {
+      "source": "root/package/spawner/display-manager-adoption-v1",
+      "path": "usr/lib/seeddesk/spawner/display-manager-adoption-v1",
+      "root": true
+    },
+    {
+      "source": "root/package/spawner/system-seeddesk-background-work.service",
+      "path": "usr/lib/systemd/system/seeddesk-background-work.service",
+      "root": true
+    },
+    {
+      "source": "root/package/spawner/system-seeddesk-host-runtime.service",
+      "path": "usr/lib/systemd/system/seeddesk-host-runtime.service",
+      "root": true
+    },
+    {
+      "source": "root/package/spawner/sysusers-seeddesk-x11-guard.conf",
+      "path": "usr/lib/sysusers.d/seeddesk-x11-guard.conf",
+      "root": true,
+      "template": false
+    },
+    {
+      "source": "root/package/spawner/system-seeddesk-login-preparer.socket",
+      "path": "usr/lib/systemd/system/seeddesk-login-preparer.socket",
+      "root": true
+    },
+    {
+      "source": "root/package/spawner/system-seeddesk-login-preparer@.service",
+      "path": "usr/lib/systemd/system/seeddesk-login-preparer@.service",
+      "root": true
+    },
+    {
+      "source": "root/package/spawner/sockets.target.d-50-seeddesk-login-preparer.conf",
+      "path": "usr/lib/systemd/system/sockets.target.d/50-seeddesk-login-preparer.conf",
+      "root": true
+    },
+    {
+      "source": "root/package/spawner/selinux-seeddesk-login.cil",
+      "path": "usr/share/seeddesk/selinux/seeddesk-login.cil",
+      "root": true,
+      "template": false
+    }
+  ]
+}

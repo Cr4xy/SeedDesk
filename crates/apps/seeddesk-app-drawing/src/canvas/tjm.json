@@ -1,0 +1,24 @@
+{
+  "painter.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-drawing",
+      "@app-test-builds-using-seeddesk-app-drawing",
+      "@app-tests-of-seeddesk-app-drawing",
+      "@app-payloads-using-seeddesk-app-drawing",
+      "doctests-seeddesk-app-drawing",
+      "py-gate-records",
+      "tests-root-actual-clients",
+      "@app-checks-exercising-seeddesk-app-drawing",
+      "theme-ratchet",
+      "@app-tests-of-seeddesk-app-widgets",
+      "@app-tests-of-seeddesk-app-documents",
+      "@app-tests-of-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "@app-tests-of-seeddesk-control-ui",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-app-drawing"
+    ]
+  }
+}

@@ -1,0 +1,33 @@
+[package]
+name = "seeddesk-shell-paint"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[features]
+default = []
+# Explicit cache observations and geometry constructors for host tests.
+test-support = []
+
+[dependencies]
+# Shared desktop protocol, session locations and authenticated transport.
+seeddesk-core = { path = "../seeddesk-core" }
+# Existing appearance, text and interaction contracts.
+seeddesk-ui = { path = "../seeddesk-ui" }
+# Existing structured error propagation and context.
+anyhow = "1.0"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+
+[package.metadata.seeddesk]
+# Structural checks follow this role rather than a package-name prefix.
+desktop-role = "domain"

@@ -1,0 +1,37 @@
+{
+  "entry.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-root-lib-seeddesk",
+      "vm-full-session-chain",
+      "py-root-components"
+    ]
+  },
+  "server.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-root-lib-seeddesk",
+      "vm-full-session-chain",
+      "vm-full-media-reload",
+      "py-root-components"
+    ]
+  },
+  "__init__.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-root-lib-seeddesk",
+      "vm-full-session-chain",
+      "py-root-components"
+    ]
+  },
+  "core.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-root-lib-seeddesk",
+      "vm-full-session-chain",
+      "vm-full-media-reload",
+      "vm-full-protocols",
+      "py-root-components"
+    ]
+  }
+}

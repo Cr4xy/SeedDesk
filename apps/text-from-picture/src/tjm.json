@@ -1,0 +1,51 @@
+{
+  "engine.rs": {
+    "jobs": [
+      "fmt-app-text-from-picture",
+      "build-rust-app-text-from-picture",
+      "clippy-app-text-from-picture",
+      "tests-app-text-from-picture",
+      "build-app-text-from-picture",
+      "check-app-text-from-picture"
+    ]
+  },
+  "main.rs": {
+    "jobs": [
+      "fmt-app-text-from-picture",
+      "build-rust-app-text-from-picture",
+      "clippy-app-text-from-picture",
+      "tests-app-text-from-picture",
+      "build-app-text-from-picture",
+      "check-app-text-from-picture"
+    ]
+  },
+  "picture.rs": {
+    "jobs": [
+      "fmt-app-text-from-picture",
+      "build-rust-app-text-from-picture",
+      "clippy-app-text-from-picture",
+      "tests-app-text-from-picture",
+      "build-app-text-from-picture",
+      "check-app-text-from-picture"
+    ]
+  },
+  "tests.rs": {
+    "jobs": [
+      "fmt-app-text-from-picture",
+      "build-rust-app-text-from-picture",
+      "clippy-app-text-from-picture",
+      "tests-app-text-from-picture"
+    ],
+    "flake": true
+  },
+  "large_picture.rs": {
+    "jobs": [
+      "fmt-app-text-from-picture",
+      "build-rust-app-text-from-picture",
+      "clippy-app-text-from-picture",
+      "tests-app-text-from-picture",
+      "build-app-text-from-picture",
+      "check-app-text-from-picture"
+    ]
+  }
+}

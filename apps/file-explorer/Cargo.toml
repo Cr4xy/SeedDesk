@@ -1,0 +1,51 @@
+[package]
+name = "file-explorer"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.86"
+license = "MIT"
+publish = false
+
+# Repository-native apps own their lockfiles and acceptance gates independently
+# of SeedDesk's root workspace.
+[workspace]
+
+[[bin]]
+name = "file-explorer"
+path = "src/main.rs"
+
+[dependencies]
+seeddesk-atomic-file = { version = "*", registry = "seeddesk-app-api" }
+# The whole of this window: the one file browser and chooser, with every
+# capability switched on, and the window shell it stands in. What is left in
+# this package is what this app's events do.
+seeddesk-app-file-browser = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-ui = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-ui = { version = "*", registry = "seeddesk-app-api" }
+# The file question another program asked the desktop arrives, and its answer
+# leaves, as the JSON desktop request document `portal_chooser` reads and
+# writes. Point at... answers are handed to the window shell as anything
+# `serde` can write.
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.157"
+
+[dev-dependencies]
+# Its tests write below the directory the Rust test runtime gives each test
+# process and removes with it, through the shared crate's test support.
+seeddesk-app-file-browser = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+# A shortcut is read from the keysym the person's layout gives a key. The keymap
+# tests compile a German and a US layout with the same libxkbcommon binding,
+# at the same release and features, that the window shell compiles the
+# compositor's keymap with, so this adds no package to the lockfile.
+xkbcommon = "=0.9.0"
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 16
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

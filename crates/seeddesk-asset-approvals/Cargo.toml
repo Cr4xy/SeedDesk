@@ -1,0 +1,30 @@
+# What the person approved for an external asset repository: the format of
+# `~/.config/seeddesk/app-repository-approvals.json`, the capability types it
+# is written in, and the comparison that decides whether an app asks for more
+# than was approved. `seeddesk-asset-repositories` builds on it and re-exports
+# it; the broker reads the record through this crate alone, so only a change
+# to the format or the comparison reaches the stable boundary.
+[package]
+name = "seeddesk-asset-approvals"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+publish = false
+
+[dependencies]
+# Opening the record without waiting on something that is not a file.
+libc = "0.2"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[dev-dependencies]
+# Tests write files whole, as every SeedDesk package does.
+seeddesk-atomic-file = { path = "../seeddesk-atomic-file" }
+tempfile = "3.20"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

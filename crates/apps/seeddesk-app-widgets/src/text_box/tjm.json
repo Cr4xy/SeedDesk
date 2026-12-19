@@ -1,0 +1,18 @@
+{
+  "tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-widgets",
+      "@app-tests-of-seeddesk-app-widgets",
+      "clippy-seeddesk-app-widgets"
+    ],
+    "flake": true
+  },
+  "take_text_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-widgets",
+      "@app-tests-of-seeddesk-app-widgets",
+      "clippy-seeddesk-app-widgets"
+    ],
+    "flake": true
+  }
+}

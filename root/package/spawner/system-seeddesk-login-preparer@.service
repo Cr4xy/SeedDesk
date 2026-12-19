@@ -1,0 +1,28 @@
+[Unit]
+Description=SeedDesk display-manager login preparation
+# It ends once the login's supervisor is born; nothing of this unit outlives
+# that, since the supervisor and guard start in the login's own groups.
+[Service]
+Type=oneshot
+# systemd starts SeedDesk's services through the system's own env, so
+# SELinux gives them the service domain it gives every program in
+# /usr/bin (unconfined_service_t on Fedora) rather than leaving them in
+# systemd's own; env then runs the installed component in place.
+ExecStart=/usr/bin/env /usr/lib/seeddesk/spawner/seeddesk-spawner --prepare-display-manager-login
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=seeddesk
+Environment=LANG=C.UTF-8
+Environment=PATH=/usr/sbin:/usr/bin:/sbin:/bin
+# Every restriction a unit applies to its processes would follow the login's
+# supervisor, broker and programs it starts: no network namespace, address
+# family, seccomp or no-new-privileges restriction may be set here. Core
+# limits are replaced by the login's own before the supervisor is born.
+LimitCORE=0
+# The start ends on events: the preparer answers, or ends. Its own waits for
+# the processes it forks and for the session program are judged on the time
+# the machine was free for them, so a busy machine makes a login late, never
+# refused.
+TimeoutStartSec=infinity
+KillMode=control-group

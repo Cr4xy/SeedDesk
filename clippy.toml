@@ -1,0 +1,103 @@
+# Every SeedDesk process reads time through `seeddesk_core::clock`, naming what the
+# reading is for: behaviour time, wall time, a watchdog, or a measurement. A
+# headless test replaces each kind differently, so a clock read anywhere else
+# is one the harness cannot see, and a flake waiting to happen on a starved
+# machine. The module's own reads of the machine's clocks, and the tests' hang
+# guards in `seeddesk_test_seal::hang_guard`, are the only allowed exceptions,
+# each marked where it stands. `docs/agents/reference/TESTING.md` ("The clock") says which kind
+# a reading is.
+#
+# Every file is published whole through `seeddesk_atomic_file`
+# (`crates/seeddesk-atomic-file/`): `std::fs::write` and `File::create` create
+# a file before they fill it, and a process waiting for it reads it empty or
+# half-written. A statement that must write in place — a kernel file, a FIFO, a
+# live log — says so with `#[allow(clippy::disallowed_methods)]` and a comment
+# `// atomic-write: exempt <reason>`. "Anti-pattern: publishing a file another
+# process waits for, in place" in `docs/agents/reference/TESTING.md` says why.
+#
+# Every `flock` is held through `seeddesk_core::lock_diagnostics::HeldFlock`,
+# which ends it with `LOCK_UN` when it is dropped. A `flock` belongs to the
+# open file description, and every `fork` copies every descriptor until the
+# child's `exec`: a lock ended only by closing this process's descriptor stays
+# held by whichever child another thread was spawning at that moment, and a
+# claimer is refused for as long as that child takes to reach its exec. A
+# lease a spawned child is meant to keep is an `InheritedFlock`, which says so
+# by its type. `lock_diagnostics` itself, and a test that deliberately probes
+# a descendant's inherited lock, carry `#[allow(clippy::disallowed_methods)]`
+# with the reason. A `HeldFlock` reaches a child only through the Mutator's
+# auxiliary-command spawn, which shares it with the child and keeps the share
+# in the child's handle until that child is reaped; a share kept any longer
+# lets a later fork carry the lock past its release.
+#
+# Nothing sleeps. A pause waits for nothing: it ends before the thing it hoped
+# for, or long after it, and a loaded machine stretches it past any deadline it
+# was meant to fit inside. Wait for the event itself through `seeddesk_wait`
+# (`crates/seeddesk-wait/`) — a descriptor, a process, a thread, a shared
+# value, a file — and in a headless test move the harness clock instead of
+# letting real time pass. A wait on a peer that offers no event at all, which
+# can only ask it again, says so where it stands with
+# `#[allow(clippy::disallowed_methods)]` on the narrowest item and a comment
+# `// sleep: exempt <reason>` naming what offers no event. "Nothing sleeps"
+# in `docs/agents/reference/TESTING.md` says what to wait on instead, and how the pauses
+# Clippy cannot see are held to the same rule.
+#
+# A host reads a file a gate wrote only through `seeddesk_workflow::gate_outputs`
+# (`open` or `read`), which never waits on a pipe put at the name and never
+# follows a link in its path. Its `fixture_path` turns a name into a path for a
+# test that writes a gate's output; product code never calls it, and a test
+# fixture says so with `#[allow(clippy::disallowed_methods)]` and a comment
+# `// gate-output: writes a test fixture`.
+#
+# Clippy takes the nearest `clippy.toml` above a package, so this one governs
+# the root package and every shared crate below `crates/`. Repository apps
+# read the machine's clocks directly and use `apps/clippy.toml`, supplied by
+# the Cargo wrapper for apps outside this checkout too. Shared app crates have
+# no separate configuration here.
+# Property tests use the shared fixed-seed wrapper; the upstream macro silently
+# uses fresh randomness when its configuration is omitted.
+disallowed-macros = [
+    { path = "proptest::proptest", reason = "use crate::test_config::proptest! so every property test has the shared fixed seed and case count", allow-invalid = true },
+]
+
+disallowed-methods = [
+    { path = "seeddesk_wait::pause", reason = "a pause waits for nothing: wait for the event itself through seeddesk_wait (a descriptor, a process, a thread, a Shared value, a file change) or, in a test, move the harness clock (seeddesk_core::clock); a pause on a peer that offers no event at all carries #[allow(clippy::disallowed_methods)] // sleep: exempt <reason>", allow-invalid = true },
+    { path = "std::thread::sleep", reason = "a pause waits for nothing: wait for the event itself through seeddesk_wait (a descriptor, a process, a thread, a Shared value, a file change) or, in a test, move the harness clock (seeddesk_core::clock); a wait on a peer that offers no event at all carries #[allow(clippy::disallowed_methods)] // sleep: exempt <reason>" },
+    { path = "std::thread::sleep_ms", reason = "a pause waits for nothing: wait for the event itself through seeddesk_wait (a descriptor, a process, a thread, a Shared value, a file change) or, in a test, move the harness clock (seeddesk_core::clock); a wait on a peer that offers no event at all carries #[allow(clippy::disallowed_methods)] // sleep: exempt <reason>" },
+    { path = "std::thread::sleep_until", reason = "a pause waits for nothing: wait for the event itself through seeddesk_wait (a descriptor, a process, a thread, a Shared value, a file change) or, in a test, move the harness clock (seeddesk_core::clock); a wait on a peer that offers no event at all carries #[allow(clippy::disallowed_methods)] // sleep: exempt <reason>", allow-invalid = true },
+    { path = "std::thread::park_timeout", reason = "a timed park that nothing unparks is a pause, and a pause waits for nothing: wait for the event itself through seeddesk_wait (a descriptor, a process, a thread, a Shared value, a file change) or, in a test, move the harness clock (seeddesk_core::clock); a wait on a peer that offers no event at all carries #[allow(clippy::disallowed_methods)] // sleep: exempt <reason>" },
+    { path = "std::thread::park_timeout_ms", reason = "a timed park that nothing unparks is a pause, and a pause waits for nothing: wait for the event itself through seeddesk_wait (a descriptor, a process, a thread, a Shared value, a file change) or, in a test, move the harness clock (seeddesk_core::clock); a wait on a peer that offers no event at all carries #[allow(clippy::disallowed_methods)] // sleep: exempt <reason>" },
+    { path = "std::sync::Condvar::wait_timeout", reason = "a timed condvar wait without a seeddesk_wait Bound hides fixed-interval polling and bypasses harness-clock bounds: use seeddesk_wait::Shared::wait_until (or wait_condvar_until with a real condition and Bound), or event-driven descriptors via seeddesk_wait::first_ready" },
+    { path = "std::sync::Condvar::wait_timeout_while", reason = "a timed condvar wait without a seeddesk_wait Bound hides fixed-interval polling and bypasses harness-clock bounds: use seeddesk_wait::Shared::wait_until (or wait_condvar_until with a real condition and Bound), or event-driven descriptors via seeddesk_wait::first_ready" },
+    { path = "std::sync::Condvar::wait_timeout_ms", reason = "a timed condvar wait without a seeddesk_wait Bound hides fixed-interval polling and bypasses harness-clock bounds: use seeddesk_wait::Shared::wait_until (or wait_condvar_until with a real condition and Bound), or event-driven descriptors via seeddesk_wait::first_ready" },
+    { path = "std::hint::spin_loop", reason = "busy-spinning burns CPU instead of waiting for an event: block through seeddesk_wait (Wake, Shared, first_ready); a lock-free atomic retry or fault-injection hang carries #[allow(clippy::disallowed_methods)] with a comment explaining why" },
+    { path = "libc::sleep", reason = "a pause waits for nothing: wait for the event itself through seeddesk_wait (a descriptor, a process, a thread, a Shared value, a file change) or, in a test, move the harness clock (seeddesk_core::clock); a wait on a peer that offers no event at all carries #[allow(clippy::disallowed_methods)] // sleep: exempt <reason>", allow-invalid = true },
+    { path = "libc::usleep", reason = "a pause waits for nothing: wait for the event itself through seeddesk_wait (a descriptor, a process, a thread, a Shared value, a file change) or, in a test, move the harness clock (seeddesk_core::clock); a wait on a peer that offers no event at all carries #[allow(clippy::disallowed_methods)] // sleep: exempt <reason>", allow-invalid = true },
+    { path = "libc::nanosleep", reason = "a pause waits for nothing: wait for the event itself through seeddesk_wait (a descriptor, a process, a thread, a Shared value, a file change) or, in a test, move the harness clock (seeddesk_core::clock); a wait on a peer that offers no event at all carries #[allow(clippy::disallowed_methods)] // sleep: exempt <reason>", allow-invalid = true },
+    { path = "libc::clock_nanosleep", reason = "a pause waits for nothing: wait for the event itself through seeddesk_wait (a descriptor, a process, a thread, a Shared value, a file change) or, in a test, move the harness clock (seeddesk_core::clock); a wait on a peer that offers no event at all carries #[allow(clippy::disallowed_methods)] // sleep: exempt <reason>", allow-invalid = true },
+    { path = "rustix::thread::nanosleep", reason = "a pause waits for nothing: wait for the event itself through seeddesk_wait (a descriptor, a process, a thread, a Shared value, a file change) or, in a test, move the harness clock (seeddesk_core::clock); a wait on a peer that offers no event at all carries #[allow(clippy::disallowed_methods)] // sleep: exempt <reason>", allow-invalid = true },
+    { path = "rustix::thread::clock_nanosleep_relative", reason = "a pause waits for nothing: wait for the event itself through seeddesk_wait (a descriptor, a process, a thread, a Shared value, a file change) or, in a test, move the harness clock (seeddesk_core::clock); a wait on a peer that offers no event at all carries #[allow(clippy::disallowed_methods)] // sleep: exempt <reason>", allow-invalid = true },
+    { path = "rustix::thread::clock_nanosleep_absolute", reason = "a pause waits for nothing: wait for the event itself through seeddesk_wait (a descriptor, a process, a thread, a Shared value, a file change) or, in a test, move the harness clock (seeddesk_core::clock); a wait on a peer that offers no event at all carries #[allow(clippy::disallowed_methods)] // sleep: exempt <reason>", allow-invalid = true },
+    { path = "std::fs::write", reason = "fs::write creates the file before it fills it, so a reader waiting for it reads it empty or half-written: use seeddesk_atomic_file::write; a statement that must write in place (a kernel file, a FIFO) carries #[allow(clippy::disallowed_methods)] // atomic-write: exempt <reason>" },
+    { path = "std::fs::File::create", reason = "File::create empties the file before it is refilled, so a reader waiting for it reads it empty or half-written: use seeddesk_atomic_file::Replacing; a statement that must write in place (a live log, a lock file) carries #[allow(clippy::disallowed_methods)] // atomic-write: exempt <reason>" },
+    { path = "std::time::Instant::now", reason = "read time through seeddesk_core::clock and name its kind (behaviour, wall, watchdog or measurement); a test's hang guard uses seeddesk_test_seal::hang_guard" },
+    { path = "std::time::Instant::elapsed", reason = "Instant::elapsed reads the machine's clock: use the kind's own `since` in seeddesk_core::clock" },
+    { path = "std::time::SystemTime::now", reason = "read wall time through seeddesk_core::clock::wall, or measurement_wall for a record only a person reads" },
+    { path = "std::time::SystemTime::elapsed", reason = "SystemTime::elapsed reads the machine's clock: subtract from seeddesk_core::clock::wall" },
+    { path = "libc::clock_gettime", reason = "read a kernel clock through seeddesk_core::clock (behaviour_monotonic, Watchdog::monotonic, measurement_monotonic or measurement_cpu)", allow-invalid = true },
+    { path = "libc::gettimeofday", reason = "read wall time through seeddesk_core::clock::wall", allow-invalid = true },
+    { path = "libc::time", reason = "read wall time through seeddesk_core::clock::wall", allow-invalid = true },
+    { path = "libc::localtime", reason = "convert to local time through seeddesk_core::clock::local_time, whose zone the harness fixes", allow-invalid = true },
+    { path = "libc::localtime_r", reason = "convert to local time through seeddesk_core::clock::local_time, whose zone the harness fixes", allow-invalid = true },
+    { path = "libc::mktime", reason = "convert from local time through seeddesk_core::clock::local_time_to_epoch, whose zone the harness fixes", allow-invalid = true },
+    { path = "smithay::utils::Clock::now", reason = "a compositor timestamp is behaviour time: use seeddesk_core::clock::behaviour_monotonic", allow-invalid = true },
+    { path = "smithay::utils::clock::Clock::now", reason = "a compositor timestamp is behaviour time: use seeddesk_core::clock::behaviour_monotonic", allow-invalid = true },
+    { path = "libc::flock", reason = "hold the lock through seeddesk_core::lock_diagnostics::HeldFlock, which ends it for every copy of its descriptor when dropped; a lease a child keeps is an InheritedFlock", allow-invalid = true },
+    { path = "rustix::fs::flock", reason = "hold the lock through seeddesk_core::lock_diagnostics::HeldFlock, which ends it for every copy of its descriptor when dropped; a lease a child keeps is an InheritedFlock", allow-invalid = true },
+    { path = "std::fs::File::lock", reason = "hold the lock through seeddesk_core::lock_diagnostics::HeldFlock, which ends it for every copy of its descriptor when dropped; a lease a child keeps is an InheritedFlock" },
+    { path = "std::fs::File::try_lock", reason = "hold the lock through seeddesk_core::lock_diagnostics::HeldFlock, which ends it for every copy of its descriptor when dropped; a lease a child keeps is an InheritedFlock" },
+    { path = "std::fs::File::lock_shared", reason = "hold the lock through seeddesk_core::lock_diagnostics::HeldFlock, which ends it for every copy of its descriptor when dropped; a lease a child keeps is an InheritedFlock" },
+    { path = "std::fs::File::try_lock_shared", reason = "hold the lock through seeddesk_core::lock_diagnostics::HeldFlock, which ends it for every copy of its descriptor when dropped; a lease a child keeps is an InheritedFlock" },
+    { path = "seeddesk_core::lock_diagnostics::HeldFlock::share_with_child", reason = "hand a HeldFlock to a child through AuxiliaryDescriptors::leases, whose spawn keeps the share in the child's handle until the child is reaped; a share that outlives its child lets a fork carry the lock past its release", allow-invalid = true },
+    { path = "seeddesk_core::lock_diagnostics::acquire_flock", reason = "hold the lock through seeddesk_core::lock_diagnostics::HeldFlock, which ends it for every copy of its descriptor when dropped; a lease a child keeps is an InheritedFlock", allow-invalid = true },
+    { path = "seeddesk_workflow::gate_outputs::fixture_path", reason = "a gate's output is opened only through gate_outputs::open or read; a test writing a fixture carries #[allow(clippy::disallowed_methods)] // gate-output: writes a test fixture", allow-invalid = true },
+]

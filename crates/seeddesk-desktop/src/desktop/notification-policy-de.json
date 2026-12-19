@@ -1,0 +1,9 @@
+{
+  "read": "Ihre Benachrichtigungseinstellungen gelten für diese Sitzung. Gespeicherte Einstellungen konnten nicht gelesen werden. Versuchen Sie es vor dem Speichern erneut.",
+  "save": "Ihre Benachrichtigungseinstellungen gelten für diese Sitzung, konnten aber nicht gespeichert werden. Versuchen Sie das Speichern erneut.",
+  "capacity": "Für diese Benachrichtigungseinstellung ist kein Speicherplatz mehr vorhanden. Setzen Sie zuerst eine nicht mehr benötigte Einstellung zurück.",
+  "invalid-request": "Die Einstellungen haben eine ungültige Benachrichtigungsanfrage gesendet. Schließen Sie die Einstellungen und öffnen Sie sie erneut.",
+  "edits-blocked": "Beantworten Sie zuerst die offene Desktop-Rückfrage oder entsperren Sie den Desktop, bevor Sie Benachrichtigungseinstellungen ändern.",
+  "missing-source": "Diese Benachrichtigungsquelle ist nicht verfügbar. Aktualisieren Sie die Liste und wählen Sie sie erneut aus.",
+  "settings-only": "Nur die Einstellungen dürfen Benachrichtigungseinstellungen lesen oder ändern."
+}

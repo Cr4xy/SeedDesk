@@ -1,0 +1,20 @@
+{
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-seeddesk-performance-support",
+      "clippy-seeddesk-performance-support",
+      "build-rust-core",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "clippy-seeddesk-core",
+      "clippy-seeddesk-desktop",
+      "clippy-seeddesk-mutator",
+      "clippy-seeddesk-workflow",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "osv-root"
+    ]
+  }
+}

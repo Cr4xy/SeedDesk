@@ -1,0 +1,14 @@
+# Notepad on a German keyboard: a note with umlauts, typed and selected.
+# Record with: make focused CMD='make footage SCRIPT=footage/examples/notepad.footage OUT=.artifacts/footage/notepad' EXPORT=.artifacts/footage/notepad
+display 1280x720@30
+keyboard de
+app notepad
+open "Notepad"
+wait 1s
+mark opened
+type "Größer, schöner, süßer: 5 € für ein Bier\n" cadence 60ms
+wait 600ms
+mark written
+key ctrl+a
+wait 400ms
+mark selected

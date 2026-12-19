@@ -1,0 +1,101 @@
+{
+  "broker.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "tests-mutator-gate",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ],
+    "flake": true
+  },
+  "canonical.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "tests-mutator-gate",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ],
+    "flake": true
+  },
+  "live.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "tests-mutator-gate",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ],
+    "flake": true
+  },
+  "mod.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "tests-mutator-gate",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ],
+    "flake": true
+  },
+  "preview.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "tests-mutator-gate",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ],
+    "flake": true
+  },
+  "process.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "tests-mutator-gate",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ],
+    "flake": true
+  },
+  "protocol.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "tests-mutator-gate",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ],
+    "flake": true
+  },
+  "receipts.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "tests-mutator-gate",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ],
+    "flake": true
+  },
+  "timing.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "tests-mutator-gate",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ],
+    "flake": true
+  },
+  "fresh_install.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "tests-mutator-gate",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ],
+    "flake": true
+  },
+  "publication.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "tests-mutator-gate",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ],
+    "flake": true
+  }
+}

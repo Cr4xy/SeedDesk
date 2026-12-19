@@ -1,0 +1,25 @@
+{
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-commons",
+      "@app-test-builds-using-seeddesk-app-commons",
+      "@app-tests-of-seeddesk-app-commons",
+      "@app-payloads-using-seeddesk-app-commons",
+      "@app-checks-exercising-seeddesk-app-commons",
+      "doctests-seeddesk-app-commons",
+      "fmt-seeddesk-app-toolkit",
+      "fmt-seeddesk-app-network",
+      "@app-test-builds-using-seeddesk-app-toolkit",
+      "@app-test-builds-using-seeddesk-app-network",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-network",
+      "@app-payloads-using-seeddesk-app-toolkit",
+      "@app-payloads-using-seeddesk-app-network",
+      "@app-checks-exercising-seeddesk-app-toolkit",
+      "@app-checks-exercising-seeddesk-app-network",
+      "doctests-seeddesk-app-toolkit",
+      "doctests-seeddesk-app-network",
+      "clippy-seeddesk-app-commons"
+    ]
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "controller_licenses.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk",
+      "tests-root-test-controller-licenses",
+      "tests-root-nd-test-controller-licenses"
+    ],
+    "flake": true
+  }
+}

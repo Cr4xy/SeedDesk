@@ -1,0 +1,6 @@
+# SeedDesk existing-session security-key unlock, for Ubuntu/Debian common-* policy.
+# SeedDesk maintains this private default under /var/lib/seeddesk/pam and runs
+# it beside the password service. pam_u2f reads the keys this account
+# registered, in Settings, from its own ~/.config/Yubico/u2f_keys.
+auth required pam_u2f.so cue
+account include /etc/pam.d/common-account

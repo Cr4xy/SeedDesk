@@ -1,0 +1,46 @@
+{
+  "api_version": 188,
+  "state_schema": 127,
+  "window": {
+    "id": 9,
+    "rectangle": {
+      "x": 10,
+      "y": 20,
+      "width": 900,
+      "height": 600
+    },
+    "mapped": true,
+    "application_id": "test-application",
+    "application_instance": null,
+    "external_parent_handles": [],
+    "launch_context": 0,
+    "client_connection": 0,
+    "client_app_id": "com.example.TestProgram",
+    "menu_entries": [],
+    "title": "Test Window",
+    "decoration": "client",
+    "parent": null,
+    "arrival": "launched",
+    "client_size": null,
+    "size_limits": {
+      "min": null,
+      "max": null
+    },
+    "presentation": {
+      "retain_focus": false,
+      "shown": true,
+      "minimized": false,
+      "maximized": false,
+      "fullscreen": false,
+      "frame": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "content_fit": null,
+      "pointer_input": "application"
+    },
+    "client_modal": false
+  }
+}

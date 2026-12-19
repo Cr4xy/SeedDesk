@@ -1,0 +1,194 @@
+{
+  "shell.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-window",
+      "vm-desktop-services",
+      "vm-mutator-window-control",
+      "@app-test-builds-using-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-window",
+      "@app-payloads-using-seeddesk-app-window",
+      "@app-checks-exercising-seeddesk-app-window",
+      "doctests-seeddesk-app-window",
+      "py-gate-records",
+      "tests-root-actual-clients",
+      "tests-root-footage-clients",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "@app-tests-of-seeddesk-control-ui",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-app-window"
+    ]
+  },
+  "about.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-window",
+      "@app-test-builds-using-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-window",
+      "@app-payloads-using-seeddesk-app-window",
+      "doctests-seeddesk-app-window",
+      "@app-checks-exercising-seeddesk-app-window",
+      "theme-ratchet",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "@app-tests-of-seeddesk-control-ui",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-app-window"
+    ]
+  },
+  "accessibility.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-window",
+      "@app-test-builds-using-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-window",
+      "@app-payloads-using-seeddesk-app-window",
+      "@app-checks-exercising-seeddesk-app-window",
+      "doctests-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "@app-tests-of-seeddesk-control-ui",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-app-window"
+    ]
+  },
+  "app_calls.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-window",
+      "@app-test-builds-using-seeddesk-app-window",
+      "@app-payloads-using-seeddesk-app-window",
+      "@app-checks-exercising-seeddesk-app-window",
+      "doctests-seeddesk-app-window",
+      "theme-ratchet",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "@app-tests-of-seeddesk-control-ui",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-app-window"
+    ]
+  },
+  "footage.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-window",
+      "@app-test-builds-using-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-window",
+      "@app-payloads-using-seeddesk-app-window",
+      "@app-checks-exercising-seeddesk-app-window",
+      "doctests-seeddesk-app-window",
+      "tests-root-footage-clients",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "@app-tests-of-seeddesk-control-ui",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-app-window"
+    ]
+  },
+  "notifications.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-window",
+      "@app-test-builds-using-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-window",
+      "@app-payloads-using-seeddesk-app-window",
+      "doctests-seeddesk-app-window",
+      "py-gate-records",
+      "tests-root-actual-clients",
+      "@app-checks-exercising-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "@app-tests-of-seeddesk-control-ui",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-app-window"
+    ]
+  },
+  "tray.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-window",
+      "@app-test-builds-using-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-window",
+      "@app-payloads-using-seeddesk-app-window",
+      "doctests-seeddesk-app-window",
+      "py-gate-records",
+      "tests-root-actual-clients",
+      "@app-checks-exercising-seeddesk-app-window",
+      "theme-ratchet",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "@app-tests-of-seeddesk-control-ui",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-app-window"
+    ]
+  },
+  "hosted_content.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-window",
+      "@app-test-builds-using-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-window",
+      "@app-payloads-using-seeddesk-app-window",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-app-window"
+    ]
+  },
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-window",
+      "@app-test-builds-using-seeddesk-app-window",
+      "py-desktop-scenarios",
+      "@app-tests-of-seeddesk-app-window",
+      "@app-payloads-using-seeddesk-app-window",
+      "doctests-seeddesk-app-window",
+      "py-gate-records",
+      "tests-root-actual-clients",
+      "@app-checks-exercising-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-network",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "@app-tests-of-seeddesk-control-ui",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-app-window"
+    ]
+  },
+  "commands.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-window",
+      "@app-test-builds-using-seeddesk-app-window",
+      "py-desktop-scenarios",
+      "@app-tests-of-seeddesk-app-window",
+      "@app-payloads-using-seeddesk-app-window",
+      "doctests-seeddesk-app-window",
+      "py-gate-records",
+      "tests-root-actual-clients",
+      "@app-checks-exercising-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-network",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "@app-tests-of-seeddesk-control-ui",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-app-window"
+    ]
+  },
+  "motion_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-window",
+      "clippy-seeddesk-app-window"
+    ],
+    "flake": true
+  },
+  "test_harness.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-window",
+      "clippy-seeddesk-app-window"
+    ],
+    "flake": true
+  }
+}

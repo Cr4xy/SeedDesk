@@ -1,0 +1,12 @@
+{
+  "protocol_compatibility.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-test-protocol-compatibility"
+    ],
+    "flake": true
+  }
+}

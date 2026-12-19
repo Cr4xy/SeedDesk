@@ -1,0 +1,11 @@
+{
+  "tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-test-seal",
+      "clippy-seeddesk-test-seal",
+      "build-rust-root-all-features",
+      "tests-root-lib-seeddesk-test-seal"
+    ],
+    "flake": true
+  }
+}

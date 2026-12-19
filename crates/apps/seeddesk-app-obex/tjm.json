@@ -1,0 +1,30 @@
+{
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-seeddesk-app-obex",
+      "@app-test-builds-using-seeddesk-app-obex",
+      "@app-tests-of-seeddesk-app-obex",
+      "@app-payloads-using-seeddesk-app-obex",
+      "doctests-seeddesk-app-obex",
+      "@app-checks-exercising-seeddesk-app-obex",
+      "@app-lockfiles-using-seeddesk-app-obex",
+      "osv-shared-seeddesk-app-obex",
+      "app-catalog",
+      "py-apps-catalog",
+      "clippy-seeddesk-app-obex"
+    ]
+  },
+  "Cargo.lock": {
+    "jobs": [
+      "osv-shared-seeddesk-app-obex",
+      "py-apps-catalog",
+      "tests-shared-seeddesk-app-obex",
+      "clippy-seeddesk-app-obex"
+    ]
+  },
+  "third-party-licenses.json": {
+    "jobs": [
+      "py-apps-catalog"
+    ]
+  }
+}

@@ -1,0 +1,2 @@
+set -- configure
+__POSTINST__

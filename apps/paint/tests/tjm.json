@@ -1,0 +1,11 @@
+{
+  "qr_helper.rs": {
+    "jobs": [
+      "fmt-app-paint",
+      "build-rust-app-paint",
+      "clippy-app-paint",
+      "tests-app-paint-qr-helper"
+    ],
+    "flake": true
+  }
+}

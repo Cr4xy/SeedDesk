@@ -1,0 +1,23 @@
+{
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-seeddesk-test-seal",
+      "clippy-seeddesk-test-seal",
+      "clippy-seeddesk",
+      "clippy-seeddesk-mutator",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "tests-root-headless-session",
+      "tests-root-bin-recorder",
+      "tests-mutator-frontend",
+      "tests-root-lib-seeddesk-test-seal",
+      "py-test-job-coverage",
+      "osv-root",
+      "@app-test-builds-using-seeddesk-test-seal",
+      "@app-lockfiles-using-seeddesk-test-seal",
+      "@app-checks-exercising-seeddesk-test-seal"
+    ]
+  }
+}

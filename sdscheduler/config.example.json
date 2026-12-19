@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "state_dir": "/path/to/sdscheduler-state",
+  "runtime_dir": null,
+  "socket": null,
+  "proof_store": null,
+  "history_dir": null,
+  "extra_builds_log": null,
+  "vm_overlays_dir": null,
+  "servers_config": null,
+  "mutator_settings": null,
+  "max_active_requests": 3,
+  "run_time_limit_seconds": 3600,
+  "job_memory_limit_mib": 16384,
+  "idle_slice_priority": true,
+  "rediscovery_interval_seconds": 30,
+  "retention": {
+    "max_log_dirs": 128,
+    "log_max_age_days": 7,
+    "log_max_mib": 512,
+    "max_failed_vm_artifacts": 64,
+    "failed_vm_artifacts_max_age_days": 14,
+    "max_retained_requests": 512
+  },
+  "local": {
+    "disks": [
+      "/path/to/fast-disk/workspaces"
+    ],
+    "cpu_target_percent": 80,
+    "vm_cache": "/path/to/sdscheduler-state/vm-cache",
+    "failed_vm_artifacts": "/path/to/sdscheduler-state/failed-vm-artifacts"
+  },
+  "servers": [
+    {
+      "alias": "builder-host",
+      "directory": null,
+      "enabled": true,
+      "cpu_target_percent": 90
+    }
+  ]
+}

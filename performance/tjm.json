@@ -1,0 +1,23 @@
+{
+  "catalog.json": {
+    "jobs": [
+      "py-build-caches",
+      "app-catalog"
+    ]
+  },
+  "sandbox_start.py": {
+    "jobs": []
+  },
+  "takeover_trace.js": {
+    "jobs": []
+  },
+  "vm_workload.js": {
+    "jobs": []
+  },
+  "themed_shell.py": {
+    "jobs": [
+      "py-build-caches",
+      "app-catalog"
+    ]
+  }
+}

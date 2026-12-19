@@ -1,0 +1,35 @@
+{
+  "mod.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-rust-root-all-features",
+      "py-apps-catalog",
+      "py-gate-records",
+      "vm-full-x11",
+      "fmt-seeddesk",
+      "clippy-seeddesk"
+    ]
+  },
+  "x11_sockets.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-rust-root-all-features",
+      "py-apps-catalog",
+      "py-gate-records"
+    ]
+  },
+  "xserver.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-rust-root-all-features",
+      "py-apps-catalog",
+      "py-gate-records",
+      "vm-full-x11",
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "tests-root-lib-seeddesk",
+      "vm-full-fault-lifecycle",
+      "tests-smithay-robustness"
+    ]
+  }
+}

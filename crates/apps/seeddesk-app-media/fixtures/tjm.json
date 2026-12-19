@@ -1,0 +1,230 @@
+{
+  "bmp-1bit-13x7.bmp": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-media",
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "bmp-24bit-13x7.bmp": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-media",
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "bmp-32bit-13x7.bmp": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-media",
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "bmp-8bit-grey-13x7.bmp": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-media",
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "bmp-8bit-palette-13x7.bmp": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-media",
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "bmp_ico.py": {
+    "jobs": [
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "ico-bmp-1bit.ico": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-media",
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "ico-bmp-24-and-32bit.ico": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-media",
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "ico-bmp-24bit-masked.ico": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-media",
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "ico-bmp-8bit-palette.ico": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-media",
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "ico-png-16-32-48.ico": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-media",
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "jpeg-art-420.jpg": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-media",
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "jpeg-art-444.jpg": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-media",
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "jpeg-art-grey.jpg": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-media",
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "jpeg-art-progressive.jpg": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-media",
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "jpeg-art-restart.jpg": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-media",
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "jpeg-cmyk.jpg": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-media",
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "jpeg-gradient-420.jpg": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-media",
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "jpeg-gradient-422.jpg": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-media",
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "jpeg-grey-progressive.jpg": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-media",
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "jpeg-narrow-420.jpg": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-media",
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "jpeg-one-pixel.jpg": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-media",
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "jpeg-pattern-progressive-restart.jpg": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-media",
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "jpeg-pattern-progressive.jpg": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-media",
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "jpeg-rgb.jpg": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-media",
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "jpeg.py": {
+    "jobs": [
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "webp-animated.webp": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-media",
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "webp-lossless-palette.webp": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-media",
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "webp-lossless.webp": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-media",
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "webp-lossy-alpha.webp": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-media",
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "webp-lossy-simple.webp": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-media",
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "webp-lossy.webp": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-media",
+      "py-apps-catalog"
+    ],
+    "flake": true
+  },
+  "webp.py": {
+    "jobs": [
+      "py-apps-catalog"
+    ],
+    "flake": true
+  }
+}

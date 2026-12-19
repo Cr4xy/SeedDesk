@@ -1,0 +1,47 @@
+{
+  "held.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "clippy-seeddesk-desktop",
+      "clippy-seeddesk-mutator",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "tests-core",
+      "tests-root-lib-seeddesk",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "tests-root-headless-session",
+      "tests-mutator-frontend",
+      "vm-full-session-chain",
+      "py-gate-records",
+      "tests-root-actual-clients",
+      "build-rust-core",
+      "tests-root-bin-seeddeskctl",
+      "vm-desktop-account-session"
+    ]
+  },
+  "held_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "tests-core"
+    ],
+    "flake": true
+  },
+  "held_vectors.json": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "tests-core",
+      "py-test-jobs"
+    ],
+    "flake": true
+  }
+}

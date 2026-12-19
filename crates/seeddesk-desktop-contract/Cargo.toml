@@ -1,0 +1,31 @@
+# The desktop contract key this build was made with. Its build script derives
+# the key from the checkout's desktop protocol sources and locked dependencies
+# (`seeddesk-contract-source`); only the programs that present or check the
+# key link it: the broker and controller, the desktop generation and the
+# Mutator. The core holds the key's type but not this crate, so a changed
+# lockfile or contract input rebuilds this crate and its few users, never the
+# core every program builds on.
+[package]
+name = "seeddesk-desktop-contract"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[dependencies]
+# The key's value type and wire form.
+seeddesk-core = { path = "../seeddesk-core" }
+
+[build-dependencies]
+# Derives the key from the checkout.
+seeddesk-contract-source = { path = "../seeddesk-contract-source" }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"

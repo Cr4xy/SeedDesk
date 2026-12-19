@@ -1,0 +1,42 @@
+{
+  "Apache-2.0": {
+    "jobs": [
+      "py-apps-catalog"
+    ]
+  },
+  "GFDL-1.2": {
+    "jobs": [
+      "py-apps-catalog"
+    ]
+  },
+  "GFDL-1.3": {
+    "jobs": [
+      "py-apps-catalog"
+    ]
+  },
+  "GPL-2": {
+    "jobs": [
+      "py-apps-catalog"
+    ]
+  },
+  "GPL-3": {
+    "jobs": [
+      "py-apps-catalog"
+    ]
+  },
+  "LGPL-2": {
+    "jobs": [
+      "py-apps-catalog"
+    ]
+  },
+  "LGPL-2.1": {
+    "jobs": [
+      "py-apps-catalog"
+    ]
+  },
+  "LGPL-3": {
+    "jobs": [
+      "py-apps-catalog"
+    ]
+  }
+}

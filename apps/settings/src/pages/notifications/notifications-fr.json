@@ -1,0 +1,33 @@
+{
+  "title": "Notifications",
+  "dnd-heading": "Ne pas déranger",
+  "dnd-is-off": "Ne pas déranger : désactivé",
+  "dnd-is-on": "Ne pas déranger : activé",
+  "dnd-detail": "Lorsque Ne pas déranger est activé, les notifications des applications ne s'affichent pas, même urgentes. Le choix de chaque application ci-dessous détermine toujours ce qui est conservé dans l'historique.",
+  "modes": "Choisissez comment les notifications de chaque application vous parviennent. « Alerte » affiche une fenêtre contextuelle et conserve la notification dans l'historique. « Historique uniquement » la conserve dans l'historique sans fenêtre contextuelle. « Désactivé » ne conserve aucune nouvelle notification de cette application. Les notifications urgentes suivent le même choix, et chaque choix s'applique dès que vous le faites.",
+  "alert": "Alerte",
+  "history-only": "Historique uniquement",
+  "off": "Désactivé",
+  "app-missing": "SeedDesk ne trouve pas les informations de cette application pour le moment. Son choix est conservé et s'applique toujours.",
+  "loading": "Lecture des choix de notification du bureau…",
+  "unreadable": "Les choix de notification du bureau ne peuvent pas être affichés pour le moment.",
+  "empty": "Aucune application n'est encore répertoriée.",
+  "saving": "Enregistrement de vos choix…",
+  "page-range": "Applications {first} à {last}",
+  "previous": "Applications précédentes",
+  "next": "Applications suivantes",
+  "system-notices": "Les avis de SeedDesk lui-même et de vos périphériques suivent leurs propres règles et ne sont pas répertoriés ici.",
+  "unclassified": {
+    "one": "SeedDesk n'a pas pu vérifier quelle application a envoyé une notification de votre historique. Ce programme ne peut pas recevoir de choix propre ici.",
+    "many": "SeedDesk n'a pas pu vérifier quelles applications ont envoyé {count} de notifications de votre historique. Ces programmes ne peuvent pas recevoir de choix propres ici.",
+    "other": "SeedDesk n'a pas pu vérifier quelles applications ont envoyé {count} notifications de votre historique. Ces programmes ne peuvent pas recevoir de choix propres ici."
+  },
+  "retry-saving": "Réessayer l'enregistrement",
+  "refresh": "Actualiser",
+  "unsaved": "Vos derniers choix s'appliquent dans cette session, mais le bureau n'a pas pu les enregistrer. Ils seront perdus au redémarrage de SeedDesk. Choisissez « Réessayer l'enregistrement » pour les conserver.",
+  "unavailable": "Les choix de notification du bureau sont inaccessibles. Actualisez pour réessayer.",
+  "unconfirmed": "Le bureau n'a pas répondu à temps : on ne sait donc pas si votre dernière modification a été effectuée. Actualisez pour voir ce qui s'applique maintenant.",
+  "invalid-reply": "La réponse du bureau n'a pas pu être lue. Actualisez pour réessayer.",
+  "invalid-selection": "Ce choix ne correspond plus à ce que le bureau affiche. Actualisez, puis choisissez à nouveau.",
+  "desktop-problem": "Le bureau a signalé un problème avec les choix de notification :"
+}

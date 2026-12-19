@@ -1,0 +1,11 @@
+# SeedDesk existing-session unlock, for traditional Unix accounts on Arch.
+# SeedDesk maintains this private default under /var/lib/seeddesk/pam.
+# Direct auth/account checks use pam_unix and its installed unix_chkpwd helper.
+# Do not include system-auth: its pam_faillock updates need privileges that
+# this session-user transaction does not have. Never modify the login stack.
+# No nullok, tally, session creation, credentials, or password-change stack.
+# pam_systemd_home is deliberately absent: homed authentication also acquires
+# a home through its service. Homed deployments need a reviewed administrator
+# policy and validation of that service as the session user; see UNLOCKING.md.
+auth requisite pam_unix.so
+account required pam_unix.so

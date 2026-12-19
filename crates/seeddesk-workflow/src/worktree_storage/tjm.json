@@ -1,0 +1,175 @@
+{
+  "artifacts.rs": {
+    "jobs": [
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "tests-merge-manager-others",
+      "py-gate-records",
+      "fmt-seeddesk-workflow",
+      "clippy-seeddesk-workflow",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-workflow",
+      "tests-mutator-workspace",
+      "tests-mutator-agents"
+    ]
+  },
+  "removal.rs": {
+    "jobs": [
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "fmt-seeddesk-workflow",
+      "clippy-seeddesk-workflow",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-workflow",
+      "tests-mutator-workspace",
+      "tests-merge-manager-others"
+    ]
+  },
+  "catalogs.rs": {
+    "jobs": [
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "fmt-seeddesk-workflow",
+      "clippy-seeddesk-workflow",
+      "tests-workflow",
+      "tests-mutator-workspace",
+      "tests-mutator-agents",
+      "tests-merge-manager-others"
+    ]
+  },
+  "catalogs_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-workflow",
+      "clippy-seeddesk-workflow",
+      "tests-workflow"
+    ],
+    "flake": true
+  },
+  "completion.rs": {
+    "jobs": [
+      "fmt-seeddesk-workflow",
+      "clippy-seeddesk-workflow",
+      "tests-workflow",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "tests-mutator-workspace",
+      "build-runtime-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-merge-manager-others"
+    ]
+  },
+  "placement.rs": {
+    "jobs": [
+      "fmt-seeddesk-workflow",
+      "clippy-seeddesk-workflow",
+      "tests-workflow",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "tests-mutator-workspace",
+      "build-runtime-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-merge-manager-others"
+    ]
+  },
+  "peaks.rs": {
+    "jobs": [
+      "fmt-seeddesk-workflow",
+      "clippy-seeddesk-workflow",
+      "tests-workflow",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "tests-mutator-workspace",
+      "build-runtime-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-merge-manager-others"
+    ]
+  },
+  "storage_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-workflow",
+      "clippy-seeddesk-workflow",
+      "tests-workflow"
+    ],
+    "flake": true
+  },
+  "disk.rs": {
+    "jobs": [
+      "fmt-seeddesk-workflow",
+      "clippy-seeddesk-workflow",
+      "tests-workflow",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "tests-mutator-workspace",
+      "build-runtime-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-merge-manager-others"
+    ]
+  },
+  "provider_caches.rs": {
+    "jobs": [
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "fmt-seeddesk-workflow",
+      "clippy-seeddesk-workflow",
+      "tests-workflow",
+      "tests-mutator-workspace",
+      "tests-mutator-agents",
+      "tests-merge-manager-others"
+    ]
+  },
+  "journal_fold.rs": {
+    "jobs": [
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "fmt-seeddesk-workflow",
+      "clippy-seeddesk-workflow",
+      "tests-workflow",
+      "py-test-jobs",
+      "tests-mutator-workspace",
+      "tests-mutator-agents",
+      "tests-merge-manager-others"
+    ]
+  },
+  "provider_caches_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-workflow",
+      "clippy-seeddesk-workflow",
+      "tests-workflow"
+    ],
+    "flake": true
+  },
+  "journal_fold_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-workflow",
+      "clippy-seeddesk-workflow",
+      "tests-workflow"
+    ],
+    "flake": true
+  }
+}

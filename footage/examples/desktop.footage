@@ -1,0 +1,20 @@
+# The desktop on its own: the Start menu opened, searched and closed.
+# Record with: make focused CMD='make footage SCRIPT=footage/examples/desktop.footage OUT=.artifacts/footage/desktop' EXPORT=.artifacts/footage/desktop
+display 1920x1080@60
+app calculator
+app notepad
+app paint
+app settings
+mark start
+wait 800ms
+glide 960,700
+wait 400ms
+key super
+wait 600ms
+mark menu
+mark readme
+type "sett" cadence 120ms
+wait 900ms
+mark searched
+key escape
+wait 1s

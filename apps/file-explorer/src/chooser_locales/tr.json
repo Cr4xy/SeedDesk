@@ -1,0 +1,20 @@
+{
+  "File Explorer could not answer. Confirm again.": "Dosya Yöneticisi yanıt veremedi. Yeniden onaylayın.",
+  "File Explorer could not confirm whether its answer reached the program.": "Dosya Yöneticisi, yanıtının programa ulaşıp ulaşmadığını doğrulayamadı.",
+  "File Explorer could not prepare its answer to this file request.": "Dosya Yöneticisi bu dosya isteğine yanıtını hazırlayamadı.",
+  "File Explorer could not prepare this selection.": "Dosya Yöneticisi bu seçimi hazırlayamadı.",
+  "Scroll the file list and questions": "Dosya listesini ve soruları kaydır",
+  "SeedDesk answered something else about this file request.": "SeedDesk bu dosya isteğine beklenmeyen bir yanıt verdi.",
+  "SeedDesk answered this file request in a way File Explorer does not understand.": "SeedDesk bu dosya isteğine Dosya Yöneticisinin anlamadığı bir şekilde yanıt verdi.",
+  "SeedDesk could not be reached about this file request.": "Bu dosya isteği için SeedDesk'e ulaşılamadı.",
+  "SeedDesk did not answer in time; confirm again.": "SeedDesk zamanında yanıt vermedi; yeniden onaylayın.",
+  "SeedDesk did not confirm this answer. It may still be working.": "SeedDesk bu yanıtı onaylamadı. Hâlâ işliyor olabilir.",
+  "SeedDesk did not confirm this selection outcome.": "SeedDesk bu seçimin sonucunu onaylamadı.",
+  "SeedDesk did not confirm this selection submission.": "SeedDesk bu seçimin gönderildiğini onaylamadı.",
+  "SeedDesk did not return the updated lists.": "SeedDesk güncellenmiş listeleri döndürmedi.",
+  "SeedDesk's list update could not be read.": "SeedDesk'in liste güncellemesi okunamadı.",
+  "The list could not be updated.": "Liste güncellenemedi.",
+  "The list watch could not be prepared.": "Liste izleme hazırlanamadı.",
+  "This SeedDesk answers file requests differently than File Explorer expects.": "Bu SeedDesk sürümü, dosya isteklerine Dosya Yöneticisinin beklediğinden farklı yanıt veriyor.",
+  "This selection is too large to hand to the program in one answer. Choose fewer files and try again.": "Bu seçim, programa tek bir yanıtla iletilemeyecek kadar büyük. Daha az dosya seçip yeniden deneyin."
+}

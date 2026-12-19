@@ -1,0 +1,34 @@
+# The unified render engine's hardware-free scene vocabulary
+# (`docs/agents/reference/RENDER_ENGINE.md`): node and scene identities,
+# colours, transforms, vector paths and the shared-memory ring header that the
+# broker, the render daemon and scene clients exchange. It touches no GPU,
+# display or input device, so every process can link it.
+[package]
+name = "seeddesk-scene"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[dependencies]
+# Plain-old-data casts of the scene ring header into and out of shared memory.
+bytemuck = { version = "=1.25.2", features = ["derive"] }
+# 2D/3D transforms and matrices for scene nodes and perspective passes; only
+# its `bytemuck` integration so matrices cross the ring without copies.
+glam = { version = "=0.34.3", default-features = false, features = ["std", "bytemuck"] }
+# Serialises scene descriptors (text, control anchors, animation curves).
+serde = { version = "1.0", features = ["derive"] }
+# Parses SVG path data for vector scene primitives. Its float functions come
+# from `libm` rather than `std`: the renderer's CPU vector pass (vello_cpu
+# without `std`, see `crates/seeddesk-render/Cargo.toml`) needs the kurbo they
+# share built without `std`, and `std` here would turn it on for both.
+svgtypes = { version = "=0.16.2", default-features = false, features = ["libm"] }
+# Typed errors for malformed scene input.
+thiserror = "2.0"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

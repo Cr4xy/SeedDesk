@@ -1,0 +1,32 @@
+# Waiting for the event itself, for every waiter in the repository.
+#
+# `thread::sleep` is refused by Clippy everywhere (`clippy.toml`,
+# `apps/clippy.toml`): a pause waits for nothing, so it either ends before the
+# thing it hoped for or long after it, and a loaded machine stretches it past
+# any deadline. This crate holds the waits the kernel offers instead. It
+# depends at runtime only on rustix, at the version the root workspace and every
+# repository app already lock, which is what lets the broker, the desktop
+# generation, the Mutator and every app reach it. It also holds the sandbox
+# system-call filter (`kernel_wall`), because it is the one crate every sandbox
+# launcher already reaches.
+[package]
+name = "seeddesk-wait"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+publish = false
+
+[dependencies]
+# net transfers ownership of captured files over Unix sockets without copying their content.
+rustix = { version = "=1.1.6", features = ["event", "fs", "process", "net"] }
+
+[dev-dependencies]
+seeddesk-atomic-file = { path = "../seeddesk-atomic-file" }
+tempfile = "3.20"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

@@ -1,0 +1,41 @@
+{
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-seeddesk-accessibility",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-renderer",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "@app-test-builds-using-seeddesk-accessibility",
+      "app-catalog",
+      "clippy-seeddesk-accessibility",
+      "tests-root-lib-seeddesk-accessibility",
+      "tests-root-nd-lib-seeddesk-accessibility",
+      "py-apps-catalog",
+      "py-gate-lanes",
+      "py-test-job-coverage",
+      "@app-payloads-using-seeddesk-accessibility",
+      "tests-root-actual-clients",
+      "@app-checks-exercising-seeddesk-accessibility",
+      "@app-lockfiles-using-seeddesk-accessibility",
+      "osv-root",
+      "osv-shared-seeddesk-app-commons",
+      "osv-shared-seeddesk-app-network",
+      "osv-shared-seeddesk-app-ui",
+      "build-theme-check",
+      "@asset-theme-checks",
+      "build-rust-protocol-clients",
+      "tests-protocol-clients",
+      "osv-shared-seeddesk-app-toolkit",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  }
+}

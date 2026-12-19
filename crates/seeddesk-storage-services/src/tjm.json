@@ -1,0 +1,200 @@
+{
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "py-release-builds"
+    ]
+  },
+  "network_locations.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "vm-desktop-sshfs",
+      "vm-desktop-sshfs-authentication",
+      "py-gate-records",
+      "theme-ratchet",
+      "vm-desktop-network-shares",
+      "vm-desktop-sshfs-recovery"
+    ]
+  },
+  "network_locations_harness.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "tests-desktop-lib-seeddesk-storage-services"
+    ],
+    "flake": true
+  },
+  "network_locations_native.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "vm-desktop-network-shares"
+    ]
+  },
+  "network_locations_native_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "tests-desktop-lib-seeddesk-storage-services"
+    ],
+    "flake": true
+  },
+  "network_servers.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "vm-desktop-network-shares"
+    ]
+  },
+  "network_servers_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "tests-desktop-lib-seeddesk-storage-services"
+    ],
+    "flake": true
+  },
+  "removable_device_holders.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-storage-services"
+    ]
+  },
+  "removable_devices.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "vm-desktop-removable-media",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "theme-ratchet",
+      "vm-desktop-transfer-devices"
+    ]
+  },
+  "removable_devices_transfer_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "build-runtime-desktop",
+      "vm-desktop-removable-media",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "theme-ratchet"
+    ],
+    "flake": true
+  },
+  "ssh_hosts.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "vm-desktop-sshfs",
+      "vm-desktop-sshfs-authentication",
+      "py-gate-records",
+      "theme-ratchet"
+    ]
+  },
+  "sshfs_helper.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "vm-desktop-sshfs",
+      "vm-desktop-sshfs-authentication",
+      "py-gate-records",
+      "theme-ratchet",
+      "vm-desktop-sshfs-recovery"
+    ]
+  },
+  "udisks.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "vm-desktop-removable-media",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "theme-ratchet"
+    ]
+  }
+}

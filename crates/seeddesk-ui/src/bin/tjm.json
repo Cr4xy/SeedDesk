@@ -1,0 +1,11 @@
+{
+  "seeddesk-theme-check.rs": {
+    "jobs": [
+      "build-theme-check",
+      "@asset-theme-checks",
+      "fmt-seeddesk-ui",
+      "build-runtime-renderer",
+      "clippy-seeddesk-ui"
+    ]
+  }
+}

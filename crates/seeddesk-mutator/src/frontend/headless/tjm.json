@@ -1,0 +1,132 @@
+{
+  "desk.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend",
+      "py-gate-records",
+      "theme-ratchet"
+    ],
+    "flake": true
+  },
+  "filesystem_watch.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend",
+      "py-gate-records",
+      "theme-ratchet"
+    ],
+    "flake": true
+  },
+  "footage.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-root-footage-mutator"
+    ],
+    "flake": true
+  },
+  "footage_manager.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-root-footage-mutator"
+    ],
+    "flake": true
+  },
+  "footage_pool.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-root-footage-mutator"
+    ],
+    "flake": true
+  },
+  "frames.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend",
+      "theme-ratchet"
+    ],
+    "flake": true
+  },
+  "guardian.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend",
+      "py-gate-records",
+      "theme-ratchet"
+    ],
+    "flake": true
+  },
+  "hosted.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend",
+      "py-gate-records",
+      "tests-mutator-merge-manager-daemon",
+      "tests-mutator-agents",
+      "theme-ratchet"
+    ],
+    "flake": true
+  },
+  "lanes.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend",
+      "tests-mutator-host",
+      "tests-mutator-merge-manager-daemon",
+      "tests-mutator-agents",
+      "py-gate-records",
+      "theme-ratchet",
+      "tests-root-footage-mutator"
+    ],
+    "flake": true
+  },
+  "merge_manager.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-merge-manager-daemon",
+      "py-gate-records",
+      "theme-ratchet"
+    ],
+    "flake": true
+  },
+  "streaming.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend",
+      "theme-ratchet"
+    ],
+    "flake": true
+  }
+}

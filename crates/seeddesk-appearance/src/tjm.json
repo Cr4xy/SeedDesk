@@ -1,0 +1,79 @@
+{
+  "appearance.rs": {
+    "jobs": [
+      "fmt-seeddesk-appearance",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-renderer",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "vm-desktop-appearance",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "@app-test-builds-using-seeddesk-appearance",
+      "clippy-seeddesk-appearance",
+      "tests-mutator-frontend",
+      "tests-mutator-ui",
+      "tests-root-lib-seeddesk-appearance",
+      "tests-root-nd-lib-seeddesk-appearance",
+      "tests-desktop-bin-seeddesk-desktop",
+      "@app-payloads-using-seeddesk-appearance",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "@app-checks-exercising-seeddesk-appearance",
+      "tests-root-actual-clients",
+      "theme-ratchet",
+      "build-theme-check",
+      "@asset-theme-checks",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-appearance",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-renderer",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "@app-test-builds-using-seeddesk-appearance",
+      "clippy-seeddesk-appearance",
+      "tests-root-lib-seeddesk",
+      "tests-root-lib-seeddesk-appearance",
+      "tests-root-nd-lib-seeddesk",
+      "tests-root-nd-lib-seeddesk-appearance",
+      "@app-payloads-using-seeddesk-appearance",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "tests-root-actual-clients",
+      "@app-checks-exercising-seeddesk-appearance",
+      "theme-ratchet",
+      "build-theme-check",
+      "@asset-theme-checks",
+      "build-rust-protocol-clients",
+      "tests-protocol-clients",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "theme_check.rs": {
+    "jobs": [
+      "build-theme-check",
+      "@asset-theme-checks",
+      "fmt-seeddesk-appearance",
+      "build-runtime-renderer",
+      "clippy-seeddesk-appearance"
+    ]
+  }
+}

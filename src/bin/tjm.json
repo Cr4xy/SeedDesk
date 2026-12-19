@@ -1,0 +1,61 @@
+{
+  "seeddesk-app-catalog.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime",
+      "tests-root-bin-app-catalog",
+      "tests-root-nd-bin-app-catalog",
+      "py-gate-lanes",
+      "vm-desktop-services",
+      "vm-full-media-reload",
+      "py-gate-records",
+      "py-release-builds"
+    ]
+  },
+  "seeddesk-recorder.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "tests-root-bin-recorder",
+      "tests-root-headless-session",
+      "tests-root-nd-bin-recorder",
+      "vm-full-media-reload",
+      "py-gate-records"
+    ]
+  },
+  "seeddesk.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-bin-seeddesk",
+      "vm-full-session-chain",
+      "vm-full-fault-lifecycle",
+      "py-gate-records",
+      "vm-desktop-power"
+    ]
+  },
+  "seeddeskctl.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "tests-root-bin-seeddeskctl",
+      "tests-root-nd-bin-seeddeskctl",
+      "tests-root-test-controller-licenses",
+      "tests-root-nd-test-controller-licenses",
+      "vm-full-session-chain",
+      "vm-full-fault-lifecycle",
+      "py-gate-records"
+    ]
+  }
+}

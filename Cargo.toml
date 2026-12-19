@@ -1,0 +1,334 @@
+[package]
+name = "seeddesk"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[workspace]
+# The desktop generation and the Mutator are replaceable processes rather than
+# part of the broker this package keeps running. Each therefore has its own
+# package and Cargo lane. Workspace membership makes them resolve against this
+# lockfile without making the stable root package depend on either one;
+# `tests/vm/test_desktop_package.py` and `test_mutator_package.py` prove those
+# edges run one way. The merge-manager daemon is a standing program like the
+# broker, in a package of its own so that it and the root binaries rebuild
+# only for their own changes, and what only it and the Mutator use is the
+# library `crates/seeddesk-workflow`, which the root binaries never compile.
+members = [
+    "crates/seeddesk-desktop",
+    "crates/seeddesk-portal-service",
+    "crates/seeddesk-shell-paint",
+    "crates/seeddesk-shell-workspace",
+    "crates/seeddesk-window-policy",
+    "crates/seeddesk-shell-status",
+    "crates/seeddesk-session-policy",
+    "crates/seeddesk-shell-accessibility",
+    "crates/seeddesk-shell-notifications",
+    "crates/seeddesk-shell-capture",
+    "crates/seeddesk-storage-services",
+    "crates/seeddesk-private-bus",
+    "crates/seeddesk-desktop-applications",
+    "crates/seeddesk-portal-policy",
+    "crates/seeddesk-desktop-input",
+    "crates/seeddesk-portal-contract",
+    "crates/seeddesk-mutator",
+    "crates/seeddesk-mutator-backend",
+    "crates/seeddesk-mutator-locale",
+    "crates/seeddesk-mutator-paint",
+    "crates/seeddesk-mutator-test-jobs",
+    "crates/seeddesk-merge-manager",
+    "crates/seeddesk-workflow",
+    "crates/seeddesk-ui",
+    "crates/seeddesk-appearance",
+    "crates/seeddesk-text",
+    "crates/seeddesk-interaction",
+    "crates/seeddesk-accessibility",
+    "crates/seeddesk-locale",
+    "crates/seeddesk-printing",
+    "crates/seeddesk-filesystem",
+    "crates/seeddesk-gpu",
+    "crates/seeddesk-scene",
+    "crates/seeddesk-render",
+    "crates/seeddesk-renderer",
+    "crates/seeddesk-test-seal",
+    "crates/seeddesk-atomic-file",
+    "crates/seeddesk-private-text",
+    "crates/seeddesk-tool-sandbox",
+    "crates/seeddesk-agent-git",
+    "crates/seeddesk-lock-card",
+    "crates/seeddesk-wait",
+    "crates/seeddesk-sound",
+    "crates/seeddesk-pipewire",
+    "crates/seeddesk-asset-repositories",
+    "crates/seeddesk-asset-approvals",
+    "crates/seeddesk-protocol-clients",
+    "crates/seeddesk-client-input",
+    "crates/seeddesk-service-wire",
+    "crates/seeddesk-host-paths",
+    "crates/seeddesk-contract-source",
+    "crates/seeddesk-stall-client",
+    "crates/seeddesk-performance-support",
+    "crates/seeddesk-proptest",
+    "crates/seeddesk-ui-contract",
+    "crates/seeddesk-accessibility-bus",
+    "crates/seeddesk-desktop-contract",
+    "crates/seeddesk-core",
+]
+default-members = [
+    ".",
+    "crates/seeddesk-desktop",
+    "crates/seeddesk-portal-service",
+    "crates/seeddesk-shell-paint",
+    "crates/seeddesk-shell-workspace",
+    "crates/seeddesk-window-policy",
+    "crates/seeddesk-shell-status",
+    "crates/seeddesk-session-policy",
+    "crates/seeddesk-shell-accessibility",
+    "crates/seeddesk-shell-notifications",
+    "crates/seeddesk-shell-capture",
+    "crates/seeddesk-storage-services",
+    "crates/seeddesk-private-bus",
+    "crates/seeddesk-desktop-applications",
+    "crates/seeddesk-portal-policy",
+    "crates/seeddesk-desktop-input",
+    "crates/seeddesk-portal-contract",
+    "crates/seeddesk-mutator",
+    "crates/seeddesk-mutator-backend",
+    "crates/seeddesk-mutator-locale",
+    "crates/seeddesk-mutator-paint",
+    "crates/seeddesk-mutator-test-jobs",
+    "crates/seeddesk-merge-manager",
+    "crates/seeddesk-workflow",
+    "crates/seeddesk-ui",
+    "crates/seeddesk-appearance",
+    "crates/seeddesk-text",
+    "crates/seeddesk-interaction",
+    "crates/seeddesk-accessibility",
+    "crates/seeddesk-locale",
+    "crates/seeddesk-printing",
+    "crates/seeddesk-filesystem",
+    "crates/seeddesk-gpu",
+    "crates/seeddesk-scene",
+    "crates/seeddesk-render",
+    "crates/seeddesk-renderer",
+    "crates/seeddesk-test-seal",
+    "crates/seeddesk-atomic-file",
+    "crates/seeddesk-private-text",
+    "crates/seeddesk-tool-sandbox",
+    "crates/seeddesk-agent-git",
+    "crates/seeddesk-lock-card",
+    "crates/seeddesk-wait",
+    "crates/seeddesk-sound",
+    "crates/seeddesk-pipewire",
+    "crates/seeddesk-asset-repositories",
+    "crates/seeddesk-asset-approvals",
+    "crates/seeddesk-protocol-clients",
+    "crates/seeddesk-client-input",
+    "crates/seeddesk-service-wire",
+    "crates/seeddesk-host-paths",
+    "crates/seeddesk-contract-source",
+    "crates/seeddesk-stall-client",
+    "crates/seeddesk-performance-support",
+    "crates/seeddesk-proptest",
+    "crates/seeddesk-ui-contract",
+    "crates/seeddesk-accessibility-bus",
+    "crates/seeddesk-desktop-contract",
+    "crates/seeddesk-core",
+]
+exclude = ["crates/apps/seeddesk-app-ui", "third-party/wayland-backend", "third-party/smithay", "third-party/smithay-client-toolkit"]
+
+[[bin]]
+name = "seeddesk"
+path = "src/bin/seeddesk.rs"
+required-features = ["native"]
+
+[[bin]]
+name = "seeddeskctl"
+path = "src/bin/seeddeskctl.rs"
+
+[[bin]]
+name = "seeddesk-recorder"
+path = "src/bin/seeddesk-recorder.rs"
+
+[[bin]]
+name = "seeddesk-app-catalog"
+path = "src/bin/seeddesk-app-catalog.rs"
+
+# A black-box Wayland client carried only into the mandatory VM. It observes
+# surface-scale announcements, submits a delayed explicit acquire point, and
+# reads presentation feedback; keeping it separate lets the VM exercise the
+# installed broker's public protocols without adding a test command to any
+# production application.
+[[bin]]
+name = "seeddesk_vm_wayland_probe"
+path = "tests/vm/wayland_probe.rs"
+required-features = ["native"]
+
+# An ordinary Wayland and private-D-Bus client carried only into the mandatory
+# VM. It exercises the public close, portal-inhibitor, and GNOME end-session
+# contracts while leaving production applications free of test behavior.
+[[bin]]
+name = "seeddesk_vm_shutdown_probe"
+path = "tests/vm/shutdown_probe.rs"
+required-features = ["native"]
+test = false
+
+[features]
+default = ["native"]
+# The broker's hardware backends, and what the VM probes above, which are
+# black-box Wayland clients of that broker, are written against: the client
+# toolkit and the client halves of SeedDesk's own extensions.
+native = [
+    "dep:seeddesk-gpu",
+    "dep:smithay",
+    "smithay/backend_drm",
+    "smithay/backend_egl",
+    "smithay/backend_gbm",
+    "smithay/backend_libinput",
+    "smithay/backend_session_libseat",
+    "smithay/backend_udev",
+    "smithay/desktop",
+    "smithay/renderer_gl",
+    "smithay/use_system_lib",
+    "smithay/wayland_frontend",
+    "smithay/xwayland",
+    "dep:smithay-drm-extras",
+    "dep:smithay-client-toolkit",
+    "dep:seeddesk-protocol-clients",
+    "dep:wayland-client",
+    "dep:wayland-scanner",
+]
+# The root's test-only features are the core's of the same names
+# (`crates/seeddesk-core/Cargo.toml`), which mark every executable built with
+# them, together with the root code they gate: the controller's fault fixtures
+# and the headless session's mocked clock.
+fault-injection = ["seeddesk-core/fault-injection"]
+lock-contention = ["seeddesk-core/lock-contention"]
+harness-clock = ["seeddesk-core/harness-clock"]
+
+[dependencies]
+seeddesk-core = { path = "crates/seeddesk-core" }
+# The desktop contract key this build carries.
+seeddesk-desktop-contract = { path = "crates/seeddesk-desktop-contract" }
+seeddesk-gpu = { path = "crates/seeddesk-gpu", optional = true }
+anyhow = "1.0"
+clap = { version = "4.5", features = ["derive"] }
+libc = "0.2"
+# `event`: the epoll set relaying each render daemon's frame wake to the
+# event loop (`daemon_host.rs`); `seeddesk-wait` already builds it.
+rustix = { version = "=1.1.6", features = ["event", "fs", "net"] }
+serde = { version = "1.0", features = ["derive", "rc"] }
+# `float_roundtrip` for the same reason the core asks for it: a protocol
+# message must read back the numbers its sender wrote.
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
+# Every file this package writes is published whole: `std::fs::write` and
+# `File::create` are refused by `clippy.toml`.
+seeddesk-atomic-file = { path = "crates/seeddesk-atomic-file" }
+# What the person approved for each external asset repository, read before an
+# installed build of one of its apps is laid over the desktop: the record's
+# format and the comparison with it, never `seeddesk-asset-repositories`
+# itself, which changes with the Mutator's work.
+seeddesk-asset-approvals = { path = "crates/seeddesk-asset-approvals" }
+seeddesk-ui = { path = "crates/seeddesk-ui" }
+seeddesk-wait = { path = "crates/seeddesk-wait" }
+seeddesk-sound = { path = "crates/seeddesk-sound" }
+sha2 = "0.11"
+signal-hook = "0.4"
+smithay = { version = "=0.7.0", default-features = false, features = ["renderer_test"], optional = true }
+smithay-drm-extras = { version = "=0.1.0", default-features = false, optional = true }
+smithay-client-toolkit = { version = "=0.21.1", optional = true }
+# The client halves of SeedDesk's own Wayland extensions, for the VM probes;
+# the broker's halves are generated here, in src/protocol_servers.rs.
+seeddesk-protocol-clients = { path = "crates/seeddesk-protocol-clients", optional = true }
+tracing = { version = "0.1", features = ["max_level_trace", "release_max_level_debug"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "fmt", "smallvec", "tracing-log", "json"] }
+tempfile = "3.20"
+uuid = { version = "1.17", features = ["v4"] }
+wayland-client = { version = "=0.31.15", optional = true }
+# Generates the compositor halves of SeedDesk's own Wayland extensions from
+# protocols/*.xml at compile time (src/protocol_servers.rs), exactly as
+# wayland-protocols generates the official ones. The client halves come out of
+# the same descriptions in crates/seeddesk-protocol-clients, so a compositor and
+# a client can never disagree about an extension's wire form. The generated code
+# reaches `wayland-server` through Smithay's own re-export, so it never drifts
+# from the version Smithay was built against.
+wayland-scanner = { version = "=0.31.11", optional = true }
+
+# Preserve the scoped-global lifetime and visibility fixes in the compositor.
+[patch.crates-io]
+wayland-backend = { path = "third-party/wayland-backend" }
+smithay = { path = "third-party/smithay" }
+# Applications take this one copy too: scripts/app_api.py patches it into every
+# app graph that holds the shared window shell, and each shared app crate's own
+# workspace patches it below crates/apps/.
+smithay-client-toolkit = { path = "third-party/smithay-client-toolkit" }
+
+[dev-dependencies]
+seeddesk-sound = { path = "crates/seeddesk-sound", features = ["test-support"] }
+proptest = "1.7"
+# The fixed-seed configuration every property test runs with.
+seeddesk-proptest = { path = "crates/seeddesk-proptest" }
+# Exercise the production IPP client against owned native schedulers.
+seeddesk-printing = { path = "crates/seeddesk-printing" }
+# Seals the headless session's scenarios off from the host
+# (src/compositor/headless/). A dev-dependency only: nothing a standing binary
+# is built from reaches it.
+seeddesk-test-seal = { path = "crates/seeddesk-test-seal" }
+# The client halves of SeedDesk's own extensions, which the headless session's
+# probe clients speak (src/compositor/headless/), whatever features a test
+# build asks for.
+seeddesk-protocol-clients = { path = "crates/seeddesk-protocol-clients" }
+
+[build-dependencies]
+# The lockfile digest the broker's startup record names (`build.rs`).
+sha2 = "0.11"
+
+[profile.release]
+# Line tables rather than every type, variable and function record. A
+# backtrace and a coredump still name the exact source line that failed, which
+# is what the crash reports and the guest's coredumpctl records are read for,
+# and what the fault executables have always kept, while the binary stays a
+# fraction of the size: debug information, not code, is what puts an artifact
+# over its 128 MiB bound (full information put the broker over at under 8 MB
+# of .text; `debug = 1` later put the Mutator within 0.6 MB of it, about 10 MB
+# more than this). Raising the bound instead does not work from a Mutator
+# chat, because the running broker that enforces it is the one being replaced.
+debug = "line-tables-only"
+strip = false
+# Each Mutator failure domain is a process: the guardian replaces a frontend
+# abort, while one chat-host abort cannot take another chat down. Stable
+# binaries therefore keep fail-closed abort semantics; recovery happens at the
+# process boundary rather than by unwinding through half-mutated state.
+panic = "abort"
+lto = "thin"
+# Sixteen codegen units. Authoritative release builds run without incremental
+# compilation, so with one unit every runtime component compiled each crate on
+# a single core. After a change to one component, measured with
+# about the same total CPU: the Mutator 305 -> 63 seconds, the desktop
+# generation 211 -> 45, the root binaries 202 -> 58-77. At runtime, against
+# one unit: a full Mutator redraw 0.80-0.84 times as long, a caret frame 0.87,
+# Markdown layout 1.05 (single-call-site iterator code no longer always
+# inlined into its caller), desktop.refresh and protocol.roundtrip unchanged.
+# Each stamped executable grows by 13-17 %, the broker 42 -> 49 MB and the
+# Mutator 72 -> 81 MB, far inside the 128 MiB artifact bound because stamping
+# compresses debug information. Code whose speed rests on LLVM merging stores across one unit
+# must not rely on it: see `fill_clipped_span` in the Mutator's paint module.
+codegen-units = 16
+
+# The Mutator keeps line tables alone, without the function and scope entries
+# `debug = 1` adds for it. With them its production executable outgrew the
+# 128 MiB artifact bound (135 MB measured, 122 MB without, the same .text); a
+# backtrace and a coredump still name the exact file and line that failed.
+[profile.release.package.seeddesk-mutator]
+debug = "line-tables-only"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"

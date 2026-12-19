@@ -1,0 +1,4106 @@
+{
+  "guest_bus.py": {
+    "jobs": [
+      "vm-desktop-reload",
+      "vm-desktop-removable-media",
+      "vm-desktop-account-session",
+      "vm-desktop-printing",
+      "vm-desktop-camera",
+      "vm-vkms-rendering",
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "vm-full-session-chain",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-terminal-command",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-scenarios",
+      "py-full-scenarios",
+      "py-removable-reader",
+      "py-desktop-removable",
+      "py-removable-diagnostics",
+      "py-test-jobs"
+    ],
+    "flake": true
+  },
+  "guest_publication.py": {
+    "jobs": [
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-shortcuts",
+      "py-desktop-terminal",
+      "py-mutator-scenarios",
+      "py-desktop-printing",
+      "py-mutator-vm-mode"
+    ],
+    "flake": true
+  },
+  "network_service_fixture.py": {
+    "jobs": [
+      "vm-full-protocols",
+      "py-vm-harness",
+      "py-mutator-vm-mode"
+    ],
+    "flake": true
+  },
+  "__init__.py": {
+    "jobs": [
+      "vm-vkms-rendering",
+      "py-vm-repetition",
+      "py-audio-source",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-terminal-command",
+      "py-removable-reader",
+      "py-audio-actor",
+      "py-removable-diagnostics",
+      "py-mutator-vm-mode",
+      "py-gate-records",
+      "py-flake-gate",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-sshfs",
+      "py-desktop-removable",
+      "py-desktop-printing",
+      "py-desktop-shortcuts",
+      "py-desktop-terminal",
+      "py-desktop-scenarios",
+      "py-audio",
+      "py-mutator-scenarios",
+      "py-full-scenarios",
+      "py-test-jobs",
+      "py-test-job-coverage"
+    ]
+  },
+  "activation.py": {
+    "jobs": [
+      "vm-desktop-services",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime"
+    ]
+  },
+  "appearance.py": {
+    "jobs": [
+      "vm-desktop-appearance",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "appearance_experiments.py": {
+    "jobs": [
+      "vm-desktop-appearance",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "appearance_fixture_backend.py": {
+    "jobs": [
+      "vm-desktop-appearance",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "appearance_fixtures.py": {
+    "jobs": [
+      "vm-desktop-appearance",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "appearance_gtk.py": {
+    "jobs": [
+      "vm-desktop-appearance",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "appearance_sources.py": {
+    "jobs": [
+      "vm-desktop-appearance",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "application_notifications.py": {
+    "jobs": [
+      "vm-full-protocols",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-scenarios"
+    ]
+  },
+  "application_operations.py": {
+    "jobs": [
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "py-audio-source",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-audio-actor",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-sshfs",
+      "py-desktop-removable",
+      "py-desktop-printing",
+      "py-desktop-shortcuts",
+      "py-desktop-terminal",
+      "py-desktop-scenarios",
+      "py-full-scenarios",
+      "py-mutator-scenarios"
+    ]
+  },
+  "application_shortcuts.py": {
+    "jobs": [
+      "vm-desktop-application-shortcuts",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-shortcuts"
+    ],
+    "flake": true
+  },
+  "audio_actor.py": {
+    "jobs": [
+      "py-audio-source",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-audio-actor",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "vm-full-media-reload"
+    ]
+  },
+  "audio_relay.py": {
+    "jobs": [
+      "py-check-identity",
+      "py-vm-harness",
+      "py-audio-actor",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-audio",
+      "vm-full-media-reload"
+    ]
+  },
+  "audio_source.py": {
+    "jobs": [
+      "py-audio-source",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "vm-full-media-reload"
+    ]
+  },
+  "authentication_operations.py": {
+    "jobs": [
+      "vm-desktop-pam-unlock",
+      "vm-desktop-services",
+      "vm-desktop-appearance",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime"
+    ]
+  },
+  "authentication_types.py": {
+    "jobs": [
+      "vm-desktop-pam-unlock",
+      "vm-desktop-services",
+      "vm-desktop-appearance",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime"
+    ]
+  },
+  "autostart.py": {
+    "jobs": [
+      "vm-desktop-autostart",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "autostart_fixture_backend.py": {
+    "jobs": [
+      "vm-desktop-autostart",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "autostart_fixtures.py": {
+    "jobs": [
+      "vm-desktop-autostart",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "autostart_probe.py": {
+    "jobs": [
+      "vm-desktop-autostart",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "boot_progress.py": {
+    "jobs": [
+      "vm-desktop-printing",
+      "vm-desktop-camera",
+      "vm-vkms-rendering",
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-test-jobs",
+      "vm-full-session-chain",
+      "py-desktop-scenarios",
+      "vm-desktop-pam-unlock",
+      "py-vm-repetition",
+      "py-scenario-runtime",
+      "py-desktop-shortcuts",
+      "py-transfer-devices",
+      "vm-desktop-transfer-devices"
+    ]
+  },
+  "builder_status.py": {
+    "jobs": [
+      "tests-mutator-gate",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-vm-harness-runtime",
+      "py-vm-input"
+    ]
+  },
+  "capture_portals.py": {
+    "jobs": [
+      "vm-full-capture",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-scenarios"
+    ]
+  },
+  "case_chain.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "py-vm-harness-runtime",
+      "py-mutator-vm-mode"
+    ]
+  },
+  "causal_trace.py": {
+    "jobs": [
+      "vm-vkms-rendering",
+      "py-vm-repetition",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-full-scenarios",
+      "py-mutator-vm-mode"
+    ]
+  },
+  "causal_wait.py": {
+    "jobs": [
+      "vm-vkms-rendering",
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "py-vm-repetition",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-printing",
+      "py-desktop-shortcuts",
+      "py-desktop-terminal",
+      "py-desktop-scenarios",
+      "py-full-scenarios"
+    ]
+  },
+  "configuration.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "vm-mutator-window-control",
+      "vm-vkms-rendering",
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-terminal-command",
+      "py-removable-diagnostics",
+      "py-mutator-vm-mode",
+      "py-gate-lanes",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-sshfs",
+      "py-desktop-removable",
+      "py-desktop-printing",
+      "py-desktop-shortcuts",
+      "py-desktop-terminal",
+      "py-mutator-scenarios",
+      "py-test-jobs",
+      "py-gate-records"
+    ],
+    "flake": true
+  },
+  "consent.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "vm-mutator-conversation-chain",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-mutator-scenarios"
+    ]
+  },
+  "continuity_fixtures.py": {
+    "jobs": [
+      "py-check-identity",
+      "py-vm-harness",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime"
+    ]
+  },
+  "continuity_pool.py": {
+    "jobs": [
+      "vm-vkms-rendering",
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-terminal"
+    ]
+  },
+  "core.py": {
+    "jobs": [
+      "vm-vkms-rendering",
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input"
+    ]
+  },
+  "desktop_app_launches.py": {
+    "jobs": [
+      "vm-full-shutdown",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime"
+    ]
+  },
+  "desktop_apps.py": {
+    "jobs": [
+      "vm-full-protocols",
+      "vm-full-shutdown",
+      "vm-desktop-services",
+      "vm-mutator-window-control",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime"
+    ]
+  },
+  "desktop_helpers.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "vm-full-shutdown",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-scenarios"
+    ]
+  },
+  "desktop_process.py": {
+    "jobs": [
+      "vm-desktop-services",
+      "vm-desktop-application-shortcuts",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-scenarios"
+    ]
+  },
+  "desktop_shell_input_experiments.py": {
+    "jobs": [
+      "vm-desktop-services",
+      "py-desktop-scenarios",
+      "py-scenario-runtime"
+    ],
+    "flake": true
+  },
+  "display_color_reference.py": {
+    "jobs": [
+      "py-desktop-scenarios",
+      "py-mutator-vm-mode",
+      "vm-full-display-configuration"
+    ],
+    "flake": true
+  },
+  "display_configuration.py": {
+    "jobs": [
+      "vm-full-display-configuration",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime"
+    ],
+    "flake": true
+  },
+  "display_configuration_experiments.py": {
+    "jobs": [
+      "vm-full-display-configuration",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "display_configuration_fixture_backend.py": {
+    "jobs": [
+      "vm-full-display-configuration",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "display_configuration_fixtures.py": {
+    "jobs": [
+      "vm-full-display-configuration",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "display_configuration_observations.py": {
+    "jobs": [
+      "vm-full-display-configuration",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "emulator_devices.py": {
+    "jobs": [
+      "vm-desktop-removable-media",
+      "vm-desktop-transfer-devices",
+      "py-transfer-devices",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-vm-harness-runtime",
+      "py-vm-input"
+    ]
+  },
+  "experiments.py": {
+    "jobs": [
+      "py-check-identity",
+      "py-vm-harness",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime"
+    ]
+  },
+  "explicit_synchronisation.py": {
+    "jobs": [
+      "vm-full-media-reload",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input"
+    ]
+  },
+  "explorer_location.py": {
+    "jobs": [
+      "vm-desktop-sshfs",
+      "vm-desktop-sshfs-authentication",
+      "vm-desktop-removable-media",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-scenarios"
+    ]
+  },
+  "failure_artifacts.py": {
+    "jobs": [
+      "vm-vkms-rendering",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-gate-records",
+      "py-vm-harness-runtime",
+      "py-vm-input"
+    ]
+  },
+  "file_chooser_portal.py": {
+    "jobs": [
+      "vm-desktop-services",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-scenarios"
+    ]
+  },
+  "fixture_backend.py": {
+    "jobs": [
+      "vm-desktop-account-settings",
+      "vm-desktop-appearance",
+      "vm-desktop-autostart",
+      "vm-desktop-printing",
+      "vm-desktop-sshfs",
+      "vm-full-display-configuration",
+      "vm-full-session-chain",
+      "vm-mutator-interactive-exchange",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-mutator-vm-mode",
+      "py-desktop-scenarios",
+      "py-desktop-sshfs",
+      "py-desktop-removable",
+      "py-desktop-printing",
+      "py-desktop-shortcuts",
+      "py-desktop-network",
+      "py-desktop-network-shares",
+      "py-transfer-devices",
+      "py-removable-diagnostics",
+      "py-mutator-scenarios",
+      "py-full-scenarios"
+    ]
+  },
+  "fixture_values.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "vm-desktop-services",
+      "vm-desktop-appearance",
+      "vm-desktop-application-shortcuts",
+      "vm-desktop-pam-unlock",
+      "py-vm-repetition",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-mutator-scenarios",
+      "py-full-scenarios"
+    ]
+  },
+  "focused_desktop.py": {
+    "jobs": [
+      "vm-desktop-services",
+      "vm-desktop-appearance",
+      "vm-desktop-application-shortcuts",
+      "vm-desktop-pam-unlock",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-terminal"
+    ],
+    "flake": true
+  },
+  "focused_desktop_experiments.py": {
+    "jobs": [
+      "vm-desktop-services",
+      "vm-desktop-appearance",
+      "vm-desktop-application-shortcuts",
+      "vm-desktop-pam-unlock",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-scenarios",
+      "py-desktop-terminal",
+      "py-scenario-runtime"
+    ],
+    "flake": true
+  },
+  "focused_desktop_fixture_backend.py": {
+    "jobs": [
+      "vm-desktop-services",
+      "vm-desktop-appearance",
+      "vm-desktop-application-shortcuts",
+      "vm-desktop-pam-unlock",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "focused_desktop_fixtures.py": {
+    "jobs": [
+      "vm-desktop-services",
+      "vm-desktop-appearance",
+      "vm-desktop-application-shortcuts",
+      "vm-desktop-pam-unlock",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-terminal"
+    ],
+    "flake": true
+  },
+  "focused_mutator.py": {
+    "jobs": [
+      "vm-mutator-conversation-chain",
+      "vm-mutator-interactive-exchange",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-mutator-scenarios"
+    ],
+    "flake": true
+  },
+  "focused_mutator_experiments.py": {
+    "jobs": [
+      "vm-mutator-conversation-chain",
+      "vm-mutator-interactive-exchange",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-mutator-scenarios"
+    ],
+    "flake": true
+  },
+  "focused_mutator_fixture_backend.py": {
+    "jobs": [
+      "vm-mutator-conversation-chain",
+      "vm-mutator-interactive-exchange",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-mutator-scenarios"
+    ],
+    "flake": true
+  },
+  "focused_mutator_fixtures.py": {
+    "jobs": [
+      "vm-mutator-conversation-chain",
+      "vm-mutator-interactive-exchange",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-mutator-scenarios"
+    ],
+    "flake": true
+  },
+  "focused_vkms.py": {
+    "jobs": [
+      "vm-vkms-rendering",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-full-scenarios"
+    ],
+    "flake": true
+  },
+  "focused_vkms_crc.py": {
+    "jobs": [
+      "py-full-scenarios",
+      "vm-vkms-rendering"
+    ],
+    "flake": true
+  },
+  "focused_vkms_experiments.py": {
+    "jobs": [
+      "vm-vkms-rendering",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-full-scenarios"
+    ],
+    "flake": true
+  },
+  "focused_vkms_fixture_backend.py": {
+    "jobs": [
+      "vm-vkms-rendering",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-full-scenarios"
+    ],
+    "flake": true
+  },
+  "focused_vkms_fixtures.py": {
+    "jobs": [
+      "vm-vkms-rendering",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-full-scenarios"
+    ],
+    "flake": true
+  },
+  "frame_observation.py": {
+    "jobs": [
+      "py-scenario-runtime",
+      "py-mutator-scenarios",
+      "vm-full-session-chain",
+      "vm-mutator-conversation-chain",
+      "vm-desktop-services",
+      "vm-desktop-appearance",
+      "vm-desktop-application-shortcuts",
+      "vm-desktop-pam-unlock",
+      "py-desktop-scenarios",
+      "vm-full-display-configuration",
+      "py-full-scenarios",
+      "vm-vkms-rendering"
+    ]
+  },
+  "full_media.py": {
+    "jobs": [
+      "vm-full-media-reload",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime"
+    ],
+    "flake": true
+  },
+  "full_media_experiments.py": {
+    "jobs": [
+      "vm-full-media-reload",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input"
+    ],
+    "flake": true
+  },
+  "full_media_fixture_backend.py": {
+    "jobs": [
+      "vm-full-media-reload",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-full-scenarios"
+    ],
+    "flake": true
+  },
+  "full_media_fixtures.py": {
+    "jobs": [
+      "vm-full-media-reload",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime"
+    ],
+    "flake": true
+  },
+  "full_media_recording.py": {
+    "jobs": [
+      "vm-full-media-reload",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-full-scenarios"
+    ],
+    "flake": true
+  },
+  "full_mutator_conversations.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-mutator-scenarios"
+    ],
+    "flake": true
+  },
+  "full_mutator_shell.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime"
+    ],
+    "flake": true
+  },
+  "full_protocols.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "vm-full-protocols",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-full-scenarios"
+    ],
+    "flake": true
+  },
+  "full_protocols_experiments.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "vm-full-protocols",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-full-scenarios"
+    ],
+    "flake": true
+  },
+  "full_protocols_fixture_backend.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "vm-full-protocols",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-full-scenarios"
+    ],
+    "flake": true
+  },
+  "full_protocols_fixtures.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "vm-full-x11",
+      "vm-full-protocols",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-full-scenarios"
+    ],
+    "flake": true
+  },
+  "full_reload.py": {
+    "jobs": [
+      "vm-full-media-reload",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-full-scenarios"
+    ],
+    "flake": true
+  },
+  "full_reload_experiments.py": {
+    "jobs": [
+      "vm-full-media-reload",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-full-scenarios"
+    ],
+    "flake": true
+  },
+  "full_reload_fixture_backend.py": {
+    "jobs": [
+      "vm-full-media-reload",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-full-scenarios"
+    ],
+    "flake": true
+  },
+  "full_reload_fixtures.py": {
+    "jobs": [
+      "vm-full-media-reload",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-full-scenarios"
+    ],
+    "flake": true
+  },
+  "full_shell_input.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime"
+    ],
+    "flake": true
+  },
+  "full_shell_input_experiments.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input"
+    ],
+    "flake": true
+  },
+  "full_shell_input_fixture_backend.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input"
+    ],
+    "flake": true
+  },
+  "full_shell_input_fixtures.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime"
+    ],
+    "flake": true
+  },
+  "full_shell_input_source.py": {
+    "jobs": [
+      "py-full-scenarios",
+      "vm-full-session-chain",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input"
+    ],
+    "flake": true
+  },
+  "full_shutdown.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "vm-full-fault-lifecycle",
+      "vm-full-shutdown",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-full-scenarios"
+    ],
+    "flake": true
+  },
+  "full_shutdown_experiments.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "vm-full-fault-lifecycle",
+      "vm-full-shutdown",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-full-scenarios"
+    ],
+    "flake": true
+  },
+  "full_shutdown_fixture_backend.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "vm-full-fault-lifecycle",
+      "vm-full-shutdown",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-full-scenarios"
+    ],
+    "flake": true
+  },
+  "full_shutdown_fixtures.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "vm-full-fault-lifecycle",
+      "vm-full-shutdown",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-full-scenarios"
+    ],
+    "flake": true
+  },
+  "full_shutdown_observations.py": {
+    "jobs": [
+      "vm-full-fault-lifecycle",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-full-scenarios",
+      "py-desktop-scenarios",
+      "py-desktop-terminal"
+    ]
+  },
+  "guest.py": {
+    "jobs": [
+      "py-desktop-scenarios",
+      "vm-desktop-pam-unlock",
+      "vm-vkms-rendering",
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "py-vm-repetition",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-shortcuts",
+      "vm-full-session-chain",
+      "py-transfer-devices",
+      "vm-desktop-transfer-devices"
+    ]
+  },
+  "failure_runtime_facts.py": {
+    "jobs": [
+      "vm-desktop-services",
+      "py-vm-harness-runtime"
+    ]
+  },
+  "guest_preflight.py": {
+    "jobs": [
+      "vm-mutator-conversation-chain",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime"
+    ],
+    "flake": true
+  },
+  "guest_preflight_fixture_backend.py": {
+    "jobs": [
+      "vm-mutator-conversation-chain",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input"
+    ]
+  },
+  "guest_preflight_fixtures.py": {
+    "jobs": [
+      "vm-mutator-conversation-chain",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input"
+    ]
+  },
+  "guest_probe_process.py": {
+    "jobs": [
+      "py-full-scenarios",
+      "vm-full-keyboard-clipboard",
+      "py-mutator-vm-mode",
+      "vm-desktop-sshfs",
+      "vm-desktop-pam-unlock",
+      "vm-desktop-power",
+      "py-desktop-scenarios",
+      "vm-desktop-services",
+      "py-desktop-printing",
+      "vm-desktop-removable-media",
+      "py-desktop-removable",
+      "vm-desktop-application-shortcuts",
+      "py-desktop-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "py-scenario-runtime",
+      "vm-desktop-autostart",
+      "vm-full-session-chain",
+      "vm-desktop-network-shares",
+      "py-desktop-network-shares",
+      "py-desktop-network",
+      "vm-desktop-network"
+    ]
+  },
+  "input_receipts.py": {
+    "jobs": [
+      "py-vm-input",
+      "py-scenario-runtime",
+      "vm-full-keyboard-clipboard",
+      "vm-desktop-services",
+      "vm-desktop-appearance",
+      "vm-desktop-application-shortcuts",
+      "vm-desktop-pam-unlock",
+      "py-desktop-scenarios",
+      "py-desktop-shortcuts",
+      "py-full-scenarios",
+      "vm-vkms-rendering"
+    ]
+  },
+  "installed_invocation.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "vm-full-fault-lifecycle",
+      "vm-desktop-reload",
+      "vm-desktop-autostart",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-full-scenarios",
+      "py-desktop-scenarios",
+      "py-desktop-terminal"
+    ]
+  },
+  "installed_login_scope.py": {
+    "jobs": [
+      "py-desktop-terminal",
+      "py-desktop-scenarios",
+      "py-full-scenarios",
+      "vm-desktop-reload",
+      "vm-desktop-autostart",
+      "vm-full-session-chain",
+      "py-vm-harness-runtime"
+    ],
+    "flake": true
+  },
+  "interaction_observer.py": {
+    "jobs": [
+      "vm-mutator-interactive-exchange",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime"
+    ],
+    "flake": true
+  },
+  "interactive.py": {
+    "jobs": [
+      "vm-full-protocols",
+      "vm-desktop-services",
+      "vm-desktop-camera",
+      "vm-desktop-sshfs",
+      "vm-mutator-window-control",
+      "vm-mutator-window-control-toolkits",
+      "vm-desktop-appearance",
+      "vm-desktop-application-shortcuts",
+      "vm-full-display-configuration",
+      "vm-mutator-interactive-exchange",
+      "vm-desktop-autostart",
+      "vm-desktop-power",
+      "vm-desktop-removable-media",
+      "vm-desktop-account-session",
+      "vm-desktop-printing",
+      "vm-desktop-pam-unlock",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-printing",
+      "py-desktop-scenarios",
+      "py-mutator-scenarios"
+    ],
+    "flake": true
+  },
+  "interactive_exchange.py": {
+    "jobs": [
+      "vm-mutator-window-control",
+      "vm-mutator-interactive-exchange",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-printing",
+      "py-desktop-scenarios",
+      "py-mutator-scenarios"
+    ]
+  },
+  "journal.py": {
+    "jobs": [
+      "vm-full-media-reload",
+      "vm-vkms-rendering",
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "py-vm-repetition",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-sshfs",
+      "py-desktop-scenarios",
+      "py-full-scenarios",
+      "py-mutator-scenarios"
+    ]
+  },
+  "keyboard.py": {
+    "jobs": [
+      "vm-mutator-window-control-cancellation",
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-scenarios",
+      "vm-full-protocols"
+    ]
+  },
+  "keyboard_leds.py": {
+    "jobs": [
+      "vm-full-keyboard-clipboard",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime"
+    ],
+    "flake": true
+  },
+  "keyboard_leds_fixture_backend.py": {
+    "jobs": [
+      "vm-full-keyboard-clipboard",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-full-scenarios"
+    ],
+    "flake": true
+  },
+  "keyboard_leds_fixtures.py": {
+    "jobs": [
+      "vm-full-keyboard-clipboard",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input"
+    ],
+    "flake": true
+  },
+  "keyboard_leds_probe_qualification.py": {
+    "jobs": [
+      "py-full-scenarios",
+      "vm-full-keyboard-clipboard",
+      "py-mutator-vm-mode"
+    ],
+    "flake": true
+  },
+  "launch.py": {
+    "jobs": [
+      "vm-vkms-rendering",
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-mutator-scenarios"
+    ]
+  },
+  "light_observer.py": {
+    "jobs": [
+      "vm-vkms-rendering",
+      "py-vm-repetition",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime"
+    ]
+  },
+  "margins.py": {
+    "jobs": [
+      "vm-vkms-rendering",
+      "py-vm-repetition",
+      "py-audio-source",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-gate-lanes-3"
+    ]
+  },
+  "media.py": {
+    "jobs": [
+      "vm-full-media-reload",
+      "vm-full-protocols",
+      "vm-desktop-services",
+      "vm-mutator-window-control",
+      "vm-full-display-configuration",
+      "vm-mutator-interactive-exchange",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input"
+    ]
+  },
+  "mode_scheduler.py": {
+    "jobs": [
+      "vm-vkms-rendering",
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-vm-harness-runtime",
+      "py-vm-input"
+    ]
+  },
+  "mutator_chat.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "vm-mutator-window-control",
+      "vm-mutator-conversation-chain",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-mutator-scenarios"
+    ]
+  },
+  "mutator_conversations_experiments.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-mutator-scenarios"
+    ],
+    "flake": true
+  },
+  "mutator_conversations_fixture_backend.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-mutator-scenarios",
+      "py-vm-repetition"
+    ],
+    "flake": true
+  },
+  "mutator_conversations_fixtures.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-mutator-scenarios"
+    ],
+    "flake": true
+  },
+  "mutator_pointer.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "vm-mutator-window-control",
+      "vm-mutator-window-control-toolkits",
+      "vm-mutator-window-control-cancellation",
+      "vm-mutator-conversation-chain",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-scenarios",
+      "py-mutator-scenarios"
+    ]
+  },
+  "mutator_process.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "vm-desktop-services",
+      "vm-mutator-window-control",
+      "vm-mutator-window-control-toolkits",
+      "vm-mutator-conversation-chain",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-mutator-scenarios",
+      "py-full-scenarios",
+      "py-vm-repetition"
+    ]
+  },
+  "mutator_selection.py": {
+    "jobs": [
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime"
+    ],
+    "flake": true
+  },
+  "mutator_selection_experiments.py": {
+    "jobs": [
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input"
+    ]
+  },
+  "mutator_selection_fixture_backend.py": {
+    "jobs": [
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-mutator-scenarios"
+    ],
+    "flake": true
+  },
+  "mutator_selection_fixtures.py": {
+    "jobs": [
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime"
+    ],
+    "flake": true
+  },
+  "mutator_session.py": {
+    "jobs": [
+      "vm-mutator-window-control",
+      "vm-mutator-conversation-chain",
+      "vm-mutator-interactive-exchange",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-mutator-scenarios"
+    ]
+  },
+  "mutator_shell_experiments.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-mutator-scenarios"
+    ],
+    "flake": true
+  },
+  "mutator_shell_fixture_backend.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-mutator-scenarios"
+    ],
+    "flake": true
+  },
+  "mutator_shell_fixtures.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime"
+    ],
+    "flake": true
+  },
+  "mutator_ui.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "vm-mutator-window-control",
+      "vm-mutator-window-control-toolkits",
+      "vm-mutator-conversation-chain",
+      "vm-mutator-interactive-exchange",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-mutator-scenarios"
+    ]
+  },
+  "native_leases.py": {
+    "jobs": [
+      "vm-vkms-rendering",
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-sshfs",
+      "py-desktop-printing",
+      "py-scenario-runtime",
+      "py-desktop-terminal"
+    ]
+  },
+  "native_processes.py": {
+    "jobs": [
+      "vm-vkms-rendering",
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-printing",
+      "py-desktop-scenarios",
+      "py-desktop-terminal"
+    ]
+  },
+  "network_attribution.py": {
+    "jobs": [
+      "vm-full-protocols",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime"
+    ]
+  },
+  "observation_epoch.py": {
+    "jobs": [
+      "vm-vkms-rendering",
+      "py-vm-repetition",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-vm-harness-runtime",
+      "py-vm-input"
+    ]
+  },
+  "operation.py": {
+    "jobs": [
+      "vm-vkms-rendering",
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "py-vm-repetition",
+      "py-audio-source",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-terminal-command",
+      "py-audio-actor",
+      "py-removable-diagnostics",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-sshfs",
+      "py-desktop-removable",
+      "py-desktop-printing",
+      "py-desktop-shortcuts",
+      "py-desktop-terminal",
+      "py-desktop-scenarios",
+      "py-mutator-scenarios",
+      "py-full-scenarios",
+      "py-gate-lanes"
+    ]
+  },
+  "operation_executor.py": {
+    "jobs": [
+      "vm-desktop-pam-unlock",
+      "vm-vkms-rendering",
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-sshfs",
+      "py-desktop-removable",
+      "py-desktop-printing",
+      "py-desktop-shortcuts",
+      "py-desktop-terminal",
+      "py-desktop-scenarios"
+    ]
+  },
+  "optional_providers.py": {
+    "jobs": [
+      "vm-mutator-conversation-chain",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-mutator-scenarios"
+    ]
+  },
+  "output_pointer_grid.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-full-scenarios"
+    ]
+  },
+  "overlay_placement.py": {
+    "jobs": [
+      "py-vm-harness-runtime",
+      "py-mutator-vm-mode",
+      "vm-vkms-rendering"
+    ]
+  },
+  "staging_placement.py": {
+    "jobs": [
+      "py-vm-harness-runtime",
+      "py-mutator-vm-mode",
+      "vm-vkms-rendering"
+    ]
+  },
+  "owned_process.py": {
+    "jobs": [
+      "vm-desktop-services",
+      "vm-desktop-application-shortcuts",
+      "vm-desktop-printing",
+      "vm-desktop-sshfs",
+      "vm-desktop-appearance",
+      "py-audio-source",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-audio-actor",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-printing",
+      "py-desktop-terminal",
+      "py-desktop-scenarios",
+      "py-desktop-shortcuts",
+      "py-full-scenarios"
+    ]
+  },
+  "package_store.py": {
+    "jobs": [
+      "vm-desktop-services",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-vm-harness-runtime",
+      "py-vm-input"
+    ]
+  },
+  "pam_unlock.py": {
+    "jobs": [
+      "vm-desktop-pam-unlock",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "pam_unlock_fixture_backend.py": {
+    "jobs": [
+      "vm-desktop-pam-unlock",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "pam_unlock_fixtures.py": {
+    "jobs": [
+      "vm-desktop-pam-unlock",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "performance_record.py": {
+    "jobs": [
+      "vm-full-media-reload",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime"
+    ]
+  },
+  "physical_input.py": {
+    "jobs": [
+      "py-vm-input",
+      "vm-full-keyboard-clipboard",
+      "vm-desktop-services",
+      "vm-desktop-appearance",
+      "vm-desktop-application-shortcuts",
+      "vm-desktop-pam-unlock",
+      "py-desktop-scenarios",
+      "py-desktop-shortcuts",
+      "py-full-scenarios",
+      "vm-vkms-rendering"
+    ]
+  },
+  "pointer.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "vm-desktop-services",
+      "vm-desktop-sshfs",
+      "vm-mutator-window-control",
+      "vm-mutator-conversation-chain",
+      "vm-desktop-appearance",
+      "vm-desktop-application-shortcuts",
+      "vm-full-display-configuration",
+      "vm-mutator-interactive-exchange",
+      "vm-desktop-power",
+      "vm-desktop-removable-media",
+      "vm-desktop-pam-unlock",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-scenarios",
+      "py-mutator-scenarios"
+    ]
+  },
+  "polkit_services.py": {
+    "jobs": [
+      "vm-desktop-services",
+      "py-scenario-runtime",
+      "py-mutator-vm-mode",
+      "py-vm-harness"
+    ],
+    "flake": true
+  },
+  "portal_source.py": {
+    "jobs": [
+      "vm-desktop-services",
+      "vm-desktop-application-shortcuts",
+      "vm-desktop-printing",
+      "vm-desktop-sshfs",
+      "vm-desktop-appearance",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-sshfs",
+      "py-desktop-shortcuts",
+      "py-desktop-scenarios",
+      "py-desktop-printing",
+      "py-desktop-terminal",
+      "py-audio-source",
+      "py-audio-actor"
+    ]
+  },
+  "portal_stream.py": {
+    "jobs": [
+      "vm-full-capture",
+      "vm-full-media-reload",
+      "vm-desktop-services",
+      "vm-desktop-application-shortcuts",
+      "vm-desktop-power",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-scenarios",
+      "py-full-scenarios"
+    ]
+  },
+  "portals.py": {
+    "jobs": [
+      "vm-full-capture",
+      "vm-full-media-reload",
+      "vm-desktop-services",
+      "vm-desktop-power",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-scenarios"
+    ]
+  },
+  "power.py": {
+    "jobs": [
+      "vm-desktop-power",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "power_experiments.py": {
+    "jobs": [
+      "vm-desktop-power",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "power_fixture_backend.py": {
+    "jobs": [
+      "vm-desktop-power",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "power_fixtures.py": {
+    "jobs": [
+      "vm-desktop-power",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "power_source.py": {
+    "jobs": [
+      "vm-desktop-power",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "printing.py": {
+    "jobs": [
+      "vm-desktop-printing",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-printing"
+    ],
+    "flake": true
+  },
+  "printing_fixture_backend.py": {
+    "jobs": [
+      "vm-desktop-printing",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-printing"
+    ],
+    "flake": true
+  },
+  "printing_fixtures.py": {
+    "jobs": [
+      "vm-desktop-printing",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-printing"
+    ],
+    "flake": true
+  },
+  "printing_probe.py": {
+    "jobs": [
+      "vm-desktop-printing",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-printing"
+    ]
+  },
+  "printing_sources.py": {
+    "jobs": [
+      "vm-desktop-printing",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-printing"
+    ],
+    "flake": true
+  },
+  "process_retirement.py": {
+    "jobs": [
+      "vm-desktop-services",
+      "vm-full-protocols",
+      "vm-full-media-reload",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-scenarios",
+      "py-full-scenarios"
+    ]
+  },
+  "protocol_clients.py": {
+    "jobs": [
+      "vm-full-protocols",
+      "vm-full-x11",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-full-scenarios"
+    ]
+  },
+  "provisioning.py": {
+    "jobs": [
+      "vm-desktop-printing",
+      "vm-desktop-camera",
+      "vm-vkms-rendering",
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-test-jobs",
+      "vm-full-session-chain"
+    ]
+  },
+  "registry.py": {
+    "jobs": [
+      "vm-desktop-pam-unlock",
+      "vm-vkms-rendering",
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "py-vm-repetition",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-flake-gate",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-sshfs",
+      "py-desktop-scenarios",
+      "py-mutator-scenarios",
+      "py-full-scenarios",
+      "py-test-job-coverage",
+      "vm-desktop-camera",
+      "vm-desktop-transfer-devices",
+      "py-transfer-devices",
+      "vm-desktop-network-shares",
+      "py-desktop-network-shares",
+      "vm-desktop-network"
+    ]
+  },
+  "reload_observation.py": {
+    "jobs": [
+      "vm-desktop-reload",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-scenarios",
+      "py-full-scenarios",
+      "vm-full-shutdown"
+    ]
+  },
+  "reload_refusal.py": {
+    "jobs": [
+      "vm-desktop-appearance",
+      "vm-full-display-configuration",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-scenarios"
+    ]
+  },
+  "removable_diagnostics.py": {
+    "jobs": [
+      "py-check-identity",
+      "py-vm-harness",
+      "py-removable-diagnostics",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input"
+    ]
+  },
+  "removable_experiments.py": {
+    "jobs": [
+      "vm-desktop-removable-media",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input"
+    ],
+    "flake": true
+  },
+  "removable_files.py": {
+    "jobs": [
+      "vm-desktop-removable-media",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-removable"
+    ],
+    "flake": true
+  },
+  "removable_fixture_backend.py": {
+    "jobs": [
+      "vm-desktop-removable-media",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-removable-diagnostics",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-removable"
+    ],
+    "flake": true
+  },
+  "removable_fixtures.py": {
+    "jobs": [
+      "vm-desktop-removable-media",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-removable"
+    ],
+    "flake": true
+  },
+  "removable_media.py": {
+    "jobs": [
+      "vm-desktop-removable-media",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-removable"
+    ],
+    "flake": true
+  },
+  "removable_mounts.py": {
+    "jobs": [
+      "vm-desktop-removable-media",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-removable-reader",
+      "py-removable-diagnostics",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-removable"
+    ],
+    "flake": true
+  },
+  "removable_source.py": {
+    "jobs": [
+      "vm-desktop-removable-media",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-removable-reader",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-removable"
+    ],
+    "flake": true
+  },
+  "repetition.py": {
+    "jobs": [
+      "vm-vkms-rendering",
+      "py-vm-repetition",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-flake-gate",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime"
+    ]
+  },
+  "resource_identity.py": {
+    "jobs": [
+      "vm-desktop-removable-media",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-removable",
+      "vm-desktop-appearance",
+      "py-desktop-scenarios"
+    ]
+  },
+  "resource_observations.py": {
+    "jobs": [
+      "vm-desktop-removable-media",
+      "vm-desktop-transfer-devices",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime"
+    ]
+  },
+  "resumed_conversation.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-full-scenarios",
+      "py-desktop-scenarios",
+      "py-desktop-terminal"
+    ]
+  },
+  "runner.py": {
+    "jobs": [
+      "py-desktop-scenarios",
+      "vm-desktop-pam-unlock",
+      "vm-vkms-rendering",
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "py-vm-repetition",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-gate-records",
+      "py-vm-harness-runtime",
+      "py-vm-input"
+    ]
+  },
+  "scenario_boundary.py": {
+    "jobs": [
+      "vm-vkms-rendering",
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-sshfs",
+      "py-desktop-scenarios",
+      "py-mutator-scenarios",
+      "py-full-scenarios",
+      "vm-desktop-network"
+    ]
+  },
+  "scenario_bridge.py": {
+    "jobs": [
+      "vm-desktop-pam-unlock",
+      "vm-vkms-rendering",
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-desktop-sshfs-authentication",
+      "vm-desktop-removable-media",
+      "vm-desktop-transfer-devices",
+      "vm-mutator-interactive-exchange",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-sshfs",
+      "py-desktop-shortcuts",
+      "py-desktop-terminal",
+      "vm-desktop-network-shares",
+      "py-desktop-network-shares"
+    ]
+  },
+  "scenario_driver.py": {
+    "jobs": [
+      "vm-desktop-pam-unlock",
+      "vm-vkms-rendering",
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-desktop-sshfs-authentication",
+      "vm-desktop-removable-media",
+      "vm-desktop-transfer-devices",
+      "vm-mutator-interactive-exchange",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-sshfs",
+      "py-desktop-removable",
+      "py-desktop-printing",
+      "py-desktop-shortcuts",
+      "py-desktop-terminal",
+      "py-desktop-scenarios"
+    ]
+  },
+  "scenario_graph.py": {
+    "jobs": [
+      "py-desktop-scenarios",
+      "vm-desktop-pam-unlock",
+      "vm-vkms-rendering",
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "py-vm-repetition",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-gate-records",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-terminal",
+      "py-mutator-scenarios",
+      "py-full-scenarios"
+    ]
+  },
+  "scenario_resources.py": {
+    "jobs": [
+      "vm-vkms-rendering",
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-sshfs",
+      "py-desktop-terminal",
+      "py-desktop-scenarios",
+      "py-mutator-scenarios",
+      "py-full-scenarios",
+      "vm-desktop-camera",
+      "vm-desktop-transfer-devices",
+      "py-transfer-devices",
+      "vm-desktop-network-shares",
+      "py-desktop-network-shares",
+      "vm-desktop-network"
+    ]
+  },
+  "scenario_runtime.py": {
+    "jobs": [
+      "vm-vkms-rendering",
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-printing",
+      "py-desktop-terminal",
+      "py-desktop-scenarios",
+      "py-full-scenarios",
+      "vm-desktop-camera",
+      "vm-desktop-transfer-devices",
+      "py-transfer-devices",
+      "vm-desktop-network-shares",
+      "py-desktop-network-shares",
+      "vm-desktop-network"
+    ]
+  },
+  "scenario_transport.py": {
+    "jobs": [
+      "vm-desktop-pam-unlock",
+      "vm-vkms-rendering",
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-terminal",
+      "py-transfer-devices"
+    ]
+  },
+  "scheduling.py": {
+    "jobs": [
+      "vm-vkms-rendering",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime"
+    ]
+  },
+  "screenshots.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "vm-full-media-reload",
+      "vm-mutator-conversation-chain",
+      "vm-full-keyboard-clipboard",
+      "vm-vkms-rendering",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-full-scenarios"
+    ]
+  },
+  "semantic_operations.py": {
+    "jobs": [
+      "vm-desktop-pam-unlock",
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "vm-desktop-account-session",
+      "vm-desktop-printing",
+      "vm-desktop-camera",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-sshfs",
+      "py-desktop-printing",
+      "py-desktop-shortcuts",
+      "py-desktop-scenarios"
+    ]
+  },
+  "session_devices.py": {
+    "jobs": [
+      "vm-full-media-reload",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-full-scenarios"
+    ],
+    "flake": true
+  },
+  "session_logout.py": {
+    "jobs": [
+      "vm-full-shutdown",
+      "vm-desktop-reload",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-full-scenarios"
+    ]
+  },
+  "session_shutdown.py": {
+    "jobs": [
+      "vm-full-shutdown",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-full-scenarios"
+    ]
+  },
+  "shell_session.py": {
+    "jobs": [
+      "vm-full-protocols",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-full-scenarios"
+    ]
+  },
+  "shell_window.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-mutator-scenarios"
+    ],
+    "flake": true
+  },
+  "shortcut_experiment_types.py": {
+    "jobs": [
+      "vm-desktop-application-shortcuts",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-shortcuts"
+    ],
+    "flake": true
+  },
+  "shortcut_experiments.py": {
+    "jobs": [
+      "vm-desktop-application-shortcuts",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-shortcuts"
+    ],
+    "flake": true
+  },
+  "shortcut_fixture_backend.py": {
+    "jobs": [
+      "vm-desktop-application-shortcuts",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-shortcuts"
+    ],
+    "flake": true
+  },
+  "shortcut_fixtures.py": {
+    "jobs": [
+      "vm-desktop-application-shortcuts",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-shortcuts",
+      "py-desktop-terminal"
+    ],
+    "flake": true
+  },
+  "shortcut_source.py": {
+    "jobs": [
+      "vm-desktop-application-shortcuts",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-shortcuts"
+    ],
+    "flake": true
+  },
+  "slot_locking.py": {
+    "jobs": [
+      "vm-vkms-rendering",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input"
+    ]
+  },
+  "socket_owners.py": {
+    "jobs": [
+      "vm-vkms-rendering",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-fresh-install-footprint",
+      "py-test-job-gate"
+    ]
+  },
+  "snapshot_state.py": {
+    "jobs": [
+      "py-check-identity",
+      "py-vm-harness",
+      "py-vm-harness-runtime",
+      "py-vm-input"
+    ]
+  },
+  "sshfs.py": {
+    "jobs": [
+      "vm-desktop-sshfs",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-sshfs"
+    ],
+    "flake": true
+  },
+  "sshfs_experiments.py": {
+    "jobs": [
+      "vm-desktop-sshfs",
+      "vm-desktop-sshfs-authentication",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-sshfs"
+    ],
+    "flake": true
+  },
+  "sshfs_fixture_backend.py": {
+    "jobs": [
+      "vm-desktop-sshfs",
+      "vm-desktop-sshfs-authentication",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-sshfs",
+      "vm-desktop-sshfs-recovery"
+    ],
+    "flake": true
+  },
+  "sshfs_fixtures.py": {
+    "jobs": [
+      "vm-desktop-sshfs",
+      "vm-desktop-sshfs-authentication",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-sshfs",
+      "vm-desktop-sshfs-recovery"
+    ],
+    "flake": true
+  },
+  "sshfs_sftp.py": {
+    "jobs": [
+      "vm-desktop-sshfs",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-sshfs",
+      "vm-desktop-sshfs-recovery"
+    ],
+    "flake": true
+  },
+  "sshfs_source.py": {
+    "jobs": [
+      "vm-desktop-sshfs",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-sshfs",
+      "vm-desktop-sshfs-recovery"
+    ],
+    "flake": true
+  },
+  "takeover_latency.py": {
+    "jobs": [
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-mutator-scenarios"
+    ]
+  },
+  "terminal.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "vm-full-protocols",
+      "vm-desktop-services",
+      "vm-mutator-window-control",
+      "vm-mutator-conversation-chain",
+      "vm-desktop-appearance",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "vm-desktop-power",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-terminal-command",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-scenarios",
+      "py-full-scenarios"
+    ]
+  },
+  "terminal_bus_lifetime.py": {
+    "jobs": [
+      "vm-desktop-reload",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-terminal-command",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-scenarios",
+      "py-full-scenarios"
+    ]
+  },
+  "terminal_command.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "vm-desktop-services",
+      "vm-desktop-sshfs",
+      "vm-mutator-window-control",
+      "vm-desktop-appearance",
+      "vm-desktop-application-shortcuts",
+      "vm-full-display-configuration",
+      "vm-mutator-interactive-exchange",
+      "vm-desktop-autostart",
+      "vm-desktop-power",
+      "vm-desktop-removable-media",
+      "vm-full-keyboard-clipboard",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-terminal-command",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-full-scenarios",
+      "py-mutator-scenarios"
+    ]
+  },
+  "terminal_operations.py": {
+    "jobs": [
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-shortcuts",
+      "py-desktop-terminal",
+      "py-mutator-scenarios",
+      "py-desktop-printing"
+    ]
+  },
+  "touch_input.py": {
+    "jobs": [
+      "vm-desktop-pam-unlock",
+      "vm-full-protocols",
+      "vm-full-display-configuration",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-scenarios",
+      "py-mutator-scenarios"
+    ]
+  },
+  "ui_outcomes.py": {
+    "jobs": [
+      "vm-desktop-pam-unlock",
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-sshfs",
+      "py-desktop-removable",
+      "py-desktop-printing",
+      "py-desktop-shortcuts",
+      "py-desktop-terminal",
+      "py-desktop-scenarios"
+    ]
+  },
+  "unlock_prompt.py": {
+    "jobs": [
+      "vm-full-capture",
+      "vm-full-media-reload",
+      "vm-desktop-services",
+      "vm-desktop-power",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-scenarios"
+    ]
+  },
+  "visual.py": {
+    "jobs": [
+      "vm-desktop-services",
+      "vm-full-protocols",
+      "vm-full-media-reload",
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-scenarios",
+      "py-full-scenarios"
+    ]
+  },
+  "visual_constants.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "vm-vkms-rendering",
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "tests-mutator-ui",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-printing",
+      "py-desktop-scenarios",
+      "py-mutator-scenarios",
+      "py-full-scenarios"
+    ]
+  },
+  "vm_config.py": {
+    "jobs": [
+      "py-desktop-scenarios",
+      "vm-desktop-pam-unlock",
+      "vm-vkms-rendering",
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input"
+    ]
+  },
+  "wayland.py": {
+    "jobs": [
+      "vm-full-protocols",
+      "vm-full-media-reload",
+      "vm-vkms-rendering",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input"
+    ]
+  },
+  "wayland_presentation.py": {
+    "jobs": [
+      "vm-full-shutdown",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-full-scenarios"
+    ]
+  },
+  "window_control.py": {
+    "jobs": [
+      "vm-mutator-window-control",
+      "vm-mutator-window-control-toolkits",
+      "vm-mutator-window-control-cancellation",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-mutator-scenarios"
+    ],
+    "flake": true
+  },
+  "window_control_checkpoint.py": {
+    "jobs": [
+      "vm-mutator-window-control-cancellation",
+      "py-check-identity",
+      "py-mutator-scenarios"
+    ],
+    "flake": true
+  },
+  "window_control_experiments.py": {
+    "jobs": [
+      "vm-mutator-window-control",
+      "vm-mutator-window-control-toolkits",
+      "vm-mutator-window-control-cancellation",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-mutator-scenarios"
+    ],
+    "flake": true
+  },
+  "window_control_fixture_backend.py": {
+    "jobs": [
+      "vm-mutator-window-control",
+      "vm-mutator-window-control-toolkits",
+      "vm-mutator-window-control-cancellation",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-mutator-scenarios"
+    ],
+    "flake": true
+  },
+  "window_control_fixtures.py": {
+    "jobs": [
+      "vm-mutator-window-control",
+      "vm-mutator-window-control-toolkits",
+      "vm-mutator-window-control-cancellation",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-mutator-scenarios"
+    ],
+    "flake": true
+  },
+  "window_control_paste.py": {
+    "jobs": [
+      "vm-mutator-window-control",
+      "py-check-identity",
+      "py-mutator-scenarios"
+    ],
+    "flake": true
+  },
+  "x_server_refusal.py": {
+    "jobs": [
+      "vm-full-shutdown",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input"
+    ]
+  },
+  "xwayland.py": {
+    "jobs": [
+      "vm-full-x11",
+      "vm-desktop-services",
+      "vm-mutator-window-control",
+      "vm-mutator-interactive-exchange",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-scenarios",
+      "py-full-scenarios"
+    ]
+  },
+  "drive_writes.py": {
+    "jobs": [
+      "vm-vkms-rendering",
+      "py-vm-repetition",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-shortcuts"
+    ]
+  },
+  "wait_evidence.py": {
+    "jobs": [
+      "vm-desktop-application-shortcuts",
+      "py-vm-harness-runtime",
+      "py-scenario-runtime"
+    ]
+  },
+  "privileged_dedicated_cores.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input"
+    ],
+    "flake": true
+  },
+  "spawner_launch.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "py-full-scenarios"
+    ],
+    "flake": true
+  },
+  "guest_recipes.py": {
+    "jobs": [
+      "prepare-guest-planning-inputs",
+      "vm-full-session-chain",
+      "py-vm-harness-runtime",
+      "py-mutator-vm-mode",
+      "vm-desktop-transfer-devices",
+      "vm-desktop-network-shares",
+      "py-desktop-network-shares",
+      "vm-desktop-network"
+    ]
+  },
+  "ubuntu_guest.py": {
+    "jobs": [
+      "vm-desktop-account-install",
+      "vm-desktop-printing",
+      "vm-full-session-chain",
+      "vm-desktop-services",
+      "py-vm-harness-runtime",
+      "py-mutator-vm-mode",
+      "py-desktop-scenarios",
+      "vm-desktop-transfer-devices",
+      "vm-full-media-reload",
+      "vm-desktop-network-shares",
+      "py-desktop-network-shares",
+      "vm-desktop-network"
+    ]
+  },
+  "guest_facts.py": {
+    "jobs": [
+      "vm-desktop-printing",
+      "vm-desktop-sshfs",
+      "vm-desktop-services",
+      "vm-full-shutdown",
+      "py-desktop-sshfs",
+      "py-desktop-printing",
+      "py-full-scenarios",
+      "py-vm-harness-runtime",
+      "py-desktop-scenarios",
+      "vm-desktop-network",
+      "py-fresh-install-footprint"
+    ]
+  },
+  "guest_recipe_common.py": {
+    "jobs": [
+      "prepare-guest-planning-inputs",
+      "vm-desktop-account-install",
+      "vm-desktop-printing",
+      "vm-full-session-chain",
+      "vm-full-protocols",
+      "vm-desktop-services",
+      "py-vm-harness-runtime",
+      "py-mutator-vm-mode",
+      "py-desktop-scenarios",
+      "vm-desktop-transfer-devices",
+      "vm-full-media-reload",
+      "vm-desktop-network-shares",
+      "py-desktop-network-shares",
+      "vm-desktop-network"
+    ]
+  },
+  "arch_guest.py": {
+    "jobs": [
+      "prepare-guest-planning-inputs",
+      "vm-full-session-chain",
+      "vm-full-protocols",
+      "vm-desktop-services",
+      "py-vm-harness-runtime",
+      "py-mutator-vm-mode",
+      "py-desktop-scenarios",
+      "vm-desktop-transfer-devices",
+      "vm-full-media-reload",
+      "vm-desktop-network-shares",
+      "py-desktop-network-shares",
+      "vm-desktop-network"
+    ]
+  },
+  "fedora_guest.py": {
+    "jobs": [
+      "prepare-guest-planning-inputs",
+      "vm-full-session-chain",
+      "vm-full-protocols",
+      "vm-desktop-services",
+      "py-vm-harness-runtime",
+      "py-mutator-vm-mode",
+      "py-desktop-scenarios",
+      "vm-desktop-transfer-devices",
+      "vm-full-media-reload",
+      "vm-desktop-network-shares",
+      "py-desktop-network-shares",
+      "vm-desktop-network"
+    ]
+  },
+  "account_broker.py": {
+    "jobs": [
+      "py-vm-harness",
+      "py-scenario-runtime",
+      "vm-desktop-account-session"
+    ],
+    "flake": true
+  },
+  "account_broker_owner.py": {
+    "jobs": [
+      "py-desktop-terminal",
+      "py-vm-harness",
+      "py-scenario-runtime",
+      "vm-desktop-account-session"
+    ],
+    "flake": true
+  },
+  "display_manager_owner.py": {
+    "jobs": [
+      "vm-desktop-account-session",
+      "py-desktop-scenarios"
+    ]
+  },
+  "display_manager_packages.py": {
+    "jobs": [
+      "vm-desktop-account-session",
+      "py-desktop-scenarios"
+    ]
+  },
+  "display_manager_account.py": {
+    "jobs": [
+      "vm-desktop-account-session",
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "bar_clock.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "py-vm-harness-runtime"
+    ]
+  },
+  "clipboard_payload.py": {
+    "jobs": [
+      "vm-full-x11",
+      "vm-mutator-window-control",
+      "py-mutator-scenarios"
+    ]
+  },
+  "audio_measurement.py": {
+    "jobs": [
+      "vm-full-media-reload",
+      "py-audio-source",
+      "py-vm-harness",
+      "py-mutator-vm-mode"
+    ]
+  },
+  "account_launch.py": {
+    "jobs": [
+      "vm-full-fault-lifecycle",
+      "vm-desktop-account-session",
+      "vm-full-shutdown",
+      "py-mutator-scenarios",
+      "py-vm-harness"
+    ]
+  },
+  "account_locations.py": {
+    "jobs": [
+      "vm-full-protocols",
+      "vm-desktop-services",
+      "py-vm-harness",
+      "py-vm-harness-runtime",
+      "py-full-scenarios",
+      "py-mutator-scenarios",
+      "py-desktop-terminal"
+    ]
+  },
+  "account_session.py": {
+    "jobs": [
+      "vm-full-fault-lifecycle",
+      "vm-desktop-account-session",
+      "py-vm-harness",
+      "py-vm-harness-runtime",
+      "py-desktop-terminal"
+    ]
+  },
+  "parallel_login.py": {
+    "jobs": [
+      "py-full-scenarios",
+      "vm-desktop-account-session",
+      "vm-full-display-configuration",
+      "py-desktop-scenarios",
+      "py-desktop-terminal"
+    ]
+  },
+  "maintenance_fixture.py": {
+    "jobs": [
+      "vm-full-fault-lifecycle",
+      "vm-desktop-services",
+      "vm-desktop-account-install",
+      "py-runtime-components",
+      "py-vm-harness",
+      "py-vm-harness-runtime"
+    ]
+  },
+  "lab_fixture.py": {
+    "jobs": [
+      "py-vm-harness-runtime"
+    ]
+  },
+  "account_install.py": {
+    "jobs": [
+      "vm-desktop-account-install",
+      "py-desktop-scenarios",
+      "py-vm-harness"
+    ],
+    "flake": true
+  },
+  "account_install_owner.py": {
+    "jobs": [
+      "vm-desktop-account-install",
+      "vm-desktop-account-session",
+      "py-desktop-scenarios",
+      "py-vm-harness",
+      "py-desktop-terminal"
+    ],
+    "flake": true
+  },
+  "account_install_payload.py": {
+    "jobs": [
+      "vm-desktop-account-install",
+      "py-desktop-scenarios",
+      "py-vm-harness"
+    ],
+    "flake": true
+  },
+  "account_install_packages.py": {
+    "jobs": [
+      "vm-desktop-account-install",
+      "py-desktop-scenarios",
+      "py-vm-harness"
+    ],
+    "flake": true
+  },
+  "original_theme.json": {
+    "jobs": [
+      "vm-vkms-rendering",
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-printing",
+      "py-desktop-scenarios",
+      "py-mutator-scenarios",
+      "py-full-scenarios",
+      "tests-root-lib-seeddesk-ui",
+      "tests-root-nd-lib-seeddesk-ui"
+    ]
+  },
+  "gpu_scene.py": {
+    "jobs": [
+      "vm-desktop-gpu-scene",
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "gpu_scene_fixture_backend.py": {
+    "jobs": [
+      "vm-desktop-gpu-scene",
+      "py-desktop-scenarios"
+    ]
+  },
+  "gpu_scene_fixtures.py": {
+    "jobs": [
+      "vm-desktop-gpu-scene",
+      "py-desktop-scenarios"
+    ]
+  },
+  "gpu_scene_experiments.py": {
+    "jobs": [
+      "vm-desktop-gpu-scene",
+      "py-desktop-scenarios"
+    ]
+  },
+  "transfer_emulator.py": {
+    "jobs": [
+      "py-transfer-devices",
+      "vm-desktop-transfer-devices"
+    ]
+  },
+  "transfer_probe.py": {
+    "jobs": [
+      "py-transfer-devices",
+      "vm-desktop-transfer-devices",
+      "vm-desktop-network-shares",
+      "py-desktop-network-shares"
+    ]
+  },
+  "transfer_observations.py": {
+    "jobs": [
+      "py-transfer-devices",
+      "vm-desktop-transfer-devices",
+      "vm-desktop-network-shares",
+      "py-desktop-network-shares"
+    ]
+  },
+  "transfer_source.py": {
+    "jobs": [
+      "py-transfer-devices",
+      "vm-desktop-transfer-devices",
+      "vm-desktop-network-shares",
+      "py-desktop-network-shares"
+    ],
+    "flake": true
+  },
+  "transfer_files.py": {
+    "jobs": [
+      "py-transfer-devices",
+      "vm-desktop-transfer-devices"
+    ],
+    "flake": true
+  },
+  "transfer_fixture_backend.py": {
+    "jobs": [
+      "py-transfer-devices",
+      "vm-desktop-transfer-devices"
+    ],
+    "flake": true
+  },
+  "transfer_fixtures.py": {
+    "jobs": [
+      "py-transfer-devices",
+      "vm-desktop-transfer-devices"
+    ],
+    "flake": true
+  },
+  "transfer_experiments.py": {
+    "jobs": [
+      "py-transfer-devices",
+      "vm-desktop-transfer-devices"
+    ],
+    "flake": true
+  },
+  "transfer_devices.py": {
+    "jobs": [
+      "py-transfer-devices",
+      "vm-desktop-transfer-devices"
+    ],
+    "flake": true
+  },
+  "color_picker.py": {
+    "jobs": [
+      "vm-full-x11",
+      "py-full-scenarios",
+      "py-check-identity"
+    ],
+    "flake": true
+  },
+  "camera_portal.py": {
+    "jobs": [
+      "vm-desktop-camera"
+    ],
+    "flake": true
+  },
+  "camera_fixture_backend.py": {
+    "jobs": [
+      "vm-desktop-camera",
+      "py-desktop-scenarios"
+    ]
+  },
+  "camera_fixtures.py": {
+    "jobs": [
+      "vm-desktop-camera",
+      "py-scenario-runtime",
+      "py-desktop-scenarios"
+    ]
+  },
+  "camera_sources.py": {
+    "jobs": [
+      "vm-desktop-camera",
+      "py-desktop-scenarios"
+    ]
+  },
+  "touch_operations.py": {
+    "jobs": [
+      "vm-desktop-pam-unlock",
+      "py-scenario-runtime"
+    ]
+  },
+  "authentication_touch.py": {
+    "jobs": [
+      "vm-desktop-pam-unlock",
+      "py-scenario-runtime"
+    ]
+  },
+  "network_shares.py": {
+    "jobs": [
+      "vm-desktop-network-shares",
+      "py-desktop-network-shares"
+    ],
+    "flake": true
+  },
+  "network_shares_experiments.py": {
+    "jobs": [
+      "vm-desktop-network-shares",
+      "py-desktop-network-shares"
+    ]
+  },
+  "network_shares_fixture_backend.py": {
+    "jobs": [
+      "vm-desktop-network-shares",
+      "py-desktop-network-shares"
+    ]
+  },
+  "network_shares_fixtures.py": {
+    "jobs": [
+      "vm-desktop-network-shares",
+      "py-desktop-network-shares"
+    ]
+  },
+  "network_shares_guest.py": {
+    "jobs": [
+      "vm-desktop-network-shares",
+      "py-desktop-network-shares"
+    ]
+  },
+  "network_shares_oracles.py": {
+    "jobs": [
+      "vm-desktop-network-shares",
+      "py-desktop-network-shares"
+    ]
+  },
+  "network_shares_servers.py": {
+    "jobs": [
+      "vm-desktop-network-shares",
+      "py-desktop-network-shares"
+    ]
+  },
+  "network_shares_product.py": {
+    "jobs": [
+      "vm-desktop-network-shares",
+      "py-desktop-network-shares"
+    ]
+  },
+  "network_shares_probe.py": {
+    "jobs": [
+      "vm-desktop-network-shares",
+      "py-desktop-network-shares"
+    ]
+  },
+  "application_focus.py": {
+    "jobs": [
+      "vm-desktop-transfer-devices",
+      "vm-desktop-network-shares"
+    ]
+  },
+  "network_configuration.py": {
+    "jobs": [
+      "vm-desktop-network",
+      "py-scenario-runtime"
+    ],
+    "flake": true
+  },
+  "network_configuration_fixtures.py": {
+    "jobs": [
+      "vm-desktop-network",
+      "py-scenario-runtime"
+    ],
+    "flake": true
+  },
+  "network_configuration_fixture_backend.py": {
+    "jobs": [
+      "vm-desktop-network"
+    ],
+    "flake": true
+  },
+  "network_fixture_observation.py": {
+    "jobs": [
+      "vm-desktop-network",
+      "py-desktop-network"
+    ],
+    "flake": true
+  },
+  "network_fixture_view.py": {
+    "jobs": [
+      "vm-desktop-network",
+      "py-desktop-network"
+    ],
+    "flake": true
+  },
+  "network_fixture_service.py": {
+    "jobs": [
+      "vm-desktop-network",
+      "py-desktop-network"
+    ],
+    "flake": true
+  },
+  "pam_unlock_operations.py": {
+    "jobs": [
+      "vm-desktop-pam-unlock",
+      "py-scenario-runtime"
+    ]
+  },
+  "account_settings.py": {
+    "jobs": [
+      "vm-desktop-account-settings",
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "account_settings_fixtures.py": {
+    "jobs": [
+      "vm-desktop-account-settings",
+      "py-desktop-scenarios"
+    ]
+  },
+  "account_settings_fixture_backend.py": {
+    "jobs": [
+      "vm-desktop-account-settings",
+      "py-desktop-scenarios"
+    ]
+  },
+  "account_settings_probe.py": {
+    "jobs": [
+      "vm-desktop-account-settings",
+      "py-desktop-scenarios"
+    ]
+  },
+  "desktop_shell_experiments.py": {
+    "jobs": [
+      "vm-desktop-services",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-scenarios",
+      "py-desktop-terminal",
+      "py-scenario-runtime"
+    ],
+    "flake": true
+  },
+  "desktop_services_experiments.py": {
+    "jobs": [
+      "vm-desktop-services",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-scenarios",
+      "py-desktop-terminal",
+      "py-scenario-runtime"
+    ],
+    "flake": true
+  },
+  "desktop_terminal_experiments.py": {
+    "jobs": [
+      "vm-desktop-reload",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-scenarios",
+      "py-desktop-terminal",
+      "py-scenario-runtime"
+    ],
+    "flake": true
+  },
+  "desktop_accounts_experiments.py": {
+    "jobs": [
+      "vm-desktop-account-session",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-scenarios",
+      "py-desktop-terminal",
+      "py-scenario-runtime"
+    ],
+    "flake": true
+  },
+  "desktop_reload_experiments.py": {
+    "jobs": [
+      "vm-desktop-reload",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-scenarios",
+      "py-desktop-terminal",
+      "py-scenario-runtime"
+    ],
+    "flake": true
+  },
+  "desktop_terminal.py": {
+    "jobs": [
+      "vm-desktop-reload",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-terminal"
+    ],
+    "flake": true
+  },
+  "desktop_reload.py": {
+    "jobs": [
+      "vm-desktop-reload",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-terminal"
+    ],
+    "flake": true
+  },
+  "full_terminal.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-full-scenarios"
+    ],
+    "flake": true
+  },
+  "full_capture.py": {
+    "jobs": [
+      "vm-full-capture",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-full-scenarios"
+    ],
+    "flake": true
+  },
+  "full_x11.py": {
+    "jobs": [
+      "vm-full-x11",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-full-scenarios"
+    ],
+    "flake": true
+  },
+  "protocol_terminal_experiments.py": {
+    "jobs": [
+      "vm-full-protocols",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-full-scenarios"
+    ],
+    "flake": true
+  },
+  "protocol_scene_experiments.py": {
+    "jobs": [
+      "vm-full-protocols",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-full-scenarios"
+    ],
+    "flake": true
+  },
+  "protocol_capture_experiments.py": {
+    "jobs": [
+      "vm-full-capture",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-full-scenarios"
+    ],
+    "flake": true
+  },
+  "protocol_x11_experiments.py": {
+    "jobs": [
+      "vm-full-x11",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-full-scenarios"
+    ],
+    "flake": true
+  },
+  "experiment_binding.py": {
+    "jobs": [
+      "py-scenario-runtime",
+      "py-desktop-scenarios",
+      "py-full-scenarios"
+    ],
+    "flake": true
+  },
+  "network_shares_native_import.py": {
+    "jobs": [
+      "vm-desktop-network-shares",
+      "py-desktop-network-shares"
+    ],
+    "flake": true
+  },
+  "sshfs_setup.py": {
+    "jobs": [
+      "vm-desktop-sshfs",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-sshfs"
+    ],
+    "flake": true
+  },
+  "sshfs_authentication.py": {
+    "jobs": [
+      "vm-desktop-sshfs-authentication",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-sshfs"
+    ],
+    "flake": true
+  },
+  "sshfs_recovery.py": {
+    "jobs": [
+      "vm-desktop-sshfs-recovery",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-sshfs"
+    ],
+    "flake": true
+  },
+  "desktop_account_fixtures.py": {
+    "jobs": [
+      "vm-desktop-account-session",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-terminal"
+    ],
+    "flake": true
+  },
+  "desktop_account_fixture_methods.py": {
+    "jobs": [
+      "vm-desktop-account-install",
+      "vm-desktop-account-session",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "desktop_reload_fixture_methods.py": {
+    "jobs": [
+      "vm-desktop-reload",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-scenario-runtime",
+      "py-desktop-scenarios"
+    ],
+    "flake": true
+  },
+  "protocol_scene_fixture_methods.py": {
+    "jobs": [
+      "vm-full-protocols",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-full-scenarios"
+    ],
+    "flake": true
+  },
+  "protocol_x11_fixture_methods.py": {
+    "jobs": [
+      "vm-full-x11",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-full-scenarios"
+    ],
+    "flake": true
+  },
+  "protocol_spawner_fixture_methods.py": {
+    "jobs": [
+      "vm-full-session-chain",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-full-scenarios"
+    ],
+    "flake": true
+  },
+  "sshfs_recovery_fixture_methods.py": {
+    "jobs": [
+      "vm-desktop-sshfs-recovery",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-desktop-sshfs"
+    ],
+    "flake": true
+  },
+  "guest_time.py": {
+    "jobs": [
+      "py-vm-harness-runtime",
+      "py-mutator-vm-mode",
+      "vm-vkms-rendering",
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange"
+    ],
+    "flake": true
+  },
+  "held_clock.py": {
+    "jobs": [
+      "vm-desktop-printing",
+      "vm-desktop-camera",
+      "vm-vkms-rendering",
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "py-check-identity",
+      "py-vm-harness",
+      "py-mutator-vm-mode",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-test-jobs",
+      "vm-full-session-chain",
+      "vm-desktop-account-session"
+    ]
+  },
+  "file_ops_probe.py": {
+    "jobs": [
+      "vm-desktop-removable-media",
+      "py-vm-harness",
+      "py-desktop-removable",
+      "py-runtime-components"
+    ],
+    "flake": true
+  }
+}

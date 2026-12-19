@@ -1,0 +1,12 @@
+{
+  "pages": "Pagina's:",
+  "all_pages": "Alle (of voer 1, 3-5 in)",
+  "range_error": "Voer pagina's in zoals 1, 3-5, of laat leeg voor alle pagina's.",
+  "orientation": "Oriëntatie: {orientation}",
+  "landscape": "Liggend",
+  "portrait": "Staand",
+  "rendered_orientation": "Oriëntatie: al door de toepassing weergegeven",
+  "rendered_pages": "Pagina's: al door de toepassing weergegeven",
+  "page_value": "Pagina's: {pages}",
+  "prepare_detail": "De toepassing maakt deze opmaak één keer op voordat de PDF naar CUPS wordt verzonden."
+}

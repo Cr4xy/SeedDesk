@@ -1,0 +1,40 @@
+{
+  "Cargo.toml": {
+    "jobs": [
+      "build-runtime-root",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-root-all-features",
+      "py-apps-catalog",
+      "osv-root"
+    ]
+  },
+  "LICENSE.txt": {
+    "jobs": [
+      "py-apps-catalog"
+    ]
+  },
+  "README.md": {
+    "jobs": [
+      "py-apps-catalog"
+    ]
+  },
+  "build.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-root-all-features",
+      "py-gate-records",
+      "py-apps-catalog"
+    ]
+  },
+  "upstream-base.json": {
+    "jobs": [
+      "py-apps-catalog",
+      "py-dependency-updates"
+    ]
+  }
+}

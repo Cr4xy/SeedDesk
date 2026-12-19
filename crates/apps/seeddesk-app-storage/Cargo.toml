@@ -1,0 +1,38 @@
+[package]
+name = "seeddesk-app-storage"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+# Shared application code; never a member or dependency of the root workspace.
+# It draws nothing and opens no window: headless helpers, services and apps
+# build on it without any display, font or toolkit crate.
+[workspace]
+
+[features]
+test-support = ["seeddesk-atomic-file/test-support"]
+
+[dependencies]
+calloop = "=0.14.5"
+seeddesk-filesystem = { path = "../../seeddesk-filesystem" }
+# The session's XDG base directories, read as every SeedDesk program reads them.
+seeddesk-host-paths = { path = "../../seeddesk-host-paths" }
+seeddesk-atomic-file = { path = "../../seeddesk-atomic-file" }
+seeddesk-locale = { path = "../../seeddesk-locale" }
+seeddesk-wait = { path = "../../seeddesk-wait" }
+rustix = { version = "=1.1.6", features = ["fs", "net", "process", "thread", "mount", "pty", "termios", "time"] }
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.157"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+
+[dev-dependencies]
+# The saved-document tests inject sync failures through the atomic writer's
+# own test hooks (`seeddesk_atomic_file::test_support`).
+seeddesk-atomic-file = { path = "../../seeddesk-atomic-file", features = ["test-support"] }

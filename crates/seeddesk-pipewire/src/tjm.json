@@ -1,0 +1,104 @@
+{
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-pipewire",
+      "build-rust-pipewire",
+      "clippy-seeddesk-pipewire",
+      "tests-pipewire",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-root-headless-session",
+      "@app-payloads-using-seeddesk-pipewire",
+      "@app-test-builds-using-seeddesk-pipewire",
+      "@app-checks-exercising-seeddesk-pipewire",
+      "vm-desktop-services",
+      "vm-full-capture",
+      "vm-full-media-reload"
+    ]
+  },
+  "ffi.rs": {
+    "jobs": [
+      "fmt-seeddesk-pipewire",
+      "build-rust-pipewire",
+      "clippy-seeddesk-pipewire",
+      "tests-pipewire",
+      "clippy-seeddesk-desktop",
+      "clippy-seeddesk-portal-service",
+      "clippy-seeddesk-private-bus",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-portal-service",
+      "tests-desktop-lib-seeddesk-private-bus",
+      "tests-root-headless-session",
+      "@app-payloads-using-seeddesk-pipewire",
+      "@app-test-builds-using-seeddesk-pipewire",
+      "@app-checks-exercising-seeddesk-pipewire",
+      "vm-desktop-camera",
+      "vm-desktop-services",
+      "vm-full-capture",
+      "vm-full-media-reload"
+    ]
+  },
+  "pod.rs": {
+    "jobs": [
+      "fmt-seeddesk-pipewire",
+      "build-rust-pipewire",
+      "clippy-seeddesk-pipewire",
+      "tests-pipewire",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-root-headless-session",
+      "@app-payloads-using-seeddesk-pipewire",
+      "@app-test-builds-using-seeddesk-pipewire",
+      "@app-checks-exercising-seeddesk-pipewire",
+      "vm-desktop-services",
+      "vm-full-capture",
+      "vm-full-media-reload"
+    ]
+  },
+  "video.rs": {
+    "jobs": [
+      "fmt-seeddesk-pipewire",
+      "build-rust-pipewire",
+      "clippy-seeddesk-pipewire",
+      "tests-pipewire",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-root-headless-session",
+      "@app-payloads-using-seeddesk-pipewire",
+      "@app-test-builds-using-seeddesk-pipewire",
+      "@app-checks-exercising-seeddesk-pipewire",
+      "vm-desktop-services",
+      "vm-full-capture",
+      "vm-full-media-reload"
+    ]
+  },
+  "camera.rs": {
+    "jobs": [
+      "fmt-seeddesk-pipewire",
+      "build-rust-pipewire",
+      "clippy-seeddesk-pipewire",
+      "tests-pipewire",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-root-headless-session",
+      "@app-payloads-using-seeddesk-pipewire",
+      "@app-test-builds-using-seeddesk-pipewire",
+      "@app-checks-exercising-seeddesk-pipewire"
+    ]
+  }
+}

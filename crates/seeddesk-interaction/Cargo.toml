@@ -1,0 +1,22 @@
+[package]
+name = "seeddesk-interaction"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[dependencies]
+# Shown-text selection uses the same immutable geometry as every painter.
+seeddesk-text = { path = "../seeddesk-text" }
+# The clock hook and application phases the core shares.
+seeddesk-ui-contract = { path = "../seeddesk-ui-contract" }
+# Word selection follows the shared Unicode grapheme contract.
+unicode-segmentation = "=1.13.3"
+
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"

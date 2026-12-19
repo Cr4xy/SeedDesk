@@ -1,0 +1,42 @@
+{
+  "standard_jobs": {
+    "uses": [
+      "seeddesk-atomic-file",
+      "seeddesk-wait",
+      "seeddesk-test-seal",
+      "seeddesk-locale",
+      "seeddesk-app-media",
+      "seeddesk-app-services",
+      "seeddesk-app-storage",
+      "seeddesk-filesystem",
+      "seeddesk-host-paths",
+      "seeddesk-private-text",
+      "seeddesk-service-wire",
+      "seeddesk-tool-sandbox",
+      "seeddesk-text"
+    ],
+    "formatted": [
+      {
+        "suffix": "",
+        "package": "text-from-picture"
+      }
+    ],
+    "unit": [
+      "--all-targets",
+      "-p seeddesk-app-media"
+    ],
+    "tests": [
+      {
+        "suffix": "",
+        "package": "text-from-picture",
+        "target": "bin:text-from-picture"
+      }
+    ],
+    "host_needs": [
+      "locale-library",
+      "wayland-development",
+      "keyboard-development",
+      "native-library-discovery"
+    ]
+  }
+}

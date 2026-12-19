@@ -1,0 +1,22 @@
+{
+  "job": "Zadanie drukowania {id}",
+  "unavailable": "Stan niedostępny; otwórz Drukarki w Ustawieniach, aby sprawdzić. SeedDesk sprawdzi ponownie.",
+  "ready": "Gotowe",
+  "queued": "W kolejce",
+  "held": "Wstrzymano",
+  "printing": "Drukowanie",
+  "stopped": "Zatrzymano",
+  "queue_stopped": "Kolejka zatrzymana",
+  "cancelled": "Anulowano",
+  "failed": "Niepowodzenie",
+  "completed": "Ukończono",
+  "with_reason": "{state}. {reason}",
+  "offline": "Drukarka jest offline lub nieosiągalna. Sprawdź jej zasilanie i połączenie.",
+  "authentication": "Drukarka wymaga uwierzytelnienia. Poproś administratora kolejki o dostęp.",
+  "paper_empty": "Włóż papier do drukarki.",
+  "paper_jam": "Usuń zacięcie papieru w drukarce.",
+  "supply_empty": "Wymień pusty pojemnik z tuszem lub tonerem.",
+  "unsupported": "Format dokumentu lub opcje nie są obsługiwane. Wybierz obsługiwaną kolejkę i ustawienia.",
+  "resume": "Poproś administratora kolejki o wznowienie pracy drukarki.",
+  "failure_detail": "Usługa nie mogła wydrukować tego zadania. Przed ponownym drukowaniem sprawdź Drukarki w Ustawieniach."
+}

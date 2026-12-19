@@ -1,0 +1,38 @@
+[package]
+name = "seeddesk-shell-capture"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[dependencies]
+# Same helper request decoding and bounded result publication.
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
+# Preserve existing fresh instance/request/file identities.
+uuid = { version = "1.17", features = ["v4"] }
+# Shared desktop protocol, session locations and authenticated transport.
+seeddesk-core = { path = "../seeddesk-core" }
+# Existing structured error propagation and context.
+anyhow = "1.0"
+# Owned cancellable process and socket waits.
+# Atomic helper/configuration publication.
+seeddesk-atomic-file = { path = "../seeddesk-atomic-file" }
+# Existing Unix descriptor, process and filesystem mechanisms.
+libc = "0.2"
+# Owned temporary socket/configuration and staging directories.
+tempfile = "3.20"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+
+[package.metadata.seeddesk]
+# Structural checks follow this role rather than a package-name prefix.
+desktop-role = "domain"

@@ -1,0 +1,158 @@
+{
+  "color.rs": {
+    "jobs": [
+      "fmt-seeddesk-text",
+      "build-runtime-renderer",
+      "clippy-seeddesk-text",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-root-lib-seeddesk-text",
+      "tests-root-nd-lib-seeddesk-text",
+      "@app-test-builds-using-seeddesk-text",
+      "@app-payloads-using-seeddesk-text",
+      "@app-checks-exercising-seeddesk-text",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "color_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-text",
+      "build-runtime-renderer",
+      "clippy-seeddesk-text",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk-text",
+      "tests-root-nd-lib-seeddesk-text"
+    ],
+    "flake": true
+  },
+  "emoji.rs": {
+    "jobs": [
+      "fmt-seeddesk-text",
+      "build-runtime-renderer",
+      "clippy-seeddesk-text",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-root-lib-seeddesk-text",
+      "tests-root-nd-lib-seeddesk-text",
+      "@app-test-builds-using-seeddesk-text",
+      "@app-payloads-using-seeddesk-text",
+      "@app-checks-exercising-seeddesk-text",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "fonts.rs": {
+    "jobs": [
+      "fmt-seeddesk-text",
+      "build-runtime-renderer",
+      "clippy-seeddesk-text",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-root-lib-seeddesk-text",
+      "tests-root-nd-lib-seeddesk-text",
+      "@app-test-builds-using-seeddesk-text",
+      "@app-payloads-using-seeddesk-text",
+      "@app-checks-exercising-seeddesk-text",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "fonts_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-text",
+      "build-runtime-renderer",
+      "clippy-seeddesk-text",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk-text",
+      "tests-root-nd-lib-seeddesk-text"
+    ],
+    "flake": true
+  },
+  "raster.rs": {
+    "jobs": [
+      "fmt-seeddesk-text",
+      "build-runtime-renderer",
+      "clippy-seeddesk-text",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-root-lib-seeddesk-text",
+      "tests-root-nd-lib-seeddesk-text",
+      "@app-test-builds-using-seeddesk-text",
+      "@app-payloads-using-seeddesk-text",
+      "@app-checks-exercising-seeddesk-text",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "shaping.rs": {
+    "jobs": [
+      "fmt-seeddesk-text",
+      "build-runtime-renderer",
+      "clippy-seeddesk-text",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-root-lib-seeddesk-text",
+      "tests-root-nd-lib-seeddesk-text",
+      "@app-test-builds-using-seeddesk-text",
+      "@app-payloads-using-seeddesk-text",
+      "@app-checks-exercising-seeddesk-text",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-text",
+      "build-runtime-renderer",
+      "clippy-seeddesk-text",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk-text",
+      "tests-root-nd-lib-seeddesk-text"
+    ],
+    "flake": true
+  },
+  "visibility.rs": {
+    "jobs": [
+      "fmt-seeddesk-text",
+      "build-runtime-renderer",
+      "clippy-seeddesk-text",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-root-lib-seeddesk-text",
+      "tests-root-nd-lib-seeddesk-text",
+      "@app-test-builds-using-seeddesk-text",
+      "@app-payloads-using-seeddesk-text",
+      "@app-checks-exercising-seeddesk-text",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  }
+}

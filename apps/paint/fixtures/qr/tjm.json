@@ -1,0 +1,34 @@
+{
+  "text.modules": {
+    "jobs": [
+      "build-rust-app-paint",
+      "tests-app-paint-native",
+      "tests-app-paint-qr-helper",
+      "check-app-paint",
+      "clippy-app-paint"
+    ]
+  },
+  "binary.modules": {
+    "jobs": [
+      "build-rust-app-paint",
+      "tests-app-paint-native",
+      "tests-app-paint-qr-helper",
+      "check-app-paint",
+      "clippy-app-paint"
+    ]
+  },
+  "empty.modules": {
+    "jobs": [
+      "build-rust-app-paint",
+      "tests-app-paint-native",
+      "tests-app-paint-qr-helper",
+      "check-app-paint",
+      "clippy-app-paint"
+    ]
+  },
+  "README.md": {
+    "jobs": [
+      "check-app-paint"
+    ]
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-seeddesk-renderer",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-renderer",
+      "tests-root-lib-seeddesk-renderer",
+      "tests-root-nd-lib-seeddesk-renderer",
+      "py-test-job-coverage",
+      "osv-root"
+    ]
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "lib.rs": {
+    "jobs": [
+      "fmt-app-settings-input",
+      "build-rust-app-settings",
+      "tests-app-settings-input",
+      "clippy-app-settings",
+      "build-app-settings",
+      "tests-app-settings"
+    ]
+  },
+  "touchpad_gestures.rs": {
+    "jobs": [
+      "fmt-app-settings-input",
+      "build-rust-app-settings",
+      "tests-app-settings-input",
+      "clippy-app-settings",
+      "build-app-settings",
+      "tests-app-settings"
+    ]
+  }
+}

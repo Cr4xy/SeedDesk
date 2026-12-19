@@ -1,0 +1,7 @@
+{
+  "audits.toml": {
+    "jobs": [
+      "py-root-components"
+    ]
+  }
+}

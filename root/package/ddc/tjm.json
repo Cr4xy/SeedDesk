@@ -1,0 +1,26 @@
+{
+  "70-seeddesk-ddc.rules": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-workflow",
+      "tests-root-lib-seeddesk",
+      "py-root-components"
+    ]
+  },
+  "account.json": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-workflow",
+      "tests-root-lib-seeddesk",
+      "py-root-components"
+    ]
+  },
+  "access.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-workflow",
+      "tests-root-lib-seeddesk",
+      "py-root-components"
+    ]
+  }
+}

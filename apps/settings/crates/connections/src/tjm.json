@@ -1,0 +1,12 @@
+{
+  "lib.rs": {
+    "jobs": [
+      "fmt-app-settings-connections",
+      "build-rust-app-settings",
+      "tests-app-settings-connections",
+      "clippy-app-settings",
+      "build-app-settings",
+      "tests-app-settings"
+    ]
+  }
+}

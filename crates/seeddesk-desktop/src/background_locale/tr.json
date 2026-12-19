@@ -1,0 +1,32 @@
+{
+  "Don't allow this time": "Bu sefer izin verme",
+  "Always block": "Her zaman engelle",
+  "Allow this time and enable login startup": "Bu sefer izin ver ve oturum açılışında başlatmayı etkinleştir",
+  "Always allow and enable login startup": "Her zaman izin ver ve oturum açılışında başlatmayı etkinleştir",
+  "Allow this time": "Bu sefer izin ver",
+  "Always allow": "Her zaman izin ver",
+  "Keep as it is": "Olduğu gibi bırak",
+  "Start a separate instance at next login": "Bir sonraki oturum açılışında ayrı bir örnek başlat",
+  "Confirm change": "Değişikliği onayla",
+  "This app wants to keep working in the background.": "Bu uygulama arka planda çalışmaya devam etmek istiyor.",
+  "Reason given by the app:": "Uygulamanın belirttiği neden:",
+  "Allowing also enables this app to start at login.": "İzin vermek, bu uygulamanın oturum açılışında başlamasını da etkinleştirir.",
+  "Login startup is unavailable for this request and will not be enabled. Background access can be allowed independently.": "Bu istek için oturum açılışında başlatma kullanılamıyor ve etkinleştirilmeyecek. Arka plan erişimine bundan bağımsız olarak izin verilebilir.",
+  "This change will disable this app's existing login startup.": "Bu değişiklik, bu uygulamanın mevcut oturum açılışında başlatma ayarını devre dışı bırakacak.",
+  "No change requested.": "Değişiklik istenmedi.",
+  "Block background access and disable this app's login startup?": "Arka plan erişimi engellensin ve bu uygulamanın oturum açılışında başlatılması devre dışı bırakılsın mı?",
+  "Forget the remembered background choice and remove this app's login startup?": "Hatırlanan arka plan seçimi unutulsun ve bu uygulamanın oturum açılışında başlatılması kaldırılsın mı?",
+  "Remove this app's login startup?": "Bu uygulamanın oturum açılışında başlatılması kaldırılsın mı?",
+  "Disable this app's login startup?": "Bu uygulamanın oturum açılışında başlatılması devre dışı bırakılsın mı?",
+  "Start a separate instance at next login. This may start another copy even when a running instance cannot be detected.": "Bir sonraki oturum açılışında ayrı bir örnek başlatın. Bu, çalışan bir örnek algılanamasa bile başka bir kopya başlatabilir.",
+  "Scroll up": "Yukarı kaydır",
+  "Scroll down": "Aşağı kaydır",
+  "Allow background activity?": "Arka plan etkinliğine izin verilsin mi?",
+  "Change background access?": "Arka plan erişimi değiştirilsin mi?",
+  "Background request": "Arka plan isteği",
+  "Background permission is cooperative. Revoking it does not stop or freeze an unrestricted app.": "Arka plan izni uygulamanın iş birliğine dayanır. İzni geri almak, kısıtlanmamış bir uygulamayı durdurmaz veya dondurmaz.",
+  "waiting": {
+    "one": "{count} arka plan isteği daha bekliyor",
+    "other": "{count} arka plan isteği daha bekliyor"
+  }
+}

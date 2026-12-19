@@ -1,0 +1,416 @@
+{
+  "appearance.rs": {
+    "jobs": [
+      "fmt-seeddesk-portal-service",
+      "clippy-seeddesk-portal-service",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-portal-service",
+      "vm-desktop-appearance",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "theme-ratchet"
+    ]
+  },
+  "appearance_import.rs": {
+    "jobs": [
+      "fmt-seeddesk-portal-service",
+      "clippy-seeddesk-portal-service",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-portal-service",
+      "vm-desktop-appearance",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "theme-ratchet"
+    ]
+  },
+  "camera.rs": {
+    "jobs": [
+      "fmt-seeddesk-portal-service",
+      "clippy-seeddesk-portal-service",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-portal-service",
+      "tests-root-headless-session",
+      "vm-desktop-camera"
+    ]
+  },
+  "camera_observer.rs": {
+    "jobs": [
+      "fmt-seeddesk-portal-service",
+      "clippy-seeddesk-portal-service",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-portal-service",
+      "vm-desktop-camera"
+    ]
+  },
+  "camera_pipewire.rs": {
+    "jobs": [
+      "fmt-seeddesk-portal-service",
+      "clippy-seeddesk-portal-service",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-portal-service",
+      "vm-desktop-camera"
+    ]
+  },
+  "dbus_endpoint.rs": {
+    "jobs": [
+      "fmt-seeddesk-portal-service",
+      "clippy-seeddesk-portal-service",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-portal-service",
+      "vm-desktop-appearance",
+      "vm-desktop-services",
+      "vm-desktop-application-shortcuts",
+      "vm-desktop-camera",
+      "vm-desktop-printing",
+      "vm-full-capture",
+      "vm-full-media-reload",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "theme-ratchet"
+    ]
+  },
+  "file_manager.rs": {
+    "jobs": [
+      "fmt-seeddesk-portal-service",
+      "clippy-seeddesk-portal-service",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-portal-service",
+      "py-gate-records",
+      "tests-root-headless-session"
+    ]
+  },
+  "file_manager_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-portal-service",
+      "clippy-seeddesk-portal-service",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "tests-desktop-lib-seeddesk-portal-service",
+      "py-gate-records"
+    ],
+    "flake": true
+  },
+  "idle_inhibit.rs": {
+    "jobs": [
+      "fmt-seeddesk-portal-service",
+      "clippy-seeddesk-portal-service",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-portal-service",
+      "tests-root-headless-session",
+      "py-gate-records",
+      "theme-ratchet"
+    ]
+  },
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-portal-service",
+      "clippy-seeddesk-portal-service",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-portal-service"
+    ]
+  },
+  "portal.rs": {
+    "jobs": [
+      "fmt-seeddesk-portal-service",
+      "clippy-seeddesk-portal-service",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-portal-service",
+      "vm-desktop-services",
+      "vm-full-capture",
+      "vm-full-media-reload",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "theme-ratchet"
+    ]
+  },
+  "portal_dbus.rs": {
+    "jobs": [
+      "fmt-seeddesk-portal-service",
+      "clippy-seeddesk-portal-service",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-portal-service",
+      "vm-desktop-services",
+      "vm-full-capture",
+      "vm-full-media-reload",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "theme-ratchet"
+    ]
+  },
+  "portal_documents.rs": {
+    "jobs": [
+      "fmt-seeddesk-portal-service",
+      "clippy-seeddesk-portal-service",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-portal-service",
+      "vm-desktop-services",
+      "py-desktop-scenarios",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "theme-ratchet"
+    ]
+  },
+  "portal_eis.rs": {
+    "jobs": [
+      "fmt-seeddesk-portal-service",
+      "clippy-seeddesk-portal-service",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-portal-service",
+      "tests-root-headless-session"
+    ]
+  },
+  "portal_media.rs": {
+    "jobs": [
+      "fmt-seeddesk-portal-service",
+      "clippy-seeddesk-portal-service",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-portal-service",
+      "vm-desktop-services",
+      "vm-full-capture",
+      "vm-full-media-reload",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "theme-ratchet"
+    ]
+  },
+  "portal_network.rs": {
+    "jobs": [
+      "fmt-seeddesk-portal-service",
+      "clippy-seeddesk-portal-service",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-portal-service"
+    ]
+  },
+  "portal_print.rs": {
+    "jobs": [
+      "fmt-seeddesk-portal-service",
+      "clippy-seeddesk-portal-service",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-portal-service",
+      "vm-desktop-printing",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "theme-ratchet"
+    ]
+  },
+  "portal_print_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-portal-service",
+      "clippy-seeddesk-portal-service",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "tests-desktop-lib-seeddesk-portal-service",
+      "py-gate-records"
+    ],
+    "flake": true
+  },
+  "portal_realtime.rs": {
+    "jobs": [
+      "fmt-seeddesk-portal-service",
+      "clippy-seeddesk-portal-service",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-portal-service"
+    ]
+  },
+  "portal_remote.rs": {
+    "jobs": [
+      "fmt-seeddesk-portal-service",
+      "clippy-seeddesk-portal-service",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-portal-service",
+      "tests-root-headless-session"
+    ]
+  },
+  "portal_thread_authority.rs": {
+    "jobs": [
+      "fmt-seeddesk-portal-service",
+      "clippy-seeddesk-portal-service",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-portal-service"
+    ]
+  },
+  "portal_trash.rs": {
+    "jobs": [
+      "fmt-seeddesk-portal-service",
+      "clippy-seeddesk-portal-service",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-portal-service"
+    ]
+  },
+  "portal_wallpaper.rs": {
+    "jobs": [
+      "fmt-seeddesk-portal-service",
+      "clippy-seeddesk-portal-service",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-portal-service"
+    ]
+  },
+  "service_identity.rs": {
+    "jobs": [
+      "fmt-seeddesk-portal-service",
+      "clippy-seeddesk-portal-service",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-portal-service"
+    ]
+  },
+  "session_manager.rs": {
+    "jobs": [
+      "fmt-seeddesk-portal-service",
+      "clippy-seeddesk-portal-service",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-portal-service",
+      "vm-desktop-services",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "theme-ratchet"
+    ]
+  },
+  "test_dbus.rs": {
+    "jobs": [
+      "fmt-seeddesk-portal-service",
+      "clippy-seeddesk-portal-service",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "tests-desktop-lib-seeddesk-portal-service"
+    ],
+    "flake": true
+  }
+}

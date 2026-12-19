@@ -1,0 +1,13 @@
+# The exact Rust release every SeedDesk build, lint and test uses.
+#
+# scripts/cargo.sh names this release in every rustup call, so neither the
+# account's `stable` nor any other selector decides which compiler builds a
+# commit, and a newer release reaches SeedDesk only as a commit that changes
+# the line below. The Mutator's Rust upgrade chat makes that commit: it
+# installs the new release beside this one, changes the line, and gates it.
+# scripts/rust_toolchain.py reads and writes this file; keep the channel on
+# one line of its own, exactly in this form.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["clippy", "rustfmt", "llvm-tools"]

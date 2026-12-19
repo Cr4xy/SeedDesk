@@ -1,0 +1,26 @@
+{
+  "cases": [
+    {
+      "id": "ocr.line",
+      "package": "app:text-from-picture",
+      "test": "tests::read_a_rendered_line",
+      "test_source": "src/tests.rs",
+      "component": "app:text-from-picture",
+      "units": "complete OCR conversions",
+      "description": "Read a rendered 22-pixel line with the embedded models; includes model loading, excludes PNG decoding; scale repeats conversions",
+      "sources": ["src/engine.rs", "src/picture.rs", "Cargo.toml"],
+      "tags": ["ocr", "rten", "text", "picture", "overflow"]
+    },
+    {
+      "id": "ocr.desktop",
+      "package": "app:text-from-picture",
+      "test": "tests::read_a_desktop_picture",
+      "test_source": "src/tests.rs",
+      "component": "app:text-from-picture",
+      "units": "complete OCR conversions",
+      "description": "Read 15-pixel writing on a 1920 by 1080 desktop with the embedded models; includes model loading, excludes PNG decoding; scale repeats conversions",
+      "sources": ["src/engine.rs", "src/picture.rs", "Cargo.toml"],
+      "tags": ["ocr", "rten", "text", "picture", "overflow", "desktop"]
+    }
+  ]
+}

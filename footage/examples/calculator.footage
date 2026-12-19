@@ -1,0 +1,15 @@
+# Calculator opened from the Start menu and asked a question.
+# Record with: make focused CMD='make footage SCRIPT=footage/examples/calculator.footage OUT=.artifacts/footage/calculator' EXPORT=.artifacts/footage/calculator
+display 1920x1080@60
+app calculator
+mark start
+wait 600ms
+open "Calculator"
+wait for control text-field "the line being typed, still empty" in calculator
+wait 500ms
+mark opened
+type "12*(3+4)" cadence 140ms
+key enter
+wait 1.2s
+mark answer
+wait 1s

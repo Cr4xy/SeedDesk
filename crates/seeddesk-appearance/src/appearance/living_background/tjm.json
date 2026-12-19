@@ -1,0 +1,257 @@
+{
+  "desk_light.glsl": {
+    "jobs": [
+      "clippy-seeddesk-appearance",
+      "tests-root-lib-seeddesk-appearance",
+      "tests-root-nd-lib-seeddesk-appearance",
+      "@app-test-builds-using-seeddesk-appearance",
+      "@app-payloads-using-seeddesk-appearance",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-root-headless-session",
+      "py-style-gallery",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "desk_light.rs": {
+    "jobs": [
+      "fmt-seeddesk-appearance",
+      "clippy-seeddesk-appearance",
+      "tests-root-lib-seeddesk-appearance",
+      "tests-root-nd-lib-seeddesk-appearance",
+      "@app-test-builds-using-seeddesk-appearance",
+      "@app-payloads-using-seeddesk-appearance",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "build-runtime-renderer",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-root-headless-session",
+      "build-theme-check",
+      "@asset-theme-checks",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "kintsugi.glsl": {
+    "jobs": [
+      "clippy-seeddesk-appearance",
+      "tests-root-lib-seeddesk-appearance",
+      "tests-root-nd-lib-seeddesk-appearance",
+      "@app-test-builds-using-seeddesk-appearance",
+      "@app-payloads-using-seeddesk-appearance",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-root-headless-session",
+      "py-style-gallery",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ]
+  },
+  "kintsugi.rs": {
+    "jobs": [
+      "fmt-seeddesk-appearance",
+      "clippy-seeddesk-appearance",
+      "tests-root-lib-seeddesk-appearance",
+      "tests-root-nd-lib-seeddesk-appearance",
+      "@app-test-builds-using-seeddesk-appearance",
+      "@app-payloads-using-seeddesk-appearance",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "build-runtime-renderer",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-root-headless-session",
+      "build-theme-check",
+      "@asset-theme-checks",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ]
+  },
+  "lagoon.glsl": {
+    "jobs": [
+      "clippy-seeddesk-appearance",
+      "tests-root-lib-seeddesk-appearance",
+      "tests-root-nd-lib-seeddesk-appearance",
+      "@app-test-builds-using-seeddesk-appearance",
+      "@app-payloads-using-seeddesk-appearance",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-root-headless-session",
+      "py-style-gallery",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ]
+  },
+  "lagoon.rs": {
+    "jobs": [
+      "fmt-seeddesk-appearance",
+      "clippy-seeddesk-appearance",
+      "tests-root-lib-seeddesk-appearance",
+      "tests-root-nd-lib-seeddesk-appearance",
+      "@app-test-builds-using-seeddesk-appearance",
+      "@app-payloads-using-seeddesk-appearance",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "build-runtime-renderer",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-root-headless-session",
+      "build-theme-check",
+      "@asset-theme-checks",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ]
+  },
+  "lava.glsl": {
+    "jobs": [
+      "clippy-seeddesk-appearance",
+      "tests-root-lib-seeddesk-appearance",
+      "tests-root-nd-lib-seeddesk-appearance",
+      "@app-test-builds-using-seeddesk-appearance",
+      "@app-payloads-using-seeddesk-appearance",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-root-headless-session",
+      "py-style-gallery",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "lava.rs": {
+    "jobs": [
+      "fmt-seeddesk-appearance",
+      "clippy-seeddesk-appearance",
+      "tests-root-lib-seeddesk-appearance",
+      "tests-root-nd-lib-seeddesk-appearance",
+      "@app-test-builds-using-seeddesk-appearance",
+      "@app-payloads-using-seeddesk-appearance",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "build-runtime-renderer",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-root-headless-session",
+      "build-theme-check",
+      "@asset-theme-checks",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "starfield.glsl": {
+    "jobs": [
+      "clippy-seeddesk-appearance",
+      "tests-root-lib-seeddesk-appearance",
+      "tests-root-nd-lib-seeddesk-appearance",
+      "@app-test-builds-using-seeddesk-appearance",
+      "@app-payloads-using-seeddesk-appearance",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-root-headless-session",
+      "py-style-gallery",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "starfield.rs": {
+    "jobs": [
+      "fmt-seeddesk-appearance",
+      "clippy-seeddesk-appearance",
+      "tests-root-lib-seeddesk-appearance",
+      "tests-root-nd-lib-seeddesk-appearance",
+      "@app-test-builds-using-seeddesk-appearance",
+      "@app-payloads-using-seeddesk-appearance",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "build-runtime-renderer",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-root-headless-session",
+      "build-theme-check",
+      "@asset-theme-checks",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-appearance",
+      "build-runtime-renderer",
+      "tests-root-lib-seeddesk-appearance",
+      "tests-root-nd-lib-seeddesk-appearance"
+    ],
+    "flake": true
+  },
+  "vitrail.glsl": {
+    "jobs": [
+      "clippy-seeddesk-appearance",
+      "tests-root-lib-seeddesk-appearance",
+      "tests-root-nd-lib-seeddesk-appearance",
+      "@app-test-builds-using-seeddesk-appearance",
+      "@app-payloads-using-seeddesk-appearance",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-root-headless-session",
+      "py-style-gallery",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ]
+  },
+  "vitrail.rs": {
+    "jobs": [
+      "fmt-seeddesk-appearance",
+      "clippy-seeddesk-appearance",
+      "tests-root-lib-seeddesk-appearance",
+      "tests-root-nd-lib-seeddesk-appearance",
+      "@app-test-builds-using-seeddesk-appearance",
+      "@app-payloads-using-seeddesk-appearance",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "build-runtime-renderer",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-root-headless-session",
+      "build-theme-check",
+      "@asset-theme-checks",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ]
+  }
+}

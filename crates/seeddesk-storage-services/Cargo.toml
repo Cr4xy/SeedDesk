@@ -1,0 +1,62 @@
+[package]
+name = "seeddesk-storage-services"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[features]
+default = []
+# Preserve the owned removable-device peer's headless diagnostic receipts.
+fault-injection = []
+
+[dependencies]
+# Existing cancellable SSHFS signal handling and descriptor-relative filesystem events.
+signal-hook = "0.4"
+rustix = { version = "=1.1.6", features = ["fs"] }
+# Preserve existing fresh instance/request/file identities.
+uuid = { version = "1.17", features = ["v4"] }
+# Reuse existing DNS-SD service browsing for network server discovery.
+seeddesk-printing = { path = "../seeddesk-printing" }
+# Shared desktop protocol, session locations and authenticated transport.
+seeddesk-core = { path = "../seeddesk-core" }
+# The one-line rule for names a device chose.
+seeddesk-ui-contract = { path = "../seeddesk-ui-contract" }
+# Preserve existing serialized domain records.
+serde = { version = "1.0", features = ["derive", "rc"] }
+# Preserve bounded JSON messages and reload records.
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
+# Existing structured error propagation and context.
+anyhow = "1.0"
+# Owned cancellable process and socket waits.
+seeddesk-wait = { path = "../seeddesk-wait" }
+# Atomic helper/configuration publication.
+seeddesk-atomic-file = { path = "../seeddesk-atomic-file" }
+# Same-account Unix socket peer credential verification.
+seeddesk-filesystem = { path = "../seeddesk-filesystem" }
+# Existing Unix descriptor, process and filesystem mechanisms.
+libc = "0.2"
+# Owned temporary socket/configuration and staging directories.
+tempfile = "3.20"
+# GVfs retains one owned private SessionBus for its full native lifetime.
+seeddesk-private-bus = { path = "../seeddesk-private-bus" }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+
+[package.metadata.seeddesk]
+# Structural checks follow this role rather than a package-name prefix.
+desktop-role = "domain"
+
+[dev-dependencies]
+# Preserve deterministic clock and owned lock fixtures for standalone package tests.
+seeddesk-core = { path = "../seeddesk-core", features = ["harness-clock", "lock-contention"] }
+# Owned hang guards and descriptor fixtures.
+seeddesk-test-seal = { path = "../seeddesk-test-seal" }

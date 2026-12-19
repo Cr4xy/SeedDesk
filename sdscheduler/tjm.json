@@ -1,0 +1,24 @@
+{
+  "Makefile": {
+    "jobs": [
+      "build-sdscheduler",
+      "tests-sdscheduler",
+      "py-apps-catalog",
+      "py-flake-gate",
+      "py-flake-hunt",
+      "py-gate-lanes",
+      "py-gate-lanes-2",
+      "py-gate-lanes-3",
+      "py-gate-lanes-4",
+      "py-runtime-components",
+      "py-test-job-coverage",
+      "py-test-job-gate",
+      "py-test-jobs",
+      "tests-mutator-frontend",
+      "tests-mutator-gate"
+    ]
+  },
+  "config.example.json": {
+    "jobs": []
+  }
+}

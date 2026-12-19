@@ -1,0 +1,12 @@
+{
+  "apps.json": {
+    "jobs": [
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-footage",
+      "tests-root-footage-clients",
+      "tests-root-footage-mutator",
+      "py-footage"
+    ]
+  }
+}

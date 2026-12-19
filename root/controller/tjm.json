@@ -1,0 +1,203 @@
+{
+  "operation_lock.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "check-production-root-controller",
+      "tests-root-controller",
+      "tests-root-maintenance"
+    ]
+  },
+  "operations.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "check-production-root-controller",
+      "tests-root-controller",
+      "tests-root-maintenance"
+    ]
+  },
+  "crash_report.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "check-production-root-controller",
+      "tests-root-controller",
+      "tests-root-maintenance"
+    ]
+  },
+  "operations_tests.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "check-production-root-controller",
+      "tests-root-controller",
+      "tests-root-maintenance"
+    ],
+    "flake": true
+  },
+  "clock.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "check-production-root-controller",
+      "tests-root-controller",
+      "tests-root-maintenance"
+    ]
+  },
+  "maintenance.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "check-production-root-controller",
+      "tests-root-controller",
+      "tests-root-maintenance"
+    ]
+  },
+  "uninstall.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "check-production-root-controller",
+      "tests-root-controller",
+      "tests-root-maintenance"
+    ]
+  },
+  "uninstall_tests.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "tests-root-maintenance"
+    ],
+    "flake": true
+  },
+  "build.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "check-production-root-controller",
+      "tests-root-controller",
+      "tests-root-maintenance"
+    ]
+  },
+  "session.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "check-production-root-controller",
+      "tests-root-controller",
+      "tests-root-maintenance"
+    ]
+  },
+  "process.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "check-production-root-controller",
+      "tests-root-controller",
+      "tests-root-maintenance"
+    ]
+  },
+  "footprint.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "check-production-root-controller",
+      "tests-root-controller",
+      "tests-root-maintenance"
+    ]
+  },
+  "crash_report_tests.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "check-production-root-controller",
+      "tests-root-controller",
+      "tests-root-maintenance"
+    ],
+    "flake": true
+  },
+  "trust.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "check-production-root-controller",
+      "tests-root-controller",
+      "tests-root-maintenance"
+    ]
+  },
+  "main.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "check-production-root-controller",
+      "tests-root-controller",
+      "tests-root-maintenance"
+    ]
+  },
+  "lib.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "check-production-root-controller",
+      "tests-root-controller",
+      "tests-root-maintenance"
+    ]
+  },
+  "process_tests.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "check-production-root-controller",
+      "tests-root-controller",
+      "tests-root-maintenance"
+    ],
+    "flake": true
+  },
+  "clock_tests.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "check-production-root-controller",
+      "tests-root-controller",
+      "tests-root-maintenance"
+    ],
+    "flake": true
+  },
+  "uninstall_fixture.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "tests-root-maintenance"
+    ],
+    "flake": true
+  },
+  "uninstall_suite_tests.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "tests-root-maintenance"
+    ],
+    "flake": true
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "title": "Notifications",
+  "dnd-heading": "Do Not Disturb",
+  "dnd-is-off": "Do Not Disturb: Off",
+  "dnd-is-on": "Do Not Disturb: On",
+  "dnd-detail": "While Do Not Disturb is on, app notifications do not pop up, however urgent. Each app's choice below still decides what is kept in history.",
+  "modes": "Choose how each app's notifications reach you. Alert shows a popup and keeps the notification in history. History only keeps it in history without a popup. Off keeps no new notifications from that app. Urgent notifications follow the same choice, and every choice applies as soon as you make it.",
+  "alert": "Alert",
+  "history-only": "History only",
+  "off": "Off",
+  "app-missing": "SeedDesk cannot find this app's details right now. Its choice is kept and still applies.",
+  "loading": "Reading the desktop's notification choices…",
+  "unreadable": "The desktop's notification choices cannot be shown right now.",
+  "empty": "No apps are listed yet.",
+  "saving": "Saving your choices…",
+  "page-range": "Apps {first} to {last}",
+  "previous": "Previous apps",
+  "next": "Next apps",
+  "system-notices": "Notices from SeedDesk itself and from your devices follow their own rules and are not listed here.",
+  "unclassified": {
+    "one": "SeedDesk could not verify which app sent one notification in your history. That program cannot be given a choice of its own here.",
+    "other": "SeedDesk could not verify which apps sent {count} notifications in your history. Those programs cannot be given choices of their own here."
+  },
+  "retry-saving": "Retry saving",
+  "refresh": "Refresh",
+  "unsaved": "Your latest choices apply in this session, but the desktop could not save them. They are forgotten when SeedDesk restarts. Choose Retry saving to keep them.",
+  "unavailable": "The desktop's notification choices cannot be reached. Refresh to try again.",
+  "unconfirmed": "The desktop did not answer in time, so it is not known whether your last change was made. Refresh to see what applies now.",
+  "invalid-reply": "The desktop's answer could not be read. Refresh to try again.",
+  "invalid-selection": "That choice no longer matches what the desktop shows. Refresh, then choose again.",
+  "desktop-problem": "The desktop reported a problem with notification choices:"
+}

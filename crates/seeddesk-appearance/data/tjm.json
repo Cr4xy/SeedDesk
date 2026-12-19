@@ -1,0 +1,31 @@
+{
+  "soft-click.wav": {
+    "jobs": [
+      "fmt-seeddesk-appearance",
+      "clippy-seeddesk-appearance",
+      "tests-root-lib-seeddesk-appearance",
+      "tests-root-nd-lib-seeddesk-appearance",
+      "@app-test-builds-using-seeddesk-appearance",
+      "@app-payloads-using-seeddesk-appearance",
+      "@app-checks-exercising-seeddesk-appearance",
+      "@app-tests-of-seeddesk-app-commons",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "clippy-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-runtime-mutator",
+      "tests-mutator-ui",
+      "tests-root-headless-session",
+      "vm-desktop-appearance",
+      "py-apps-catalog",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-network",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  }
+}

@@ -1,0 +1,192 @@
+{
+  "cpu.rs": {
+    "jobs": [
+      "fmt-app-hardware-inspector",
+      "build-rust-app-hardware-inspector",
+      "clippy-app-hardware-inspector",
+      "tests-app-hardware-inspector",
+      "build-app-hardware-inspector",
+      "check-app-hardware-inspector"
+    ]
+  },
+  "displays.rs": {
+    "jobs": [
+      "fmt-app-hardware-inspector",
+      "build-rust-app-hardware-inspector",
+      "clippy-app-hardware-inspector",
+      "tests-app-hardware-inspector",
+      "build-app-hardware-inspector",
+      "check-app-hardware-inspector"
+    ]
+  },
+  "edid.rs": {
+    "jobs": [
+      "fmt-app-hardware-inspector",
+      "build-rust-app-hardware-inspector",
+      "clippy-app-hardware-inspector",
+      "tests-app-hardware-inspector",
+      "build-app-hardware-inspector",
+      "check-app-hardware-inspector"
+    ]
+  },
+  "graphics.rs": {
+    "jobs": [
+      "fmt-app-hardware-inspector",
+      "build-rust-app-hardware-inspector",
+      "clippy-app-hardware-inspector",
+      "tests-app-hardware-inspector",
+      "build-app-hardware-inspector",
+      "check-app-hardware-inspector"
+    ]
+  },
+  "input.rs": {
+    "jobs": [
+      "fmt-app-hardware-inspector",
+      "build-rust-app-hardware-inspector",
+      "clippy-app-hardware-inspector",
+      "tests-app-hardware-inspector",
+      "build-app-hardware-inspector",
+      "check-app-hardware-inspector"
+    ]
+  },
+  "kernel.rs": {
+    "jobs": [
+      "fmt-app-hardware-inspector",
+      "build-rust-app-hardware-inspector",
+      "clippy-app-hardware-inspector",
+      "tests-app-hardware-inspector",
+      "build-app-hardware-inspector",
+      "check-app-hardware-inspector"
+    ]
+  },
+  "memory.rs": {
+    "jobs": [
+      "fmt-app-hardware-inspector",
+      "build-rust-app-hardware-inspector",
+      "clippy-app-hardware-inspector",
+      "tests-app-hardware-inspector",
+      "build-app-hardware-inspector",
+      "check-app-hardware-inspector"
+    ]
+  },
+  "mod.rs": {
+    "jobs": [
+      "fmt-app-hardware-inspector",
+      "build-rust-app-hardware-inspector",
+      "clippy-app-hardware-inspector",
+      "tests-app-hardware-inspector",
+      "build-app-hardware-inspector",
+      "check-app-hardware-inspector"
+    ]
+  },
+  "network.rs": {
+    "jobs": [
+      "fmt-app-hardware-inspector",
+      "build-rust-app-hardware-inspector",
+      "clippy-app-hardware-inspector",
+      "tests-app-hardware-inspector",
+      "build-app-hardware-inspector",
+      "check-app-hardware-inspector"
+    ]
+  },
+  "overview.rs": {
+    "jobs": [
+      "fmt-app-hardware-inspector",
+      "build-rust-app-hardware-inspector",
+      "clippy-app-hardware-inspector",
+      "tests-app-hardware-inspector",
+      "build-app-hardware-inspector",
+      "check-app-hardware-inspector"
+    ]
+  },
+  "pci.rs": {
+    "jobs": [
+      "fmt-app-hardware-inspector",
+      "build-rust-app-hardware-inspector",
+      "clippy-app-hardware-inspector",
+      "tests-app-hardware-inspector",
+      "build-app-hardware-inspector",
+      "check-app-hardware-inspector"
+    ]
+  },
+  "power.rs": {
+    "jobs": [
+      "fmt-app-hardware-inspector",
+      "build-rust-app-hardware-inspector",
+      "clippy-app-hardware-inspector",
+      "tests-app-hardware-inspector",
+      "build-app-hardware-inspector",
+      "check-app-hardware-inspector"
+    ]
+  },
+  "readiness.rs": {
+    "jobs": [
+      "fmt-app-hardware-inspector",
+      "build-rust-app-hardware-inspector",
+      "clippy-app-hardware-inspector",
+      "tests-app-hardware-inspector",
+      "build-app-hardware-inspector",
+      "check-app-hardware-inspector"
+    ]
+  },
+  "sensors.rs": {
+    "jobs": [
+      "fmt-app-hardware-inspector",
+      "build-rust-app-hardware-inspector",
+      "clippy-app-hardware-inspector",
+      "tests-app-hardware-inspector",
+      "build-app-hardware-inspector",
+      "check-app-hardware-inspector"
+    ]
+  },
+  "sound.rs": {
+    "jobs": [
+      "fmt-app-hardware-inspector",
+      "build-rust-app-hardware-inspector",
+      "clippy-app-hardware-inspector",
+      "tests-app-hardware-inspector",
+      "build-app-hardware-inspector",
+      "check-app-hardware-inspector"
+    ]
+  },
+  "storage.rs": {
+    "jobs": [
+      "fmt-app-hardware-inspector",
+      "build-rust-app-hardware-inspector",
+      "clippy-app-hardware-inspector",
+      "tests-app-hardware-inspector",
+      "build-app-hardware-inspector",
+      "check-app-hardware-inspector"
+    ]
+  },
+  "system.rs": {
+    "jobs": [
+      "fmt-app-hardware-inspector",
+      "build-rust-app-hardware-inspector",
+      "clippy-app-hardware-inspector",
+      "tests-app-hardware-inspector",
+      "build-app-hardware-inspector",
+      "check-app-hardware-inspector"
+    ]
+  },
+  "usb.rs": {
+    "jobs": [
+      "fmt-app-hardware-inspector",
+      "build-rust-app-hardware-inspector",
+      "clippy-app-hardware-inspector",
+      "tests-app-hardware-inspector",
+      "build-app-hardware-inspector",
+      "check-app-hardware-inspector"
+    ]
+  },
+  "util.rs": {
+    "jobs": [
+      "fmt-app-hardware-inspector",
+      "build-rust-app-hardware-inspector",
+      "clippy-app-hardware-inspector",
+      "tests-app-hardware-inspector",
+      "build-app-hardware-inspector",
+      "check-app-hardware-inspector"
+    ]
+  }
+}

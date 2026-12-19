@@ -1,0 +1,20 @@
+{
+  "choose_application": "Escolha um aplicativo de e-mail",
+  "opening": "Abrindo rascunho de e-mail…",
+  "no_capable_handler": "Nenhum aplicativo de e-mail instalado consegue abrir este rascunho.",
+  "no_capable_attachment_handler": "Nenhum aplicativo de e-mail instalado consegue abrir este rascunho com todos os anexos.",
+  "invalid_request": "Este rascunho de e-mail contém um campo que não pode ser usado.",
+  "transport_limit": "Este aplicativo de e-mail não consegue receber o rascunho inteiro. Escolha outro aplicativo de e-mail.",
+  "unavailable": "Não é possível preparar o rascunho de e-mail agora. Tente novamente em instantes.",
+  "attachment_unreadable": "Não foi possível ler um anexo do e-mail.",
+  "attachment_changed": "Um anexo do e-mail foi alterado enquanto era preparado.",
+  "attachments_unavailable": "Não foi possível preparar os anexos do e-mail aqui.",
+  "storage_full": "Não há espaço de armazenamento suficiente para preparar os anexos do e-mail.",
+  "cancelled": "A abertura do rascunho de e-mail foi cancelada.",
+  "handoff_failed": "Não foi possível entregar o rascunho ao aplicativo de e-mail.",
+  "handoff_unconfirmed": "O aplicativo de e-mail pode ter aberto o rascunho, mas não confirmou. Verifique antes de tentar novamente.",
+  "handoff_requested": "O aplicativo de e-mail foi solicitado a abrir um rascunho.",
+  "default_not_saved": "O rascunho de e-mail foi entregue, mas não foi possível salvar o aplicativo padrão.",
+  "not_opened": "Rascunho de e-mail não aberto",
+  "draft_too_long": "Este rascunho de e-mail é longo demais para ser entregue ao seu aplicativo de e-mail."
+}

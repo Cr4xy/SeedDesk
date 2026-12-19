@@ -1,0 +1,42 @@
+{
+  "60-seeddesk-host-install.conf": {
+    "jobs": [
+      "py-gate-lanes",
+      "vm-vkms-rendering",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  },
+  "host-kernel-settings.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "vm-vkms-rendering",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  },
+  "60-seeddesk-host-install.rules": {
+    "jobs": [
+      "py-gate-lanes",
+      "vm-vkms-rendering",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  },
+  "sysctl-60-seeddesk-host-install.conf": {
+    "jobs": [
+      "py-gate-lanes",
+      "vm-vkms-rendering",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  },
+  "seeddesk-host-kernel-settings.service": {
+    "jobs": [
+      "py-gate-lanes",
+      "vm-vkms-rendering",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  }
+}

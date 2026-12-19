@@ -1,0 +1,12 @@
+{
+  "null_object.rs": {
+    "jobs": [
+      "py-apps-catalog"
+    ]
+  },
+  "rs_sys_impls.rs": {
+    "jobs": [
+      "py-apps-catalog"
+    ]
+  }
+}

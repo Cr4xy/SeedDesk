@@ -1,0 +1,18 @@
+[Unit]
+Description=SeedDesk protected host runtime directories
+DefaultDependencies=no
+Requires=local-fs.target
+After=local-fs.target systemd-tmpfiles-setup.service
+Conflicts=shutdown.target
+Before=shutdown.target
+Before=seeddesk-login-preparer.socket seeddesk-login@.service
+[Service]
+Type=oneshot
+User=root
+Group=root
+RemainAfterExit=yes
+# systemd starts SeedDesk's services through the system's own env, so
+# SELinux gives them the service domain it gives every program in
+# /usr/bin (unconfined_service_t on Fedora) rather than leaving them in
+# systemd's own; env then runs the installed component in place.
+ExecStart=/usr/bin/env /usr/lib/seeddesk/spawner/seeddesk-spawner --prepare-host-runtime

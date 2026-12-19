@@ -1,0 +1,32 @@
+{
+  "Don't allow this time": "Dieses Mal nicht erlauben",
+  "Always block": "Immer blockieren",
+  "Allow this time and enable login startup": "Dieses Mal erlauben und Start bei Anmeldung aktivieren",
+  "Always allow and enable login startup": "Immer erlauben und Start bei Anmeldung aktivieren",
+  "Allow this time": "Dieses Mal erlauben",
+  "Always allow": "Immer erlauben",
+  "Keep as it is": "Unverändert lassen",
+  "Start a separate instance at next login": "Bei der nächsten Anmeldung eine separate Instanz starten",
+  "Confirm change": "Änderung bestätigen",
+  "This app wants to keep working in the background.": "Diese App möchte im Hintergrund weiterarbeiten.",
+  "Reason given by the app:": "Von der App angegebener Grund:",
+  "Allowing also enables this app to start at login.": "Mit der Erlaubnis wird auch der Start dieser App bei der Anmeldung aktiviert.",
+  "Login startup is unavailable for this request and will not be enabled. Background access can be allowed independently.": "Für diese Anfrage ist kein Start bei Anmeldung verfügbar und er wird nicht aktiviert. Die Hintergrundberechtigung kann unabhängig davon erteilt werden.",
+  "This change will disable this app's existing login startup.": "Diese Änderung deaktiviert den bestehenden Start dieser App bei der Anmeldung.",
+  "No change requested.": "Keine Änderung angefordert.",
+  "Block background access and disable this app's login startup?": "Hintergrundzugriff blockieren und den Start dieser App bei Anmeldung deaktivieren?",
+  "Forget the remembered background choice and remove this app's login startup?": "Die gespeicherte Hintergrundwahl vergessen und den Start dieser App bei Anmeldung entfernen?",
+  "Remove this app's login startup?": "Den Start dieser App bei Anmeldung entfernen?",
+  "Disable this app's login startup?": "Den Start dieser App bei Anmeldung deaktivieren?",
+  "Start a separate instance at next login. This may start another copy even when a running instance cannot be detected.": "Bei der nächsten Anmeldung eine separate Instanz starten. Dabei kann eine weitere Kopie starten, auch wenn eine laufende Instanz nicht erkannt werden kann.",
+  "Scroll up": "Nach oben scrollen",
+  "Scroll down": "Nach unten scrollen",
+  "Allow background activity?": "Hintergrundaktivität erlauben?",
+  "Change background access?": "Hintergrundzugriff ändern?",
+  "Background request": "Hintergrundanfrage",
+  "Background permission is cooperative. Revoking it does not stop or freeze an unrestricted app.": "Die Hintergrundberechtigung setzt die Mitwirkung der App voraus. Ein Widerruf beendet oder pausiert eine uneingeschränkte App nicht.",
+  "waiting": {
+    "one": "{count} weitere Hintergrundanfrage wartet",
+    "other": "{count} weitere Hintergrundanfragen warten"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "notepad-close-experiment.json": {
+    "jobs": [
+      "tests-mutator-backend-others",
+      "py-apps-catalog",
+      "py-scenario-runtime"
+    ]
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "bundle.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "clippy-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-runtime-mutator",
+      "tests-mutator-gate",
+      "tests-mutator-backend-others",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ]
+  },
+  "tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "tests-mutator-gate",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ],
+    "flake": true
+  }
+}

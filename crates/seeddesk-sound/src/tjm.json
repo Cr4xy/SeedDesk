@@ -1,0 +1,33 @@
+{
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-sound",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-sound",
+      "tests-root-lib-seeddesk-sound",
+      "tests-root-nd-lib-seeddesk-sound",
+      "build-runtime-root",
+      "tests-root-actual-clients",
+      "@app-test-builds-using-seeddesk-app-commons",
+      "@app-payloads-using-seeddesk-app-commons",
+      "@app-checks-exercising-seeddesk-app-commons",
+      "tests-root-bin-recorder",
+      "tests-root-headless-session",
+      "build-runtime-desktop",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "clippy-seeddesk-shell-status",
+      "tests-desktop-lib-seeddesk-shell-status",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "@app-test-builds-using-seeddesk-app-toolkit",
+      "@app-test-builds-using-seeddesk-app-network",
+      "@app-payloads-using-seeddesk-app-toolkit",
+      "@app-payloads-using-seeddesk-app-network",
+      "@app-checks-exercising-seeddesk-app-toolkit",
+      "@app-checks-exercising-seeddesk-app-network",
+      "build-calculator-footage"
+    ]
+  }
+}

@@ -1,0 +1,533 @@
+{
+  "approvals.rs": {
+    "jobs": [
+      "fmt-seeddesk-asset-repositories",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "@app-test-builds-using-seeddesk-asset-repositories",
+      "clippy-seeddesk-asset-repositories",
+      "clippy-seeddesk-mutator",
+      "tests-root-lib-seeddesk-asset-repositories",
+      "tests-root-nd-lib-seeddesk-asset-repositories",
+      "tests-mutator-others",
+      "@app-payloads-using-seeddesk-asset-repositories",
+      "@app-checks-exercising-seeddesk-asset-repositories",
+      "py-gate-records"
+    ]
+  },
+  "assets.rs": {
+    "jobs": [
+      "fmt-seeddesk-asset-repositories",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "@app-test-builds-using-seeddesk-asset-repositories",
+      "clippy-seeddesk-asset-repositories",
+      "clippy-seeddesk-mutator",
+      "tests-root-lib-seeddesk-asset-repositories",
+      "tests-root-nd-lib-seeddesk-asset-repositories",
+      "tests-mutator-others",
+      "@app-payloads-using-seeddesk-asset-repositories",
+      "@app-checks-exercising-seeddesk-asset-repositories",
+      "py-gate-records"
+    ]
+  },
+  "assets_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-asset-repositories",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-asset-repositories",
+      "tests-root-lib-seeddesk-asset-repositories",
+      "tests-root-nd-lib-seeddesk-asset-repositories"
+    ],
+    "flake": true
+  },
+  "capabilities.rs": {
+    "jobs": [
+      "fmt-seeddesk-asset-repositories",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "@app-test-builds-using-seeddesk-asset-repositories",
+      "clippy-seeddesk-asset-repositories",
+      "clippy-seeddesk-mutator",
+      "tests-root-lib-seeddesk-asset-repositories",
+      "tests-root-nd-lib-seeddesk-asset-repositories",
+      "tests-mutator-others",
+      "@app-payloads-using-seeddesk-asset-repositories",
+      "@app-checks-exercising-seeddesk-asset-repositories",
+      "py-gate-records"
+    ]
+  },
+  "channel_peers.rs": {
+    "jobs": [
+      "fmt-seeddesk-asset-repositories",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "@app-test-builds-using-seeddesk-asset-repositories",
+      "clippy-seeddesk-asset-repositories",
+      "clippy-seeddesk-mutator",
+      "tests-root-lib-seeddesk-asset-repositories",
+      "tests-root-nd-lib-seeddesk-asset-repositories",
+      "tests-mutator-others",
+      "@app-payloads-using-seeddesk-asset-repositories",
+      "@app-checks-exercising-seeddesk-asset-repositories",
+      "py-gate-records"
+    ]
+  },
+  "chat_worktrees.rs": {
+    "jobs": [
+      "fmt-seeddesk-asset-repositories",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "@app-test-builds-using-seeddesk-asset-repositories",
+      "clippy-seeddesk-asset-repositories",
+      "clippy-seeddesk-mutator",
+      "tests-root-lib-seeddesk-asset-repositories",
+      "tests-root-nd-lib-seeddesk-asset-repositories",
+      "tests-mutator-others",
+      "tests-mutator-workspace",
+      "tests-merge-manager-others",
+      "@app-payloads-using-seeddesk-asset-repositories",
+      "@app-checks-exercising-seeddesk-asset-repositories",
+      "py-gate-records"
+    ]
+  },
+  "configuration.rs": {
+    "jobs": [
+      "fmt-seeddesk-asset-repositories",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "@app-test-builds-using-seeddesk-asset-repositories",
+      "clippy-seeddesk-asset-repositories",
+      "clippy-seeddesk-mutator",
+      "tests-root-lib-seeddesk-asset-repositories",
+      "tests-root-nd-lib-seeddesk-asset-repositories",
+      "tests-mutator-others",
+      "@app-payloads-using-seeddesk-asset-repositories",
+      "@app-checks-exercising-seeddesk-asset-repositories",
+      "py-gate-records"
+    ]
+  },
+  "credentials.rs": {
+    "jobs": [
+      "fmt-seeddesk-asset-repositories",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "@app-test-builds-using-seeddesk-asset-repositories",
+      "clippy-seeddesk-asset-repositories",
+      "clippy-seeddesk-mutator",
+      "tests-root-lib-seeddesk-asset-repositories",
+      "tests-root-nd-lib-seeddesk-asset-repositories",
+      "tests-mutator-others",
+      "@app-payloads-using-seeddesk-asset-repositories",
+      "@app-checks-exercising-seeddesk-asset-repositories",
+      "py-gate-records"
+    ]
+  },
+  "credentials_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-asset-repositories",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-asset-repositories",
+      "tests-root-lib-seeddesk-asset-repositories",
+      "tests-root-nd-lib-seeddesk-asset-repositories"
+    ],
+    "flake": true
+  },
+  "fake_layer.rs": {
+    "jobs": [
+      "fmt-seeddesk-asset-repositories",
+      "build-rust-root-all-features",
+      "clippy-seeddesk-asset-repositories",
+      "clippy-seeddesk-mutator",
+      "tests-root-lib-seeddesk-asset-repositories",
+      "tests-root-nd-lib-seeddesk-asset-repositories",
+      "tests-mutator-others",
+      "@app-test-builds-using-seeddesk-asset-repositories",
+      "@app-checks-exercising-seeddesk-asset-repositories"
+    ],
+    "flake": true
+  },
+  "holds.rs": {
+    "jobs": [
+      "fmt-seeddesk-asset-repositories",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "@app-test-builds-using-seeddesk-asset-repositories",
+      "clippy-seeddesk-asset-repositories",
+      "clippy-seeddesk-mutator",
+      "tests-root-lib-seeddesk-asset-repositories",
+      "tests-root-nd-lib-seeddesk-asset-repositories",
+      "tests-mutator-others",
+      "@app-payloads-using-seeddesk-asset-repositories",
+      "@app-checks-exercising-seeddesk-asset-repositories",
+      "py-gate-records"
+    ]
+  },
+  "host_input.rs": {
+    "jobs": [
+      "fmt-seeddesk-asset-repositories",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "@app-test-builds-using-seeddesk-asset-repositories",
+      "clippy-seeddesk-asset-repositories",
+      "clippy-seeddesk-mutator",
+      "tests-root-lib-seeddesk-asset-repositories",
+      "tests-root-nd-lib-seeddesk-asset-repositories",
+      "tests-mutator-others",
+      "@app-payloads-using-seeddesk-asset-repositories",
+      "@app-checks-exercising-seeddesk-asset-repositories",
+      "py-gate-records"
+    ]
+  },
+  "host_input_fixture.json": {
+    "jobs": [
+      "tests-root-lib-seeddesk-asset-repositories",
+      "tests-root-nd-lib-seeddesk-asset-repositories",
+      "py-apps-catalog"
+    ]
+  },
+  "installation.rs": {
+    "jobs": [
+      "fmt-seeddesk-asset-repositories",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "@app-test-builds-using-seeddesk-asset-repositories",
+      "clippy-seeddesk-asset-repositories",
+      "clippy-seeddesk-mutator",
+      "tests-root-lib-seeddesk-asset-repositories",
+      "tests-root-nd-lib-seeddesk-asset-repositories",
+      "tests-mutator-others",
+      "@app-payloads-using-seeddesk-asset-repositories",
+      "@app-checks-exercising-seeddesk-asset-repositories",
+      "py-gate-records"
+    ]
+  },
+  "invisible_text.rs": {
+    "jobs": [
+      "fmt-seeddesk-asset-repositories",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "@app-test-builds-using-seeddesk-asset-repositories",
+      "clippy-seeddesk-asset-repositories",
+      "clippy-seeddesk-mutator",
+      "tests-root-lib-seeddesk-asset-repositories",
+      "tests-root-nd-lib-seeddesk-asset-repositories",
+      "tests-mutator-others",
+      "@app-payloads-using-seeddesk-asset-repositories",
+      "@app-checks-exercising-seeddesk-asset-repositories",
+      "py-gate-records",
+      "py-apps-catalog"
+    ]
+  },
+  "landing.rs": {
+    "jobs": [
+      "fmt-seeddesk-asset-repositories",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "@app-test-builds-using-seeddesk-asset-repositories",
+      "clippy-seeddesk-asset-repositories",
+      "clippy-seeddesk-mutator",
+      "tests-root-lib-seeddesk-asset-repositories",
+      "tests-root-nd-lib-seeddesk-asset-repositories",
+      "tests-mutator-others",
+      "@app-payloads-using-seeddesk-asset-repositories",
+      "@app-checks-exercising-seeddesk-asset-repositories",
+      "py-gate-records"
+    ]
+  },
+  "local_work.rs": {
+    "jobs": [
+      "fmt-seeddesk-asset-repositories",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "@app-test-builds-using-seeddesk-asset-repositories",
+      "clippy-seeddesk-asset-repositories",
+      "clippy-seeddesk-mutator",
+      "tests-root-lib-seeddesk-asset-repositories",
+      "tests-root-nd-lib-seeddesk-asset-repositories",
+      "tests-mutator-others",
+      "@app-payloads-using-seeddesk-asset-repositories",
+      "@app-checks-exercising-seeddesk-asset-repositories",
+      "py-gate-records"
+    ]
+  },
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-asset-repositories",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "@app-test-builds-using-seeddesk-asset-repositories",
+      "clippy-seeddesk-asset-repositories",
+      "clippy-seeddesk-mutator",
+      "tests-root-lib-seeddesk-asset-repositories",
+      "tests-root-nd-lib-seeddesk-asset-repositories",
+      "tests-mutator-others",
+      "@app-payloads-using-seeddesk-asset-repositories",
+      "@app-checks-exercising-seeddesk-asset-repositories",
+      "py-gate-records"
+    ]
+  },
+  "locations.rs": {
+    "jobs": [
+      "fmt-seeddesk-asset-repositories",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "@app-test-builds-using-seeddesk-asset-repositories",
+      "clippy-seeddesk-asset-repositories",
+      "clippy-seeddesk-mutator",
+      "tests-root-lib-seeddesk-asset-repositories",
+      "tests-root-nd-lib-seeddesk-asset-repositories",
+      "tests-mutator-others",
+      "@app-payloads-using-seeddesk-asset-repositories",
+      "@app-checks-exercising-seeddesk-asset-repositories",
+      "py-gate-records"
+    ]
+  },
+  "lock.rs": {
+    "jobs": [
+      "fmt-seeddesk-asset-repositories",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "@app-test-builds-using-seeddesk-asset-repositories",
+      "clippy-seeddesk-asset-repositories",
+      "clippy-seeddesk-mutator",
+      "tests-root-lib-seeddesk-asset-repositories",
+      "tests-root-nd-lib-seeddesk-asset-repositories",
+      "tests-mutator-others",
+      "@app-payloads-using-seeddesk-asset-repositories",
+      "@app-checks-exercising-seeddesk-asset-repositories",
+      "py-gate-records"
+    ]
+  },
+  "name.rs": {
+    "jobs": [
+      "fmt-seeddesk-asset-repositories",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "@app-test-builds-using-seeddesk-asset-repositories",
+      "clippy-seeddesk-asset-repositories",
+      "clippy-seeddesk-mutator",
+      "tests-root-lib-seeddesk-asset-repositories",
+      "tests-root-nd-lib-seeddesk-asset-repositories",
+      "tests-mutator-others",
+      "@app-payloads-using-seeddesk-asset-repositories",
+      "@app-checks-exercising-seeddesk-asset-repositories",
+      "py-gate-records"
+    ]
+  },
+  "private_files.rs": {
+    "jobs": [
+      "fmt-seeddesk-asset-repositories",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "@app-test-builds-using-seeddesk-asset-repositories",
+      "clippy-seeddesk-asset-repositories",
+      "clippy-seeddesk-mutator",
+      "tests-root-lib-seeddesk-asset-repositories",
+      "tests-root-nd-lib-seeddesk-asset-repositories",
+      "tests-mutator-others",
+      "@app-payloads-using-seeddesk-asset-repositories",
+      "@app-checks-exercising-seeddesk-asset-repositories",
+      "py-gate-records"
+    ]
+  },
+  "remote.rs": {
+    "jobs": [
+      "fmt-seeddesk-asset-repositories",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "@app-test-builds-using-seeddesk-asset-repositories",
+      "clippy-seeddesk-asset-repositories",
+      "clippy-seeddesk-mutator",
+      "tests-root-lib-seeddesk-asset-repositories",
+      "tests-root-nd-lib-seeddesk-asset-repositories",
+      "tests-mutator-others",
+      "@app-payloads-using-seeddesk-asset-repositories",
+      "@app-checks-exercising-seeddesk-asset-repositories",
+      "py-gate-records"
+    ]
+  },
+  "remote_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-asset-repositories",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-asset-repositories",
+      "tests-root-lib-seeddesk-asset-repositories",
+      "tests-root-nd-lib-seeddesk-asset-repositories"
+    ],
+    "flake": true
+  },
+  "snapshot.rs": {
+    "jobs": [
+      "fmt-seeddesk-asset-repositories",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "@app-test-builds-using-seeddesk-asset-repositories",
+      "clippy-seeddesk-asset-repositories",
+      "clippy-seeddesk-mutator",
+      "tests-root-lib-seeddesk-asset-repositories",
+      "tests-root-nd-lib-seeddesk-asset-repositories",
+      "tests-mutator-others",
+      "@app-payloads-using-seeddesk-asset-repositories",
+      "@app-checks-exercising-seeddesk-asset-repositories",
+      "py-gate-records"
+    ]
+  },
+  "status.rs": {
+    "jobs": [
+      "fmt-seeddesk-asset-repositories",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "@app-test-builds-using-seeddesk-asset-repositories",
+      "clippy-seeddesk-asset-repositories",
+      "clippy-seeddesk-mutator",
+      "tests-root-lib-seeddesk-asset-repositories",
+      "tests-root-nd-lib-seeddesk-asset-repositories",
+      "tests-mutator-others",
+      "@app-payloads-using-seeddesk-asset-repositories",
+      "@app-checks-exercising-seeddesk-asset-repositories",
+      "py-gate-records"
+    ]
+  },
+  "theme_installation.rs": {
+    "jobs": [
+      "fmt-seeddesk-asset-repositories",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "@app-test-builds-using-seeddesk-asset-repositories",
+      "clippy-seeddesk-asset-repositories",
+      "clippy-seeddesk-mutator",
+      "tests-root-lib-seeddesk-asset-repositories",
+      "tests-root-nd-lib-seeddesk-asset-repositories",
+      "tests-mutator-others",
+      "@app-payloads-using-seeddesk-asset-repositories",
+      "@app-checks-exercising-seeddesk-asset-repositories",
+      "py-gate-records",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend",
+      "tests-mutator-backend-others"
+    ]
+  },
+  "user_layer.rs": {
+    "jobs": [
+      "fmt-seeddesk-asset-repositories",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "@app-test-builds-using-seeddesk-asset-repositories",
+      "clippy-seeddesk-asset-repositories",
+      "clippy-seeddesk-mutator",
+      "tests-root-lib-seeddesk-asset-repositories",
+      "tests-root-nd-lib-seeddesk-asset-repositories",
+      "tests-mutator-others",
+      "@app-payloads-using-seeddesk-asset-repositories",
+      "@app-checks-exercising-seeddesk-asset-repositories",
+      "py-gate-records"
+    ]
+  },
+  "user_layer_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-asset-repositories",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-asset-repositories",
+      "tests-root-lib-seeddesk-asset-repositories",
+      "tests-root-nd-lib-seeddesk-asset-repositories"
+    ],
+    "flake": true
+  }
+}

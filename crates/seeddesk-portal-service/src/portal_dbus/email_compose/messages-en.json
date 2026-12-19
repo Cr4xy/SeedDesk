@@ -1,0 +1,20 @@
+{
+  "choose_application": "Choose an email application",
+  "opening": "Opening email draft…",
+  "no_capable_handler": "No installed email application can open this draft.",
+  "no_capable_attachment_handler": "No installed email application can open this draft with all its attachments.",
+  "invalid_request": "This email draft contains a field that cannot be used.",
+  "transport_limit": "This email application cannot receive the whole draft. Choose another email application.",
+  "unavailable": "The email draft cannot be prepared right now. Try again shortly.",
+  "attachment_unreadable": "An email attachment could not be read.",
+  "attachment_changed": "An email attachment changed while it was being prepared.",
+  "attachments_unavailable": "The email attachments could not be prepared here.",
+  "storage_full": "There is not enough storage to prepare the email attachments.",
+  "cancelled": "Opening the email draft was cancelled.",
+  "handoff_failed": "The email draft could not be handed to the email application.",
+  "handoff_unconfirmed": "The email application may have opened the draft, but did not confirm it. Check it before trying again.",
+  "handoff_requested": "Asked the email application to open a draft.",
+  "default_not_saved": "The email draft was handed off, but the default application could not be saved.",
+  "not_opened": "Email draft not opened",
+  "draft_too_long": "This email draft is too long to hand to your email application."
+}

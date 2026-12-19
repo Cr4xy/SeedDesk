@@ -1,0 +1,17 @@
+{
+  "timedated_fixture.py": {
+    "jobs": [
+      "tests-app-settings"
+    ],
+    "flake": true
+  },
+  "proxy_https.rs": {
+    "jobs": [
+      "fmt-app-settings",
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings-proxy-https"
+    ],
+    "flake": true
+  }
+}

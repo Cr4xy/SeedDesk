@@ -1,0 +1,439 @@
+{
+  "activity.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-runtime-merge-manager",
+      "tests-merge-manager-others",
+      "py-gate-records"
+    ]
+  },
+  "asset_repositories.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-runtime-merge-manager",
+      "tests-merge-manager-others",
+      "py-gate-records"
+    ]
+  },
+  "candidate.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-runtime-merge-manager",
+      "tests-merge-manager-others",
+      "py-gate-records",
+      "tests-mutator-merge-manager-daemon",
+      "tests-merge-manager-landing"
+    ]
+  },
+  "canonical_generation.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-runtime-merge-manager",
+      "tests-merge-manager-landing",
+      "py-gate-records"
+    ]
+  },
+  "canonical_push.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-runtime-merge-manager",
+      "tests-merge-manager-others",
+      "py-gate-records",
+      "tests-mutator-merge-manager-daemon"
+    ]
+  },
+  "child.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-runtime-merge-manager",
+      "tests-merge-manager-others",
+      "py-gate-records"
+    ]
+  },
+  "classification.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-runtime-merge-manager",
+      "tests-merge-manager-others",
+      "tests-merge-manager-repair",
+      "py-gate-records"
+    ]
+  },
+  "cli.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-runtime-merge-manager",
+      "tests-merge-manager-others",
+      "vm-full-session-chain",
+      "py-gate-records",
+      "tests-mutator-merge-manager-daemon"
+    ]
+  },
+  "conflicts.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-runtime-merge-manager",
+      "tests-merge-manager-conflicts",
+      "py-gate-records"
+    ]
+  },
+  "dependency_approvals.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-runtime-merge-manager",
+      "tests-merge-manager-others",
+      "tests-merge-manager-landing",
+      "tests-mutator-merge-manager-daemon",
+      "py-gate-records",
+      "py-dependency-security"
+    ]
+  },
+  "dependency_judge.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-runtime-merge-manager",
+      "tests-merge-manager-others",
+      "tests-merge-manager-landing",
+      "tests-mutator-merge-manager-daemon",
+      "py-gate-records"
+    ]
+  },
+  "diagnostic_cleanup.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-runtime-merge-manager",
+      "tests-merge-manager-others",
+      "py-gate-records"
+    ]
+  },
+  "git.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-runtime-merge-manager",
+      "tests-merge-manager-others",
+      "py-gate-records"
+    ]
+  },
+  "history.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-runtime-merge-manager",
+      "tests-merge-manager-others",
+      "py-gate-records"
+    ]
+  },
+  "integration.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-runtime-merge-manager",
+      "tests-merge-manager-others",
+      "py-gate-records"
+    ]
+  },
+  "integration_recovery.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-runtime-merge-manager",
+      "tests-merge-manager-integration-recovery",
+      "tests-merge-manager-others",
+      "py-gate-records"
+    ]
+  },
+  "landing.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-runtime-merge-manager",
+      "tests-merge-manager-landing",
+      "py-gate-records"
+    ]
+  },
+  "main.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-runtime-merge-manager",
+      "vm-full-session-chain",
+      "py-gate-records"
+    ]
+  },
+  "model.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-runtime-merge-manager",
+      "tests-merge-manager-others",
+      "py-gate-records",
+      "tests-merge-manager-repair",
+      "tests-mutator-merge-manager-daemon"
+    ]
+  },
+  "ownership.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-runtime-merge-manager",
+      "tests-merge-manager-others",
+      "py-gate-records",
+      "vm-full-session-chain"
+    ]
+  },
+  "proposals.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-runtime-merge-manager",
+      "tests-merge-manager-others",
+      "py-gate-records",
+      "tests-mutator-merge-manager-daemon"
+    ]
+  },
+  "publication.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-runtime-merge-manager",
+      "tests-merge-manager-others",
+      "py-gate-records"
+    ]
+  },
+  "qualification.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-runtime-merge-manager",
+      "tests-merge-manager-others",
+      "py-gate-records"
+    ]
+  },
+  "reconcile.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-runtime-merge-manager",
+      "tests-merge-manager-others",
+      "py-gate-records"
+    ]
+  },
+  "repair.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-runtime-merge-manager",
+      "tests-merge-manager-repair",
+      "py-gate-records"
+    ]
+  },
+  "repair_accounts.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-runtime-merge-manager",
+      "tests-merge-manager-repair",
+      "py-gate-records"
+    ]
+  },
+  "repair_decisions.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-runtime-merge-manager",
+      "tests-merge-manager-repair",
+      "py-gate-records"
+    ]
+  },
+  "repair_models.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-runtime-merge-manager",
+      "tests-merge-manager-repair",
+      "py-gate-records"
+    ]
+  },
+  "repositories.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-runtime-merge-manager",
+      "tests-merge-manager-others",
+      "tests-merge-manager-repair",
+      "py-gate-records"
+    ]
+  },
+  "sandbox.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-runtime-merge-manager",
+      "tests-merge-manager-others",
+      "py-gate-records"
+    ]
+  },
+  "server.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-runtime-merge-manager",
+      "tests-merge-manager-others",
+      "vm-full-session-chain",
+      "py-gate-records",
+      "tests-mutator-merge-manager-daemon"
+    ]
+  },
+  "state.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-runtime-merge-manager",
+      "tests-merge-manager-others",
+      "py-gate-records"
+    ]
+  },
+  "storage.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-runtime-merge-manager",
+      "tests-merge-manager-others",
+      "py-gate-records"
+    ]
+  },
+  "tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-merge-manager-others"
+    ],
+    "flake": true
+  },
+  "toolchain.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-runtime-merge-manager",
+      "tests-merge-manager-others"
+    ]
+  },
+  "validation.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-runtime-merge-manager",
+      "tests-merge-manager-others",
+      "py-gate-records",
+      "tests-merge-manager-repair",
+      "tests-mutator-merge-manager-daemon"
+    ]
+  },
+  "workspace_cleanup.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-runtime-merge-manager",
+      "tests-merge-manager-others",
+      "py-gate-records",
+      "tests-mutator-merge-manager-daemon"
+    ]
+  },
+  "private_terms.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-runtime-merge-manager",
+      "tests-merge-manager-others"
+    ]
+  }
+}

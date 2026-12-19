@@ -1,0 +1,20 @@
+{
+  "File Explorer could not answer. Confirm again.": "Файловому менеджеру не удалось ответить. Подтвердите снова.",
+  "File Explorer could not confirm whether its answer reached the program.": "Файловому менеджеру не удалось подтвердить, дошёл ли его ответ до программы.",
+  "File Explorer could not prepare its answer to this file request.": "Файловому менеджеру не удалось подготовить ответ на этот запрос файла.",
+  "File Explorer could not prepare this selection.": "Файловому менеджеру не удалось подготовить этот выбор.",
+  "Scroll the file list and questions": "Прокрутить список файлов и вопросы",
+  "SeedDesk answered something else about this file request.": "SeedDesk ответил на этот запрос файла неожиданно.",
+  "SeedDesk answered this file request in a way File Explorer does not understand.": "SeedDesk ответил на этот запрос файла так, что файловый менеджер не может его понять.",
+  "SeedDesk could not be reached about this file request.": "Не удалось связаться с SeedDesk по этому запросу файла.",
+  "SeedDesk did not answer in time; confirm again.": "SeedDesk не ответил вовремя; подтвердите снова.",
+  "SeedDesk did not confirm this answer. It may still be working.": "SeedDesk не подтвердил этот ответ. Возможно, обработка ещё идёт.",
+  "SeedDesk did not confirm this selection outcome.": "SeedDesk не подтвердил результат этого выбора.",
+  "SeedDesk did not confirm this selection submission.": "SeedDesk не подтвердил отправку этого выбора.",
+  "SeedDesk did not return the updated lists.": "SeedDesk не вернул обновлённые списки.",
+  "SeedDesk's list update could not be read.": "Не удалось прочитать обновление списка от SeedDesk.",
+  "The list could not be updated.": "Не удалось обновить список.",
+  "The list watch could not be prepared.": "Не удалось подготовить отслеживание списка.",
+  "This SeedDesk answers file requests differently than File Explorer expects.": "Эта версия SeedDesk отвечает на запросы файлов не так, как ожидает файловый менеджер.",
+  "This selection is too large to hand to the program in one answer. Choose fewer files and try again.": "Этот выбор слишком велик, чтобы передать его программе одним ответом. Выберите меньше файлов и повторите попытку."
+}

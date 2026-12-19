@@ -1,0 +1,1373 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "id": "text.edit",
+      "package": "desktop",
+      "test": "desktop::tests::performance_text_edit",
+      "component": "shared-ui",
+      "units": "retained UTF-8 bytes",
+      "description": "Insert/backspace in the middle of a retained document",
+      "sources": [
+        "crates/seeddesk-text/src/text_edit.rs"
+      ],
+      "tags": [
+        "typing",
+        "editor",
+        "notepad",
+        "input"
+      ]
+    },
+    {
+      "id": "text.wrap",
+      "package": "desktop",
+      "test": "desktop::tests::performance_text_wrap",
+      "component": "shared-ui",
+      "units": "UTF-8 bytes",
+      "description": "Wrap a large synthetic paragraph",
+      "sources": [
+        "crates/seeddesk-text/src/text_edit.rs"
+      ],
+      "tags": [
+        "text",
+        "layout",
+        "notepad",
+        "terminal"
+      ]
+    },
+    {
+      "id": "viewport.seek",
+      "package": "desktop",
+      "test": "desktop::tests::performance_viewport_seek",
+      "component": "shared-ui",
+      "units": "retained rows",
+      "description": "Seek and enumerate a fixed viewport in a large retained list",
+      "sources": [
+        "crates/seeddesk-interaction/src/lib.rs"
+      ],
+      "tags": [
+        "scroll",
+        "list",
+        "transcript",
+        "hit-test"
+      ]
+    },
+    {
+      "id": "viewport.rebuild",
+      "package": "desktop",
+      "test": "desktop::tests::performance_viewport_rebuild",
+      "component": "shared-ui",
+      "units": "rows",
+      "description": "Rebuild the retained variable-height row index",
+      "sources": [
+        "crates/seeddesk-interaction/src/lib.rs"
+      ],
+      "tags": [
+        "layout",
+        "list",
+        "transcript"
+      ]
+    },
+    {
+      "id": "frame.coalescing",
+      "package": "desktop",
+      "test": "desktop::tests::performance_frame_coalescing",
+      "component": "shared-ui",
+      "units": "invalidations",
+      "description": "Coalesce invalidations while a frame callback is pending",
+      "sources": [
+        "crates/seeddesk-interaction/src/lib.rs"
+      ],
+      "tags": [
+        "redraw",
+        "input",
+        "frame",
+        "app"
+      ]
+    },
+    {
+      "id": "scene.hash",
+      "package": "core",
+      "test": "scene_hash",
+      "component": "broker",
+      "units": "solid elements",
+      "description": "Hash a synthetic shell composition",
+      "sources": [
+        "crates/seeddesk-core/src/desktop_protocol/scene/composition.rs"
+      ],
+      "tags": [
+        "composition",
+        "scene",
+        "reload"
+      ]
+    },
+    {
+      "id": "protocol.roundtrip",
+      "package": "core",
+      "test": "protocol_roundtrip",
+      "component": "broker",
+      "units": "solid elements",
+      "description": "Encode and decode the packed production scene representation",
+      "sources": [
+        "crates/seeddesk-core/src/desktop_protocol/scene/solid.rs"
+      ],
+      "tags": [
+        "serialization",
+        "json",
+        "ipc",
+        "generation"
+      ]
+    },
+    {
+      "id": "pointer.routing",
+      "package": "core",
+      "test": "pointer_routing",
+      "component": "broker",
+      "units": "pointer events (scale varies outputs)",
+      "description": "Route pointer motion across a growing output layout",
+      "sources": [
+        "crates/seeddesk-core/src/model.rs"
+      ],
+      "tags": [
+        "mouse",
+        "pointer",
+        "input",
+        "outputs"
+      ]
+    },
+    {
+      "id": "recorder.contention",
+      "package": "core",
+      "test": "recorder_contention",
+      "component": "diagnostics",
+      "units": "samples (scale varies threads, capped at 16)",
+      "description": "Concurrent production recorder updates, thread creation, drain and report",
+      "sources": [
+        "crates/seeddesk-core/src/performance.rs"
+      ],
+      "tags": [
+        "atomics",
+        "metrics",
+        "threads",
+        "contention"
+      ]
+    },
+    {
+      "id": "ipc.roundtrip",
+      "package": "core",
+      "test": "ipc_roundtrip",
+      "component": "broker",
+      "units": "payload bytes",
+      "description": "Synchronous local socket echo; transport baseline, no broker dispatch",
+      "sources": [
+        "crates/seeddesk-core/src/unix_socket.rs"
+      ],
+      "tags": [
+        "ipc",
+        "socket",
+        "scheduler",
+        "latency"
+      ]
+    },
+    {
+      "id": "capture.encode",
+      "package": "core",
+      "test": "capture_encode",
+      "component": "capture",
+      "units": "pixels (side capped at 2048)",
+      "description": "Encode synthetic RGBA through SeedDesk's PNG encoder",
+      "sources": [
+        "crates/seeddesk-core/src/png.rs"
+      ],
+      "tags": [
+        "screenshot",
+        "image",
+        "png",
+        "capture"
+      ]
+    },
+    {
+      "id": "desktop.refresh",
+      "package": "desktop",
+      "test": "desktop::tests::performance_shell_refresh",
+      "component": "desktop",
+      "units": "windows",
+      "description": "Refresh a warm shell while moving the pointer among many windows",
+      "sources": [
+        "crates/seeddesk-desktop/src/desktop/scene.rs"
+      ],
+      "tags": [
+        "shell",
+        "windows",
+        "taskbar",
+        "pointer"
+      ]
+    },
+    {
+      "id": "desktop.menu",
+      "package": "desktop",
+      "test": "desktop::tests::performance_menu_compose",
+      "component": "desktop",
+      "units": "windows",
+      "description": "Compose an open Start menu beside many windows",
+      "sources": [
+        "crates/seeddesk-desktop/src/desktop/menus.rs"
+      ],
+      "tags": [
+        "menu",
+        "start",
+        "launcher",
+        "text"
+      ]
+    },
+    {
+      "id": "desktop.menu-transition",
+      "package": "desktop",
+      "test": "desktop::tests::performance_menu_transition",
+      "component": "desktop",
+      "units": "windows",
+      "description": "Compose every composition the generation makes for the Start menu opening and closing \u2014 the ones that start and end its track, and every frame of a flourish drawn afresh \u2014 under Paper's motion (SEEDDESK_MOTION_THEME names another shipped theme, SEEDDESK_MOTION_SCALE_PERCENT the display scale up to 200, SEEDDESK_MOTION_TEXT_SIZE=largest the largest text) beside many windows, with each frame's requested solids, how many of them boxes drawn on the processor laid down, and the detail rungs it gave up; excludes broker and GPU",
+      "sources": [
+        "crates/seeddesk-desktop/src/desktop/shell_motion.rs",
+        "crates/seeddesk-desktop/src/desktop/scene.rs",
+        "crates/seeddesk-desktop/src/desktop/scene_menus.rs",
+        "crates/seeddesk-appearance/src/appearance/motion.rs"
+      ],
+      "tags": [
+        "menu",
+        "motion",
+        "transition",
+        "theme"
+      ]
+    },
+    {
+      "id": "desktop.window-transition",
+      "package": "desktop",
+      "test": "desktop::tests::performance_window_transition",
+      "component": "desktop",
+      "units": "windows",
+      "description": "Compose every composition the generation makes for a window opening \u2014 and, untimed, maximising, going back, minimising and coming back \u2014 the ones that start and end its track, and every frame of a flourish drawn afresh \u2014 under Paper's motion (SEEDDESK_MOTION_THEME names another shipped theme, SEEDDESK_MOTION_SCALE_PERCENT the display scale up to 200, SEEDDESK_MOTION_TEXT_SIZE=largest the largest text) beside many windows, with each frame's requested solids, how many of them boxes drawn on the processor laid down, and the detail rungs it gave up; excludes broker and GPU",
+      "sources": [
+        "crates/seeddesk-desktop/src/desktop/shell_motion.rs",
+        "crates/seeddesk-desktop/src/desktop/scene.rs",
+        "crates/seeddesk-appearance/src/appearance/motion.rs"
+      ],
+      "tags": [
+        "window",
+        "motion",
+        "transition",
+        "theme"
+      ]
+    },
+    {
+      "id": "desktop.window-drag",
+      "package": "desktop",
+      "test": "desktop::tests::performance_window_drag",
+      "component": "desktop",
+      "units": "windows",
+      "description": "Replay a sustained title-bar drag through the real generation input path across three mixed-scale, mixed-refresh displays (175% 165 Hz, 200% 144 Hz, 100% 60 Hz): pull on one display, cross a mixed-scale seam, reverse, pause while held, release and settle to idle under Kintsugi (SEEDDESK_MOTION_THEME selects another shipped theme such as original, sailcloth or concertina; explicit fixture permissions are granted for themes needing DeformWindows, ReadPointer and ReactToWindows) beside many windows; reports generation CPU, serialized deformation JSON bytes and settle wake counts separately and excludes GPU, transport and scanout time",
+      "sources": [
+        "crates/seeddesk-desktop/src/desktop/window_bend.rs",
+        "crates/seeddesk-desktop/src/desktop/window_bend/fabric.rs",
+        "crates/seeddesk-desktop/src/desktop/window_bend/concertina.rs",
+        "crates/seeddesk-desktop/src/desktop/window_interaction.rs",
+        "crates/seeddesk-desktop/src/desktop/pointer_input.rs",
+        "crates/seeddesk-desktop/src/desktop/scene.rs"
+      ],
+      "tags": [
+        "window",
+        "drag",
+        "title-bar",
+        "wobble",
+        "fabric",
+        "concertina",
+        "bend",
+        "motion",
+        "theme",
+        "hidpi"
+      ]
+    },
+    {
+      "id": "desktop.menu-hover-hd",
+      "package": "desktop",
+      "test": "desktop::tests::performance_menu_hover_hd",
+      "component": "desktop",
+      "units": "programs",
+      "description": "Compose warm menu hover on HD with long names, cached icons and three displays; excludes broker and GPU",
+      "sources": [
+        "crates/seeddesk-desktop/src/desktop/scene.rs",
+        "crates/seeddesk-desktop/src/desktop/scene_menus.rs",
+        "crates/seeddesk-core/src/desktop_protocol/scene/raster.rs"
+      ],
+      "tags": [
+        "menu",
+        "scroll",
+        "hover",
+        "4k",
+        "hidpi",
+        "raster"
+      ]
+    },
+    {
+      "id": "desktop.menu-hover-4k",
+      "package": "desktop",
+      "test": "desktop::tests::performance_menu_hover_4k",
+      "component": "desktop",
+      "units": "programs",
+      "description": "Compose warm menu hover on 4K with long names, cached icons and three displays; excludes broker and GPU",
+      "sources": [
+        "crates/seeddesk-desktop/src/desktop/scene.rs",
+        "crates/seeddesk-desktop/src/desktop/scene_menus.rs",
+        "crates/seeddesk-core/src/desktop_protocol/scene/raster.rs"
+      ],
+      "tags": [
+        "menu",
+        "scroll",
+        "hover",
+        "4k",
+        "hidpi",
+        "raster"
+      ]
+    },
+    {
+      "id": "desktop.menu-scroll-hd",
+      "package": "desktop",
+      "test": "desktop::tests::performance_menu_scroll_hd",
+      "component": "desktop",
+      "units": "programs",
+      "description": "Compose warm menu scroll on HD with long names, cached icons and three displays; excludes broker and GPU",
+      "sources": [
+        "crates/seeddesk-desktop/src/desktop/scene.rs",
+        "crates/seeddesk-desktop/src/desktop/scene_menus.rs",
+        "crates/seeddesk-core/src/desktop_protocol/scene/raster.rs"
+      ],
+      "tags": [
+        "menu",
+        "scroll",
+        "hover",
+        "4k",
+        "hidpi",
+        "raster"
+      ]
+    },
+    {
+      "id": "desktop.menu-scroll-4k",
+      "package": "desktop",
+      "test": "desktop::tests::performance_menu_scroll_4k",
+      "component": "desktop",
+      "units": "programs",
+      "description": "Compose warm menu scroll on 4K with long names, cached icons and three displays; excludes broker and GPU",
+      "sources": [
+        "crates/seeddesk-desktop/src/desktop/scene.rs",
+        "crates/seeddesk-desktop/src/desktop/scene_menus.rs",
+        "crates/seeddesk-core/src/desktop_protocol/scene/raster.rs"
+      ],
+      "tags": [
+        "menu",
+        "scroll",
+        "hover",
+        "4k",
+        "hidpi",
+        "raster"
+      ]
+    },
+    {
+      "id": "desktop.warnings-scroll-hd",
+      "package": "desktop",
+      "test": "desktop::tests::performance_warnings_scroll_hd",
+      "component": "desktop",
+      "units": "warnings",
+      "description": "Answer one wheel notch through a long warning window on HD beside two more displays; excludes broker and GPU",
+      "sources": [
+        "crates/seeddesk-desktop/src/desktop/scene.rs",
+        "crates/seeddesk-desktop/src/desktop/scene_capture.rs",
+        "crates/seeddesk-desktop/src/desktop/desktop_grid.rs",
+        "crates/seeddesk-core/src/desktop_protocol/scene/raster.rs"
+      ],
+      "tags": [
+        "warnings",
+        "scroll",
+        "panel",
+        "raster"
+      ]
+    },
+    {
+      "id": "desktop.warnings-scroll-4k",
+      "package": "desktop",
+      "test": "desktop::tests::performance_warnings_scroll_4k",
+      "component": "desktop",
+      "units": "warnings",
+      "description": "Answer one wheel notch through a long warning window on 4K at 200% beside two more displays; excludes broker and GPU",
+      "sources": [
+        "crates/seeddesk-desktop/src/desktop/scene.rs",
+        "crates/seeddesk-desktop/src/desktop/scene_capture.rs",
+        "crates/seeddesk-desktop/src/desktop/desktop_grid.rs",
+        "crates/seeddesk-core/src/desktop_protocol/scene/raster.rs"
+      ],
+      "tags": [
+        "warnings",
+        "scroll",
+        "panel",
+        "4k",
+        "hidpi",
+        "raster"
+      ]
+    },
+    {
+      "id": "desktop.migrate",
+      "package": "desktop",
+      "test": "desktop::tests::performance_state_migration",
+      "component": "desktop",
+      "units": "windows",
+      "description": "Decode and migrate synthetic generation state",
+      "sources": [
+        "crates/seeddesk-desktop/src/desktop/migration.rs"
+      ],
+      "tags": [
+        "reload",
+        "state",
+        "migration"
+      ]
+    },
+    {
+      "id": "desktop.key-request",
+      "package": "desktop",
+      "test": "desktop::tests::performance_key_request",
+      "component": "desktop",
+      "units": "windows",
+      "description": "Answer an ordinary physical key request beside many windows",
+      "sources": [
+        "crates/seeddesk-desktop/src/desktop/runtime.rs",
+        "crates/seeddesk-desktop/src/desktop/migration.rs",
+        "crates/seeddesk-desktop/src/desktop/scene.rs"
+      ],
+      "tags": [
+        "request",
+        "keyboard",
+        "input",
+        "windows"
+      ]
+    },
+    {
+      "id": "desktop.reader-describe",
+      "package": "desktop",
+      "test": "desktop::tests::performance_reader_describe",
+      "component": "desktop",
+      "units": "windows",
+      "description": "Describe the whole shell for a screen reader beside many windows, as the generation does after an answer while reader access is wanted",
+      "sources": [
+        "crates/seeddesk-desktop/src/desktop/shell_accessibility.rs",
+        "crates/seeddesk-desktop/src/desktop/ui_inventory.rs"
+      ],
+      "tags": [
+        "accessibility",
+        "screen-reader",
+        "windows"
+      ]
+    },
+    {
+      "id": "desktop.window-move-request",
+      "package": "desktop",
+      "test": "desktop::tests::performance_window_move_request",
+      "component": "desktop",
+      "units": "windows",
+      "description": "Answer a mismatching window-move request beside many windows with a full clipboard history",
+      "sources": [
+        "crates/seeddesk-desktop/src/desktop/runtime.rs",
+        "crates/seeddesk-desktop/src/desktop/migration.rs",
+        "crates/seeddesk-desktop/src/desktop/scene.rs"
+      ],
+      "tags": [
+        "request",
+        "migration",
+        "windows",
+        "clipboard"
+      ]
+    },
+    {
+      "id": "background.prepare",
+      "package": "desktop",
+      "test": "desktop::tests::performance_background_prepare",
+      "component": "desktop",
+      "units": "device pixels across both compositions",
+      "description": "Prove an image background can be shown and locked, on three real display sizes",
+      "sources": [
+        "crates/seeddesk-desktop/src/desktop/backgrounds.rs"
+      ],
+      "tags": [
+        "appearance",
+        "background",
+        "raster",
+        "apply"
+      ]
+    },
+    {
+      "id": "background.roundtrip",
+      "package": "desktop",
+      "test": "desktop::tests::performance_background_roundtrip",
+      "component": "broker",
+      "units": "device pixels",
+      "description": "Carry one image background to the broker: encode, parse and validate its rasters",
+      "sources": [
+        "crates/seeddesk-core/src/desktop_protocol/catalog.rs",
+        "crates/seeddesk-core/src/desktop_protocol/scene/raster.rs"
+      ],
+      "tags": [
+        "appearance",
+        "background",
+        "raster",
+        "serialization",
+        "json",
+        "generation"
+      ]
+    },
+    {
+      "id": "mutator.selection-hit",
+      "package": "mutator",
+      "test": "frontend::tests::render_performance::benchmark_transcript_selection_hit",
+      "test_source": "crates/seeddesk-mutator/src/frontend/tests/render_performance.rs",
+      "component": "mutator",
+      "units": "synthetic messages",
+      "description": "Resolve transcript selection endpoints in a held viewport; excludes event dispatch and painting",
+      "sources": [
+        "crates/seeddesk-mutator/src/ui/transcript/layout/build.rs",
+        "crates/seeddesk-mutator/src/ui/transcript/hit_test.rs",
+        "crates/seeddesk-mutator/src/ui/transcript/layout/model.rs"
+      ],
+      "tags": [
+        "selection",
+        "drag",
+        "text",
+        "conversation",
+        "pointer"
+      ]
+    },
+    {
+      "id": "mutator.sidebar-drag-scroll",
+      "package": "mutator",
+      "test": "frontend::tests::render_performance::benchmark_sidebar_drag_scroll",
+      "test_source": "crates/seeddesk-mutator/src/frontend/tests/render_performance.rs",
+      "component": "mutator",
+      "units": "retained chats",
+      "description": "Scroll a held sidebar row up and back; excludes input dispatch, painting and persistence on release",
+      "sources": [
+        "crates/seeddesk-mutator/src/frontend/pointer.rs",
+        "crates/seeddesk-mutator/src/frontend/chat_catalog.rs",
+        "crates/seeddesk-mutator/src/ui/view/sidebar/tree.rs"
+      ],
+      "tags": [
+        "sidebar",
+        "chat",
+        "drag",
+        "scroll",
+        "reorder"
+      ]
+    },
+    {
+      "id": "mutator.redraw",
+      "package": "mutator",
+      "test": "frontend::tests::render_performance::benchmark_mutator_redraw",
+      "test_source": "crates/seeddesk-mutator/src/frontend/tests/render_performance.rs",
+      "component": "mutator",
+      "units": "synthetic chats",
+      "description": "Rasterize the actual Mutator sidebar and conversation at growing chat counts",
+      "sources": [
+        "crates/seeddesk-mutator/src/ui/view.rs",
+        "crates/seeddesk-mutator-paint/src/paint.rs"
+      ],
+      "tags": [
+        "chat",
+        "sidebar",
+        "conversation",
+        "redraw",
+        "raster",
+        "paint",
+        "font"
+      ]
+    },
+    {
+      "id": "mutator.panes",
+      "package": "mutator",
+      "test": "frontend::tests::render_performance::benchmark_mutator_panes",
+      "test_source": "crates/seeddesk-mutator/src/frontend/tests/render_performance.rs",
+      "component": "mutator",
+      "units": "selected chats",
+      "description": "Rasterize several selected Mutator chats side by side, one pane each, with the shared message field under them",
+      "sources": [
+        "crates/seeddesk-mutator/src/ui/view/panes.rs",
+        "crates/seeddesk-mutator/src/ui/transcript/render/conversation.rs"
+      ],
+      "tags": [
+        "chat",
+        "selection",
+        "panes",
+        "conversation",
+        "redraw",
+        "raster",
+        "paint"
+      ]
+    },
+    {
+      "id": "mutator.gpu-scene",
+      "package": "mutator",
+      "test": "frontend::tests::gpu::benchmark_gpu_scene",
+      "test_source": "crates/seeddesk-mutator/src/frontend/tests/gpu.rs",
+      "component": "mutator",
+      "units": "synthetic chats",
+      "description": "Prepare GPU commands for the actual Mutator conversation; excludes driver submission, GPU execution and presentation",
+      "sources": [
+        "crates/seeddesk-mutator-paint/src/paint.rs",
+        "crates/seeddesk-mutator-paint/src/paint/gpu_scene.rs",
+        "crates/seeddesk-mutator-paint/src/paint/gpu_glyph.rs"
+      ],
+      "tags": [
+        "chat",
+        "conversation",
+        "redraw",
+        "gpu",
+        "paint",
+        "font"
+      ]
+    },
+    {
+      "id": "mutator.caret-frame",
+      "package": "mutator",
+      "test": "frontend::tests::render_performance::benchmark_mutator_caret_frame",
+      "test_source": "crates/seeddesk-mutator/src/frontend/tests/render_performance.rs",
+      "component": "mutator",
+      "units": "synthetic chats",
+      "description": "Plan and repaint the frame a blinking caret really draws, beside mutator.redraw's whole window",
+      "sources": [
+        "crates/seeddesk-mutator-paint/src/paint/damage.rs",
+        "crates/seeddesk-mutator-paint/src/paint.rs",
+        "crates/seeddesk-mutator/src/frontend/render.rs"
+      ],
+      "tags": [
+        "chat",
+        "conversation",
+        "caret",
+        "damage",
+        "redraw",
+        "raster",
+        "paint"
+      ]
+    },
+    {
+      "id": "mutator.attention",
+      "package": "mutator",
+      "test": "frontend::tests::render_performance::benchmark_chat_attention_states",
+      "test_source": "crates/seeddesk-mutator/src/frontend/tests/render_performance.rs",
+      "component": "mutator",
+      "units": "synthetic chats",
+      "description": "Read every chat's attention state and merge indicator off a manager snapshot of landed proposals; an isolated primitive rather than scheduled idle work",
+      "sources": [
+        "crates/seeddesk-mutator/src/ui/view/sidebar/attention.rs",
+        "crates/seeddesk-mutator/src/ui/view/sidebar/chat.rs",
+        "crates/seeddesk-mutator-backend/src/manager/presentation/proposals.rs"
+      ],
+      "tags": [
+        "chat",
+        "sidebar",
+        "attention",
+        "merge",
+        "ui_turn"
+      ]
+    },
+    {
+      "id": "mutator.typing",
+      "package": "mutator",
+      "test": "frontend::tests::render_performance::benchmark_mutator_typing",
+      "test_source": "crates/seeddesk-mutator/src/frontend/tests/render_performance.rs",
+      "component": "mutator",
+      "units": "stored chats",
+      "description": "Dispatch a printable key and backspace over a long-lived chat roster with deferred archive cleanup; excludes polling, painting and persistence",
+      "sources": [
+        "crates/seeddesk-mutator/src/frontend/keyboard.rs",
+        "crates/seeddesk-mutator/src/frontend/chat_interaction.rs",
+        "crates/seeddesk-mutator/src/frontend/readiness.rs",
+        "crates/seeddesk-mutator-backend/src/conversation.rs"
+      ],
+      "tags": [
+        "typing",
+        "input",
+        "draft",
+        "key",
+        "memory",
+        "latency"
+      ]
+    },
+    {
+      "id": "mutator.turn-polls",
+      "package": "mutator",
+      "test": "frontend::tests::render_performance::benchmark_turn_chat_polls",
+      "test_source": "crates/seeddesk-mutator/src/frontend/tests/render_performance.rs",
+      "component": "mutator",
+      "units": "stored chats",
+      "description": "Measure scheduled chat reconciliation over a long-lived repository's stored chats, most archived; prints isolated primitive costs separately",
+      "sources": [
+        "crates/seeddesk-mutator/src/frontend/polling.rs",
+        "crates/seeddesk-mutator/src/frontend/waits.rs",
+        "crates/seeddesk-mutator/src/frontend/question_routing.rs",
+        "crates/seeddesk-mutator/src/frontend/children.rs",
+        "crates/seeddesk-mutator/src/frontend/navigation.rs"
+      ],
+      "tags": [
+        "chat",
+        "sidebar",
+        "shared_chat_poll",
+        "ui_turn",
+        "poll"
+      ]
+    },
+    {
+      "id": "mutator.ui-turn-polls",
+      "package": "mutator",
+      "test": "frontend::tests::render_performance::benchmark_ui_turn_polls",
+      "test_source": "crates/seeddesk-mutator/src/frontend/tests/render_performance.rs",
+      "component": "mutator",
+      "units": "stored chats",
+      "description": "Measure all four UI-turn poll phases (host_poll, shared_chat_poll, storage_poll, workspace_manager_poll) across idle turns over a long-lived chat roster; prints per-poll breakdown separately",
+      "sources": [
+        "crates/seeddesk-mutator/src/frontend/runtime.rs",
+        "crates/seeddesk-mutator/src/frontend/readiness.rs",
+        "crates/seeddesk-mutator/src/frontend/polling.rs",
+        "crates/seeddesk-mutator/src/frontend/chat_collection.rs",
+        "crates/seeddesk-mutator/src/frontend/window_control.rs",
+        "crates/seeddesk-mutator/src/frontend/operations.rs",
+        "crates/seeddesk-mutator/src/frontend/navigation.rs"
+      ],
+      "tags": [
+        "chat",
+        "host_poll",
+        "shared_chat_poll",
+        "workspace_manager_poll",
+        "storage_poll",
+        "ui_turn",
+        "poll"
+      ]
+    },
+    {
+      "id": "mutator.catalog-load",
+      "package": "mutator",
+      "test": "frontend::tests::render_performance::benchmark_catalog_load",
+      "test_source": "crates/seeddesk-mutator/src/frontend/tests/render_performance.rs",
+      "component": "mutator",
+      "units": "stored chats",
+      "description": "Open a window on a long-lived repository's stored chats, most archived, and run its shared-chat turns until every chat is listed; prints when the chats in use were listed separately",
+      "sources": [
+        "crates/seeddesk-mutator-backend/src/store/catalog.rs",
+        "crates/seeddesk-mutator-backend/src/host/runtime/workspace.rs",
+        "crates/seeddesk-mutator/src/frontend/polling.rs",
+        "crates/seeddesk-mutator/src/frontend/chat_catalog.rs",
+        "crates/seeddesk-mutator/src/frontend/chat_collection.rs"
+      ],
+      "tags": [
+        "chat",
+        "sidebar",
+        "catalog",
+        "discovery",
+        "startup",
+        "archive",
+        "chat_discovery"
+      ]
+    },
+    {
+      "id": "mutator.wishlist-create",
+      "package": "mutator",
+      "test": "frontend::tests::render_performance::benchmark_wishlist_create_chat",
+      "test_source": "crates/seeddesk-mutator/src/frontend/tests/render_performance.rs",
+      "component": "mutator",
+      "units": "stored chats",
+      "description": "Create a chat from a Harness wishlist entry, from the model choice to the chat standing open, over a long-lived repository's stored chats, most of them archived; prints the store-wide and Git parts first",
+      "sources": [
+        "crates/seeddesk-mutator/src/frontend/wishlist.rs",
+        "crates/seeddesk-mutator-backend/src/harness_wishlist.rs",
+        "crates/seeddesk-mutator-backend/src/guardian.rs",
+        "crates/seeddesk-mutator-backend/src/workspace/storage.rs"
+      ],
+      "tags": [
+        "chat",
+        "wishlist",
+        "chat_creation",
+        "filesystem_worker"
+      ]
+    },
+    {
+      "id": "mutator.coordinator-plan",
+      "package": "mutator",
+      "test": "frontend::tests::render_performance::benchmark_coordinator_plan_hit_test",
+      "test_source": "crates/seeddesk-mutator/src/frontend/tests/render_performance.rs",
+      "component": "mutator",
+      "units": "stored chats",
+      "description": "Hit-test the sidebar and the conversation and draw one frame while the open chat is a coordinator whose plan binds 37 children, over a long-lived repository's stored chats, most of them archived; prints each part first",
+      "sources": [
+        "crates/seeddesk-mutator/src/frontend/plan_card.rs",
+        "crates/seeddesk-mutator/src/ui/view/plan_card.rs",
+        "crates/seeddesk-mutator/src/frontend/navigation.rs",
+        "crates/seeddesk-mutator/src/frontend/render.rs"
+      ],
+      "tags": [
+        "chat",
+        "plan",
+        "coordinator",
+        "hit_test",
+        "pointer",
+        "sidebar",
+        "redraw"
+      ]
+    },
+    {
+      "id": "mutator.long-coordinator",
+      "package": "mutator",
+      "test": "frontend::tests::render_performance::benchmark_long_running_coordinator",
+      "test_source": "crates/seeddesk-mutator/src/frontend/tests/render_performance.rs",
+      "component": "mutator",
+      "units": "stored chats",
+      "description": "Describe the window for a screen reader, draw frames, step the thinking indicator and observe attention while the open chat is a coordinator whose 163-item plan binds 40 working children and whose conversation is long, over a long-lived repository's stored chats, most of them archived; prints each part first",
+      "sources": [
+        "crates/seeddesk-mutator/src/frontend/accessibility.rs",
+        "crates/seeddesk-mutator/src/frontend/plan_card.rs",
+        "crates/seeddesk-mutator/src/ui/view/plan_card.rs",
+        "crates/seeddesk-mutator/src/frontend/navigation.rs",
+        "crates/seeddesk-mutator/src/frontend/polling.rs",
+        "crates/seeddesk-mutator/src/frontend/render.rs",
+        "crates/seeddesk-mutator-paint/src/paint/gpu_scene.rs"
+      ],
+      "tags": [
+        "chat",
+        "plan",
+        "coordinator",
+        "accessibility",
+        "screen_reader",
+        "thinking",
+        "attention",
+        "redraw"
+      ]
+    },
+    {
+      "id": "mutator.test-jobs-running",
+      "package": "mutator",
+      "test": "frontend::tests::render_performance::benchmark_test_jobs_running_page",
+      "test_source": "crates/seeddesk-mutator/src/frontend/tests/render_performance.rs",
+      "component": "mutator",
+      "units": "stored chats",
+      "description": "Lay out the Test Jobs page's Running tab, describe the window for a screen reader and draw scroll steps while a chat's gate runs sixty jobs, over a long-lived repository's stored chats, most of them archived; prints each part with the layouts it built",
+      "sources": [
+        "crates/seeddesk-mutator/src/frontend/test_jobs.rs",
+        "crates/seeddesk-mutator-test-jobs/src/view.rs",
+        "crates/seeddesk-mutator/src/frontend/accessibility.rs",
+        "crates/seeddesk-mutator/src/frontend/navigation.rs",
+        "crates/seeddesk-mutator/src/frontend/render.rs"
+      ],
+      "tags": [
+        "test_jobs",
+        "accessibility",
+        "screen_reader",
+        "hit_test",
+        "scroll",
+        "redraw"
+      ]
+    },
+    {
+      "id": "mutator.test-jobs-fleet",
+      "package": "mutator",
+      "test": "frontend::tests::render_performance::benchmark_test_jobs_fleet_page",
+      "test_source": "crates/seeddesk-mutator/src/frontend/tests/render_performance.rs",
+      "component": "mutator",
+      "units": "sixty unfinished jobs",
+      "description": "Read what the Test Jobs page reads while the fleet scheduler is selected, lay out its Running and Queue pages afresh, and redraw for a change elsewhere in the window, over a gate's unfinished jobs; prints each part with the layouts it built",
+      "sources": [
+        "crates/seeddesk-mutator/src/frontend/test_jobs.rs",
+        "crates/seeddesk-mutator-test-jobs/src/test_jobs.rs",
+        "crates/seeddesk-mutator-test-jobs/src/test_jobs/fleet.rs",
+        "crates/seeddesk-mutator-test-jobs/src/view.rs",
+        "crates/seeddesk-mutator-test-jobs/src/view/fleet.rs",
+        "crates/seeddesk-mutator/src/frontend/render.rs"
+      ],
+      "tags": [
+        "test_jobs",
+        "scheduler",
+        "redraw"
+      ]
+    },
+    {
+      "id": "mutator.changes-card",
+      "package": "mutator",
+      "test": "frontend::tests::change_authors::benchmark_coordinator_changes_list",
+      "test_source": "crates/seeddesk-mutator/src/frontend/tests/change_authors.rs",
+      "component": "mutator",
+      "units": "merged child chats",
+      "description": "Read the list of a coordinator's Changes card over a branch that merged child chats: its own line, which merges brought in its own work, and every changed path; excludes who wrote each file",
+      "sources": [
+        "crates/seeddesk-mutator/src/frontend/changed_files.rs",
+        "crates/seeddesk-workflow/src/chat_range.rs",
+        "crates/seeddesk-mutator-backend/src/workspace/command.rs",
+        "crates/seeddesk-mutator-backend/src/workspace/git.rs"
+      ],
+      "tags": [
+        "changes",
+        "changed_files",
+        "coordinator",
+        "git",
+        "range",
+        "sandbox"
+      ]
+    },
+    {
+      "id": "mutator.changes-card-authors",
+      "package": "mutator",
+      "test": "frontend::tests::change_authors::benchmark_coordinator_changes_authors",
+      "test_source": "crates/seeddesk-mutator/src/frontend/tests/change_authors.rs",
+      "component": "mutator",
+      "units": "merged child chats",
+      "description": "Read a coordinator's Changes card whole: its list, then who wrote each file, from the child records, each child's own line and the commits its merges brought in",
+      "sources": [
+        "crates/seeddesk-mutator/src/frontend/change_authors.rs",
+        "crates/seeddesk-mutator/src/frontend/changed_files.rs",
+        "crates/seeddesk-workflow/src/chat_range.rs",
+        "crates/seeddesk-mutator-backend/src/workspace/command.rs"
+      ],
+      "tags": [
+        "changes",
+        "changed_files",
+        "coordinator",
+        "authors",
+        "git",
+        "trust"
+      ]
+    },
+    {
+      "id": "mutator.contained-spawn",
+      "package": "mutator",
+      "test": "performance::contained_spawn_beside_a_frame_fenced",
+      "component": "mutator",
+      "units": "64 MiB of the spawning process's written private memory (capped at 16)",
+      "description": "Spawn one contained command the way a Git read is spawned, from a process holding the window's private memory, then rewrite one 32 MiB frame of it as a UI thread does; prints the frame's copy-on-write faults per spawn",
+      "sources": [
+        "crates/seeddesk-mutator-backend/src/gate/process.rs",
+        "crates/seeddesk-mutator-backend/src/workspace/command.rs"
+      ],
+      "tags": [
+        "git",
+        "sandbox",
+        "spawn",
+        "fork",
+        "posix_spawn",
+        "page_fault",
+        "draw",
+        "ui_turn"
+      ]
+    },
+    {
+      "id": "mutator.contained-spawn-forking",
+      "package": "mutator",
+      "test": "performance::contained_spawn_beside_a_frame_forking",
+      "component": "mutator",
+      "units": "64 MiB of the spawning process's written private memory (capped at 16)",
+      "description": "mutator.contained-spawn through the pre-exec fence direct Bubblewrap starts keep, which forks the spawning process; the comparison for what each Git read cost before the fence moved after exec",
+      "sources": [
+        "crates/seeddesk-mutator-backend/src/gate/process.rs",
+        "crates/seeddesk-mutator-backend/src/workspace/command.rs"
+      ],
+      "tags": [
+        "git",
+        "sandbox",
+        "spawn",
+        "fork",
+        "page_fault",
+        "draw",
+        "ui_turn"
+      ]
+    },
+    {
+      "id": "mutator.codex-accounts-layout",
+      "package": "mutator",
+      "test": "ui::view::settings::tests::benchmark_codex_accounts_layout",
+      "test_source": "crates/seeddesk-mutator/src/ui/view/settings.rs",
+      "component": "mutator",
+      "units": "listed synthetic accounts",
+      "description": "Measure the open Codex accounts page's repeated geometry with real font metrics and its linked explanation; excludes network, painting and provider state",
+      "sources": [
+        "crates/seeddesk-mutator/src/ui/view/settings.rs",
+        "crates/seeddesk-mutator-paint/src/paint.rs",
+        "crates/seeddesk-mutator-paint/src/paint/text_layout.rs",
+        "crates/seeddesk-text/src/text_layout/shaping.rs"
+      ],
+      "tags": [
+        "codex",
+        "accounts",
+        "settings",
+        "layout",
+        "font",
+        "hover"
+      ]
+    },
+    {
+      "id": "mutator.markdown",
+      "package": "mutator",
+      "test": "performance::markdown_layout",
+      "component": "mutator",
+      "units": "UTF-8 bytes",
+      "description": "Lay out synthetic Markdown paragraphs and tables with fixed font metrics",
+      "sources": [
+        "crates/seeddesk-mutator-paint/src/markdown.rs"
+      ],
+      "tags": [
+        "chat",
+        "transcript",
+        "markdown",
+        "layout",
+        "table"
+      ]
+    },
+    {
+      "id": "mutator.unmatched",
+      "package": "mutator",
+      "test": "performance::markdown_unmatched",
+      "component": "mutator",
+      "units": "UTF-8 bytes",
+      "description": "Lay out long unmatched Markdown delimiter input",
+      "sources": [
+        "crates/seeddesk-mutator-paint/src/markdown.rs"
+      ],
+      "tags": [
+        "chat",
+        "markdown",
+        "parser",
+        "adversarial"
+      ]
+    },
+    {
+      "id": "mutator.inlays",
+      "package": "mutator",
+      "test": "performance::transcript_inlays",
+      "component": "mutator",
+      "units": "UTF-8 bytes",
+      "description": "Scan large synthetic tool output for attachment/widget inlays",
+      "sources": [
+        "crates/seeddesk-mutator-backend/src/conversation.rs"
+      ],
+      "tags": [
+        "chat",
+        "tool",
+        "stream",
+        "transcript"
+      ]
+    },
+    {
+      "id": "process.accounting",
+      "package": "core",
+      "test": "process_accounting",
+      "component": "diagnostics",
+      "units": "synthetic processes",
+      "description": "Read and attribute a growing synthetic /proc tree, with a warm filesystem cache",
+      "sources": [
+        "crates/seeddesk-core/src/performance.rs"
+      ],
+      "tags": [
+        "task-manager",
+        "process",
+        "proc",
+        "cpu",
+        "memory",
+        "sampling"
+      ]
+    },
+    {
+      "id": "lock.contention",
+      "package": "core",
+      "test": "lock_contention",
+      "component": "integration",
+      "units": "acquisitions (scale varies contenders, capped at 16)",
+      "description": "Contend on a temporary kernel flock and publish real acquisition diagnostics; includes worker creation",
+      "sources": [
+        "crates/seeddesk-core/src/lock_diagnostics.rs"
+      ],
+      "tags": [
+        "lock",
+        "storage",
+        "contention",
+        "merge",
+        "mutator"
+      ]
+    },
+    {
+      "id": "mutator.vm-compose-link",
+      "package": "mutator",
+      "test": "gate::artifacts::canonical::performance_tests::benchmark_link_baseline_runtime",
+      "test_source": "crates/seeddesk-mutator-backend/src/gate/artifacts/canonical.rs",
+      "component": "mutator",
+      "units": "bytes in forty runtime executables",
+      "description": "Compose an app VM runtime by linking immutable baseline files; includes sync and cleanup on the checkout filesystem",
+      "sources": [
+        "crates/seeddesk-mutator-backend/src/gate/artifacts/canonical.rs",
+        "crates/seeddesk-mutator-backend/src/gate/artifacts/protected.rs",
+        "crates/seeddesk-core/src/build_identity.rs"
+      ],
+      "tags": [
+        "vm",
+        "build",
+        "baseline",
+        "composition",
+        "stamp",
+        "filesystem"
+      ]
+    },
+    {
+      "id": "mutator.vm-compose-stamp",
+      "package": "mutator",
+      "test": "gate::artifacts::canonical::performance_tests::benchmark_stamp_baseline_runtime",
+      "test_source": "crates/seeddesk-mutator-backend/src/gate/artifacts/canonical.rs",
+      "component": "mutator",
+      "units": "bytes in forty runtime executables",
+      "description": "Compose an app VM runtime by copying and restamping baseline files; includes sync and cleanup on the checkout filesystem",
+      "sources": [
+        "crates/seeddesk-mutator-backend/src/gate/artifacts/canonical.rs",
+        "crates/seeddesk-mutator-backend/src/gate/artifacts/protected.rs",
+        "crates/seeddesk-core/src/build_identity.rs"
+      ],
+      "tags": [
+        "vm",
+        "build",
+        "baseline",
+        "composition",
+        "stamp",
+        "filesystem"
+      ]
+    },
+    {
+      "id": "integration.app-only-cold-classification",
+      "package": "workflow",
+      "test": "app_only_cold_classification_walk",
+      "component": "integration",
+      "units": "changed application Rust files",
+      "description": "Cold standing and root source walks over the committed tree for a synthetic app-only range; no answer cache or source prefetch",
+      "sources": [
+        "crates/seeddesk-workflow/src/preview_closure.rs"
+      ],
+      "tags": [
+        "preview",
+        "classification",
+        "application",
+        "git",
+        "cold"
+      ]
+    },
+    {
+      "id": "desktop.theme-sounds",
+      "package": "desktop",
+      "test": "desktop::tests::performance_theme_sound_synthesis",
+      "test_source": "crates/seeddesk-desktop/src/tests/theme_sounds.rs",
+      "component": "desktop",
+      "units": "events",
+      "description": "Synthesize the complete shipped Paper, Sci-Fi and Conversation Pit sound palettes, including stereo and seeded variation, without a sound device; scales 1 through 16 palette repetitions per batch, reporting events. Excludes sound-server and speaker latency.",
+      "sources": [
+        "crates/seeddesk-appearance/src/appearance/theme/sounds.rs",
+        "crates/seeddesk-appearance/src/appearance/theme/sound_synthesis.rs",
+        "crates/seeddesk-appearance/themes/paper.json",
+        "crates/seeddesk-appearance/themes/sci-fi.json",
+        "crates/seeddesk-appearance/themes/conversation-pit.json"
+      ],
+      "tags": [
+        "sound",
+        "audio",
+        "theme",
+        "synthesis"
+      ]
+    },
+    {
+      "id": "desktop.theme-ambient",
+      "package": "desktop",
+      "test": "desktop::tests::performance_theme_ambient_generation",
+      "test_source": "crates/seeddesk-desktop/src/tests/theme_sounds.rs",
+      "component": "desktop",
+      "units": "seconds",
+      "description": "Generate the shipped Paper, Sci-Fi and Conversation Pit background beds at full level in the stream's 20 ms turns, including their scheduled event sounds, without a sound device; scales 1 through 64 seconds of each bed per batch, reporting seconds of audio. CPU per unit is the bed's share of one core. Excludes sound-server and speaker latency.",
+      "sources": [
+        "crates/seeddesk-appearance/src/appearance/theme/sound_ambient.rs",
+        "crates/seeddesk-appearance/src/appearance/theme/sound_synthesis.rs",
+        "crates/seeddesk-appearance/themes/paper.json",
+        "crates/seeddesk-appearance/themes/sci-fi.json",
+        "crates/seeddesk-appearance/themes/conversation-pit.json"
+      ],
+      "tags": [
+        "sound",
+        "audio",
+        "theme",
+        "synthesis",
+        "ambient"
+      ]
+    },
+    {
+      "id": "mutator.wishlist-scroll",
+      "package": "mutator",
+      "test": "ui::view::wishlist::tests::benchmark_wishlist_scroll",
+      "test_source": "crates/seeddesk-mutator/src/ui/view/wishlist/tests.rs",
+      "component": "mutator",
+      "units": "item layouts",
+      "description": "Lay out a visible wishlist screen from retained wrapping while scrolling a synthetic item",
+      "sources": [
+        "crates/seeddesk-mutator/src/ui/view/wishlist.rs"
+      ],
+      "tags": [
+        "wishlist",
+        "scroll",
+        "layout",
+        "pointer"
+      ]
+    },
+    {
+      "id": "mutator.wishlist-open",
+      "package": "mutator",
+      "test": "ui::view::wishlist::tests::benchmark_wishlist_open",
+      "test_source": "crates/seeddesk-mutator/src/ui/view/wishlist/tests.rs",
+      "component": "mutator",
+      "units": "item layouts",
+      "description": "Construct and wrap a synthetic wishlist item before its first screen",
+      "sources": [
+        "crates/seeddesk-mutator/src/ui/view/wishlist.rs"
+      ],
+      "tags": [
+        "wishlist",
+        "open",
+        "layout",
+        "text"
+      ]
+    }
+  ],
+  "components": [
+    {
+      "id": "broker",
+      "sources": [
+        "src/compositor/",
+        "src/compositor.rs",
+        "src/input_thread.rs",
+        "crates/seeddesk-core/src/model.rs",
+        "crates/seeddesk-core/src/desktop_protocol/"
+      ],
+      "evidence": "interval.phases, counters, outputs; process broker",
+      "extension": "Use the command runner around a synthetic protocol client. Real DRM/KMS, GPU, Wayland/XWayland and input latency require a granted VM or an explicitly chosen hardware session; use the VM recipe."
+    },
+    {
+      "id": "desktop",
+      "sources": [
+        "crates/seeddesk-desktop/src/desktop/"
+      ],
+      "evidence": "generation samples and desktop shell-update frame stalls",
+      "extension": "Add an ignored workload beside the generation fixtures; use the common Rust measurement support. Use the VM recipe for process boundaries and actual presentation."
+    },
+    {
+      "id": "desktop-services",
+      "sources": [
+        "crates/seeddesk-desktop/src/"
+      ],
+      "evidence": "generation/process samples; service-specific command timings",
+      "extension": "Use the command runner with a synthetic private-D-Bus client for notifications, tray, portals, sound, keyring and session services in a disposable guest. Idle locking, ScreenSaver and portal inhibition run in the headless session (src/compositor/headless/idle_lock.rs) on a private bus of a launch, on the session's clock; a performance workload for them opts into real time there. Never benchmark host power/session actions or real secrets."
+    },
+    {
+      "id": "mutator",
+      "sources": [
+        "crates/seeddesk-mutator/src/",
+        "crates/seeddesk-mutator-backend/src/"
+      ],
+      "evidence": "application_work mutator, frame stalls and the seven process-role partitions",
+      "extension": "Reuse ignored package workloads for store/stream/parser/roster operations with temporary data; use the command runner for synthetic providers, never paid live providers by default. For expanded-transcript hover under CPU saturation: make test-vm VM_MODE=mutator VM_CASE=transcript-stress (explicit diagnostic only)."
+    },
+    {
+      "id": "shared-ui",
+      "sources": [
+        "crates/seeddesk-ui/",
+        "crates/apps/",
+        "crates/seeddesk-stall-client/",
+        "crates/seeddesk-appearance/",
+        "crates/seeddesk-text/",
+        "crates/seeddesk-interaction/",
+        "crates/seeddesk-accessibility/",
+        "crates/seeddesk-ui-contract/"
+      ],
+      "evidence": "application layout/paint and component stage distributions",
+      "extension": "For the shared toolkit's own code, add an ignored workload to crates/seeddesk-desktop/src/tests/performance.rs, which links the toolkit and measures with crates/seeddesk-performance-support/; the core's own code takes one in crates/seeddesk-core/tests/performance.rs, which links no toolkit. For an application's layout, paint, font or GPU code, add an #[ignore]d #[test] in that app's src/ using seeddesk_app_ui::performance and register it under package \"app:<id>\". The toolkit viewport cases isolate the shared index, not every app renderer."
+    },
+    {
+      "id": "capture",
+      "sources": [
+        "crates/seeddesk-core/src/png.rs",
+        "src/bin/seeddesk-recorder.rs",
+        "src/compositor/services/capture.rs"
+      ],
+      "evidence": "capture phases, process counters, command wall/CPU/RSS/I/O",
+      "extension": "Generate image/audio fixtures and wrap the exact encode/export command; use capture_frames/capture_audio in a granted VM for end-to-end evidence."
+    },
+    {
+      "id": "diagnostics",
+      "sources": [
+        "crates/seeddesk-core/src/performance.rs",
+        "crates/seeddesk-core/src/diagnostics.rs",
+        "crates/seeddesk-core/src/lock_diagnostics.rs",
+        "scripts/frame_stalls.py"
+      ],
+      "evidence": "performance_snapshot, recorder workload and command resources",
+      "tags": [
+        "inotify",
+        "watcher",
+        "file descriptors",
+        "too many open files",
+        "resource limits"
+      ],
+      "extension": "Run python3 scripts/performance.py resources for descriptor limits and a bounded inotify capacity probe. Wrap a temporary recorder/lock/report fixture with the common runner. Published lock context is provenance, not proof of a current owner."
+    },
+    {
+      "id": "integration",
+      "sources": [
+        "crates/seeddesk-merge-manager/src/",
+        "crates/seeddesk-workflow/src/worktree_storage.rs",
+        "crates/seeddesk-workflow/src/preview_closure.rs",
+        "crates/seeddesk-core/src/canonical_build.rs"
+      ],
+      "evidence": "existing gate profiles and command wall/CPU/RSS/I/O",
+      "extension": "Generate temporary Git histories and benchmark pure classification/reconciliation there. Never time real merges, publish previews or mutate the canonical checkout as a workload."
+    },
+    {
+      "id": "build",
+      "sources": [
+        "scripts/",
+        "tests/vm/"
+      ],
+      "evidence": "make test-all-profile and benchmark-release-builds.py",
+      "extension": "Use existing brokered test-all-profile for complete build/VM profiling; the command runner can compare bounded unprivileged substeps. Full Repository flake soak retains its separate physical Start soak authority."
+    },
+    {
+      "id": "session",
+      "sources": [
+        "src/bin/seeddeskctl/",
+        "crates/seeddesk-core/src/authentication.rs",
+        "crates/seeddesk-core/src/sandbox.rs",
+        "crates/seeddesk-core/src/launcher.rs",
+        "crates/seeddesk-core/src/session_control.rs"
+      ],
+      "evidence": "launch latency and broker/helper process records",
+      "extension": "Use synthetic sandbox/client launches in a disposable guest with the command runner; privilege, revocation, device ownership and authentication fixtures stay inside existing VM boundaries."
+    },
+    {
+      "id": "takeover",
+      "sources": [
+        "crates/seeddesk-core/src/window_access/timing.rs",
+        "crates/seeddesk-mutator-backend/src/vm_bridge.rs",
+        "tests/vm/vm_acceptance/takeover_latency.py"
+      ],
+      "tags": [
+        "Take Over",
+        "window_control",
+        "latency",
+        "browser",
+        "MCP",
+        "model",
+        "sequence",
+        "Wayland",
+        "X11"
+      ],
+      "evidence": "Bounded continuous broker trace and per-call MCP/gateway timing; opt-in takeover-latency VM workload with captured form-response oracle.",
+      "extension": "Run make test-vm VM_MODE=mutator VM_CASE=takeover-latency for the pinned offline Chromium form on Wayland and X11, comparing separate calls with serial orchestration. Reports: .artifacts/performance/vm/. See docs/agents/reference/TAKEOVER_LATENCY.md for live-provider boundaries and synthetic replay interpretation."
+    }
+  ]
+}

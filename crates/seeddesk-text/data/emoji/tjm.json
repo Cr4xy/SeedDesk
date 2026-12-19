@@ -1,0 +1,29 @@
+{
+  "README.md": {
+    "jobs": [
+      "py-apps-catalog"
+    ]
+  },
+  "emoji.tsv": {
+    "jobs": [
+      "tests-root-lib-seeddesk-text",
+      "tests-root-nd-lib-seeddesk-text",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "py-apps-catalog"
+    ]
+  },
+  "license.txt": {
+    "jobs": [
+      "tests-root-lib-seeddesk-text",
+      "tests-root-nd-lib-seeddesk-text",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "py-apps-catalog"
+    ]
+  }
+}

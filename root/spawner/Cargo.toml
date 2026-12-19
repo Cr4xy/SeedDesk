@@ -1,0 +1,25 @@
+[package]
+name = "seeddesk-root-spawner"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "seeddesk-spawner"
+path = "main.rs"
+
+[dependencies]
+# The framing and launch mode record it shares with the root controller. Its
+# fixed build compiles this crate with the spawner's own recipe, and it uses
+# nothing but the standard library (root/scripts/host_spawner.py).
+seeddesk-root-spawner-interface = { path = "../support/spawner-interface" }
+
+[dev-dependencies]
+# The controller's typed lock acquisitions, which its tests take the launch lock through.
+seeddesk-root-lock-diagnostics = { path = "../support/lock-diagnostics" }
+seeddesk-root-atomic-file = { path = "../support/atomic-file" }
+tempfile = "3.20"
+libc = "0.2"
+serde_json = "1.0"

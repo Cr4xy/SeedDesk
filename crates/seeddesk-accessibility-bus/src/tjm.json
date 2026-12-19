@@ -1,0 +1,24 @@
+{
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-accessibility-bus",
+      "clippy-seeddesk-accessibility-bus",
+      "build-rust-accessibility-bus",
+      "tests-accessibility-bus",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "vm-desktop-services",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "clippy-seeddesk-desktop"
+    ]
+  }
+}

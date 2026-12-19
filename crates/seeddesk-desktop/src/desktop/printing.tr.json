@@ -1,0 +1,12 @@
+{
+  "pages": "Sayfalar:",
+  "all_pages": "Tümü (veya 1, 3-5 girin)",
+  "range_error": "1, 3-5 gibi sayfalar girin veya tüm sayfalar için boş bırakın.",
+  "orientation": "Yönlendirme: {orientation}",
+  "landscape": "Yatay",
+  "portrait": "Dikey",
+  "rendered_orientation": "Yönlendirme: Uygulama tarafından zaten oluşturuldu",
+  "rendered_pages": "Sayfalar: Uygulama tarafından zaten oluşturuldu",
+  "page_value": "Sayfalar: {pages}",
+  "prepare_detail": "Uygulama, PDF'yi CUPS'a göndermeden önce bu düzeni bir kez oluşturur."
+}

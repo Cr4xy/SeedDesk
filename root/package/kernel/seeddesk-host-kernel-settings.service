@@ -1,0 +1,11 @@
+[Unit]
+Description=SeedDesk host kernel settings
+DefaultDependencies=no
+After=systemd-sysctl.service systemd-udev-trigger.service
+Before=sysinit.target shutdown.target
+Conflicts=shutdown.target
+[Service]
+Type=oneshot
+TimeoutStartSec=30s
+ExecStart=/usr/bin/python3 -I -B /usr/lib/seeddesk/host-kernel-settings.py boot
+SyslogIdentifier=seeddesk-host-kernel-settings

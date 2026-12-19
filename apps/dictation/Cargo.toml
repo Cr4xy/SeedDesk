@@ -1,0 +1,86 @@
+[package]
+name = "dictation"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+license = "MIT"
+publish = false
+
+# Repository-native apps own their lockfiles and acceptance gates independently
+# of SeedDesk's root Cargo workspace.
+[workspace]
+
+[[bin]]
+name = "dictation"
+path = "src/main.rs"
+
+[dependencies]
+# The desktop-service relay this helper keeps its watch on and answers
+# through: a headless service client.
+seeddesk-app-services = { version = "*", registry = "seeddesk-app-api" }
+# The base directories the model is kept in, the lock that keeps one copy of
+# it, and the executable's stamped build identity, which the launcher probes.
+seeddesk-app-storage = { version = "*", registry = "seeddesk-app-api" }
+# The microphone recording dictation listens with.
+seeddesk-sound = { version = "*", registry = "seeddesk-app-api" }
+# Whisper, its models and their download, shared with every app that hears
+# speech.
+seeddesk-app-speech = { version = "*", registry = "seeddesk-app-api" }
+# The messages exchanged with the desktop.
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.157"
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 16
+
+# RTen 0.26 multiplies model-derived dimensions and strides without checked
+# arithmetic, then relies on those lengths before unchecked memory accesses.
+# The models are checked against their published SHA-256 before they are
+# opened; this is the same shipped-runtime hardening Text from Picture keeps.
+# Include every locked RTen crate and this app; keep the overrides in step
+# with the lockfile when updating the inference stack.
+[profile.release.package.dictation]
+overflow-checks = true
+
+[profile.release.package.seeddesk-app-speech]
+overflow-checks = true
+
+[profile.release.package.rten]
+overflow-checks = true
+
+[profile.release.package.rten-base]
+overflow-checks = true
+
+[profile.release.package.rten-gemm]
+overflow-checks = true
+
+[profile.release.package.rten-onnx]
+overflow-checks = true
+
+[profile.release.package.rten-parallel]
+overflow-checks = true
+
+[profile.release.package.rten-shape-inference]
+overflow-checks = true
+
+[profile.release.package.rten-simd]
+overflow-checks = true
+
+[profile.release.package.rten-tensor]
+overflow-checks = true
+
+[profile.release.package.rten-vecmath]
+overflow-checks = true
+
+[profile.test]
+# The tests run the spectrogram over seconds of samples; unoptimized they
+# would take far longer than the arithmetic deserves.
+opt-level = 2
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

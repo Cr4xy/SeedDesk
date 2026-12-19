@@ -1,0 +1,35 @@
+# The wire formats between the session's services, the desktop and apps: GVfs,
+# network locations, removable devices, the account service socket, and the
+# Background, Camera, OBEX and resource-choice vocabularies. Nothing here owns
+# a device, a window or a policy, so seeddesk-core and seeddesk-app-services
+# both build on it, and no app reaches the core through it.
+[package]
+name = "seeddesk-service-wire"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[features]
+# `user_service_socket::autobind`, for the tests of a package whose own test
+# services listen on a kernel-chosen abstract name. Only test builds ask for it.
+test-support = []
+
+[dependencies]
+# The network-locations protocol reexports the shared filesystem scheduling policy;
+# a service's clients read the account of the peer they reached.
+seeddesk-filesystem = { path = "../seeddesk-filesystem" }
+# A GVfs frame exchange waits for its socket to become ready, never for time.
+seeddesk-wait = { path = "../seeddesk-wait" }
+# Peer credentials on accepted connections, descriptor passing and nonblocking sends on the service sockets.
+rustix = { version = "=1.1.6", features = ["fs", "net"] }
+# Every request and reply is a bounded JSON document.
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.157"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

@@ -1,0 +1,166 @@
+[
+ {
+  "file": "hold login.*\n",
+  "verdict": "on"
+ },
+ {
+  "file": "hold account_broker.supervision\n",
+  "verdict": "on"
+ },
+ {
+  "file": "hold account_broker.supervision\nhold login.*\nadvance account_broker.supervision 31000\n",
+  "verdict": "on"
+ },
+ {
+  "file": "# root's clock for a test\nhold login.cleanup\n",
+  "verdict": "on"
+ },
+ {
+  "file": "hold login.opened",
+  "verdict": "on"
+ },
+ {
+  "file": "\n\nhold login.mounts\n\n",
+  "verdict": "on"
+ },
+ {
+  "file": "hold login.*\nadvance login.* 3600000\n",
+  "verdict": "on"
+ },
+ {
+  "file": "hold login.*\nadvance login.opened 0\n",
+  "verdict": "on"
+ },
+ {
+  "file": "hold login.preparation\nhold login.dm_request\nhold login.logind_call\nhold login.supervisor_handoff\n",
+  "verdict": "on"
+ },
+ {
+  "file": "",
+  "verdict": "holds nothing"
+ },
+ {
+  "file": "\n",
+  "verdict": "holds nothing"
+ },
+ {
+  "file": "# nothing held\n",
+  "verdict": "holds nothing"
+ },
+ {
+  "file": "advance login.* 5\n",
+  "verdict": "holds nothing"
+ },
+ {
+  "file": "hold broker.*\n",
+  "verdict": "refused"
+ },
+ {
+  "file": "hold mutator.*\n",
+  "verdict": "refused"
+ },
+ {
+  "file": "hold account_broker.*\n",
+  "verdict": "refused"
+ },
+ {
+  "file": "hold account_broker.crash_report\n",
+  "verdict": "refused"
+ },
+ {
+  "file": "hold login.unknown\n",
+  "verdict": "refused"
+ },
+ {
+  "file": "hold Login.opened\n",
+  "verdict": "refused"
+ },
+ {
+  "file": "hold login*\n",
+  "verdict": "refused"
+ },
+ {
+  "file": "hold .*\n",
+  "verdict": "refused"
+ },
+ {
+  "file": "hold *\n",
+  "verdict": "refused"
+ },
+ {
+  "file": "hold\n",
+  "verdict": "refused"
+ },
+ {
+  "file": "hold login.* login.opened\n",
+  "verdict": "refused"
+ },
+ {
+  "file": "hold\tlogin.*\n",
+  "verdict": "refused"
+ },
+ {
+  "file": "hold  login.*\n",
+  "verdict": "refused"
+ },
+ {
+  "file": "hold login.* \n",
+  "verdict": "refused"
+ },
+ {
+  "file": " hold login.*\n",
+  "verdict": "refused"
+ },
+ {
+  "file": "hold login.*\r\n",
+  "verdict": "refused"
+ },
+ {
+  "file": "hold login.*\u000b\n",
+  "verdict": "refused"
+ },
+ {
+  "file": "# a comment \u001c\nhold login.*\n",
+  "verdict": "refused"
+ },
+ {
+  "file": "hold login.opened\u00e9\n",
+  "verdict": "refused"
+ },
+ {
+  "file": "advance login.* 3600001\n",
+  "verdict": "refused"
+ },
+ {
+  "file": "advance login.* 18446744073709551615\n",
+  "verdict": "refused"
+ },
+ {
+  "file": "advance login.* 00000001\n",
+  "verdict": "refused"
+ },
+ {
+  "file": "advance login.* -5\n",
+  "verdict": "refused"
+ },
+ {
+  "file": "advance login.* +5\n",
+  "verdict": "refused"
+ },
+ {
+  "file": "advance login.* 1e3\n",
+  "verdict": "refused"
+ },
+ {
+  "file": "advance login.*\n",
+  "verdict": "refused"
+ },
+ {
+  "file": "freeze login.*\n",
+  "verdict": "refused"
+ },
+ {
+  "file": "hold login.*\nadvance broker.generation_response 5\n",
+  "verdict": "refused"
+ }
+]

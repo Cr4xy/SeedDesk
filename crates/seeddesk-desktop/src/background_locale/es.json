@@ -1,0 +1,33 @@
+{
+  "Don't allow this time": "No permitir esta vez",
+  "Always block": "Bloquear siempre",
+  "Allow this time and enable login startup": "Permitir esta vez y activar el inicio al iniciar sesión",
+  "Always allow and enable login startup": "Permitir siempre y activar el inicio al iniciar sesión",
+  "Allow this time": "Permitir esta vez",
+  "Always allow": "Permitir siempre",
+  "Keep as it is": "Dejar como está",
+  "Start a separate instance at next login": "Iniciar una instancia independiente en el próximo inicio de sesión",
+  "Confirm change": "Confirmar el cambio",
+  "This app wants to keep working in the background.": "Esta aplicación quiere seguir funcionando en segundo plano.",
+  "Reason given by the app:": "Motivo indicado por la aplicación:",
+  "Allowing also enables this app to start at login.": "Al permitirlo, también se activa el inicio de esta aplicación al iniciar sesión.",
+  "Login startup is unavailable for this request and will not be enabled. Background access can be allowed independently.": "El inicio al iniciar sesión no está disponible para esta solicitud y no se activará. El acceso en segundo plano se puede permitir por separado.",
+  "This change will disable this app's existing login startup.": "Este cambio desactivará el inicio actual de esta aplicación al iniciar sesión.",
+  "No change requested.": "No se solicitó ningún cambio.",
+  "Block background access and disable this app's login startup?": "¿Bloquear el acceso en segundo plano y desactivar el inicio de esta aplicación al iniciar sesión?",
+  "Forget the remembered background choice and remove this app's login startup?": "¿Olvidar la elección guardada sobre el segundo plano y quitar el inicio de esta aplicación al iniciar sesión?",
+  "Remove this app's login startup?": "¿Quitar el inicio de esta aplicación al iniciar sesión?",
+  "Disable this app's login startup?": "¿Desactivar el inicio de esta aplicación al iniciar sesión?",
+  "Start a separate instance at next login. This may start another copy even when a running instance cannot be detected.": "Iniciar una instancia independiente en el próximo inicio de sesión. Esto puede iniciar otra copia aunque no se pueda detectar una instancia en ejecución.",
+  "Scroll up": "Desplazar hacia arriba",
+  "Scroll down": "Desplazar hacia abajo",
+  "Allow background activity?": "¿Permitir la actividad en segundo plano?",
+  "Change background access?": "¿Cambiar el acceso en segundo plano?",
+  "Background request": "Solicitud en segundo plano",
+  "Background permission is cooperative. Revoking it does not stop or freeze an unrestricted app.": "El permiso en segundo plano depende de la cooperación de la aplicación. Revocarlo no detiene ni congela una aplicación sin restricciones.",
+  "waiting": {
+    "one": "{count} solicitud en segundo plano más en espera",
+    "many": "{count} de solicitudes en segundo plano más en espera",
+    "other": "{count} solicitudes en segundo plano más en espera"
+  }
+}

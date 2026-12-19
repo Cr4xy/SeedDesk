@@ -1,0 +1,17 @@
+{
+  "title": "Ekrandan bir renk seçin",
+  "begin": "Renk seç",
+  "confirm": "Rengi kullan",
+  "cancel": "İptal",
+  "question.intro": "Bu uygulama ekranınızdan bir renk okumak istiyor.",
+  "question.freeze": "Renk seç ekranı dondurur. Henüz hiçbir şey paylaşılmaz.",
+  "question.confirm": "Bir pikseli onaylamak yalnızca rengini paylaşır. Esc iptal eder.",
+  "selecting.point": "Dondurulmuş ekrandan bir piksel seçmek için işaretçiyi hareket ettirin.",
+  "selecting.keys": "Ok tuşları bir piksel taşır. Tab / Shift+Tab ekran değiştirir.",
+  "selecting.confirm": "Paylaşmak için bir piksele tıklayın, Rengi kullan'ı seçin veya Enter'a basın. Esc iptal eder.",
+  "requester.identified": "İsteyen",
+  "requester.unidentified": "SeedDesk, isteyen programı belirleyemiyor.",
+  "target.coordinates": "{output}: {x}, {y}",
+  "target.none": "Seçmek için ekrandaki bir pikseli gösterin.",
+  "question.status": "Renk paylaşmadan iptal edebilirsiniz."
+}

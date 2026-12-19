@@ -1,0 +1,1158 @@
+schema = 1
+id = "settings"
+title = "Settings"
+description = "Every setting of this desktop in one window: appearance and fonts, language and region, date, time and time zone, keyboard layouts and shortcuts, mouse and touchpad, sound and microphones, Bluetooth, network, printers, startup applications, keyrings and passwords, and asset repositories"
+# The title and the description are searched as well, so these are the words
+# a person types that neither of them already starts.
+keywords = [
+    "preferences",
+    "control panel",
+    "configuration",
+    "system settings",
+    "wallpaper",
+    "background",
+    "display",
+    "wifi",
+    "ethernet",
+    "vpn",
+    "clock",
+    "timezone",
+    "volume",
+    "trackpad",
+    "autostart",
+    "locale",
+]
+binary = "settings"
+width = 1280
+height = 800
+icon = "icon.png"
+# The network page keeps its warnings on the desktop's list for the whole
+# session, window or no window.
+background = true
+# File Explorer's Set as desktop background hands over a picture, which the
+# appearance page imports and applies.
+open_path = true
+
+[locales.de]
+title = "Einstellungen"
+description = "Alle Einstellungen dieses Desktops in einem Fenster: Erscheinungsbild und Schriften, Sprache und Region, Datum, Uhrzeit und Zeitzone, Tastaturbelegungen und Tastenkürzel, Maus und Touchpad, Klang und Mikrofone, Bluetooth, Netzwerk, Drucker, Autostart-Apps, Schlüsselbunde und Passwörter sowie Asset-Repositories"
+keywords = ["Systemeinstellungen", "Konfiguration", "Systemsteuerung", "Hintergrundbild", "Bildschirm", "WLAN", "Netzwerk", "Uhr", "Zeitzone", "Lautstärke", "Tastatur", "Maus", "Barrierefreiheit", "Autostart", "Sprache", "Region"]
+
+[locales.fr]
+title = "Paramètres"
+description = "Tous les paramètres de ce bureau dans une seule fenêtre : apparence et polices, langue et région, date, heure et fuseau horaire, dispositions du clavier et raccourcis, souris et pavé tactile, son et microphones, Bluetooth, réseau, imprimantes, applications au démarrage, trousseaux de clés et mots de passe, et dépôts de ressources"
+keywords = ["préférences", "configuration", "panneau de configuration", "réglages", "fond d'écran", "arrière-plan", "écran", "Wi-Fi", "Ethernet", "VPN", "horloge", "volume", "accessibilité", "démarrage automatique", "paramètres régionaux"]
+
+[locales.es]
+title = "Configuración"
+description = "Todos los ajustes de este escritorio en una sola ventana: apariencia y fuentes, idioma y región, fecha, hora y zona horaria, distribuciones de teclado y atajos, mouse y panel táctil, sonido y micrófonos, Bluetooth, red, impresoras, aplicaciones de inicio, llaveros y contraseñas, y repositorios de recursos"
+keywords = ["preferencias", "panel de control", "configuración del sistema", "fondo de pantalla", "fondo", "pantalla", "Wi-Fi", "Ethernet", "VPN", "reloj", "volumen", "ratón", "accesibilidad", "inicio automático"]
+
+[locales.pt_BR]
+title = "Configurações"
+description = "Todas as configurações desta área de trabalho em uma só janela: aparência e fontes, idioma e região, data, hora e fuso horário, layouts de teclado e atalhos, mouse e touchpad, som e microfones, Bluetooth, rede, impressoras, aplicativos de inicialização, chaveiros e senhas, e repositórios de recursos"
+keywords = ["preferências", "ajustes", "painel de controle", "papel de parede", "plano de fundo", "tela", "monitor", "Wi-Fi", "Ethernet", "VPN", "relógio", "volume", "acessibilidade", "inicialização automática"]
+
+[locales.it]
+title = "Impostazioni"
+description = "Tutte le impostazioni di questo desktop in un'unica finestra: aspetto e caratteri, lingua e regione, data, ora e fuso orario, layout di tastiera e scorciatoie, mouse e touchpad, audio e microfoni, Bluetooth, rete, stampanti, applicazioni all'avvio, portachiavi e password, e repository di risorse"
+keywords = ["preferenze", "configurazione", "pannello di controllo", "sfondo", "sfondo del desktop", "schermo", "display", "Wi-Fi", "Ethernet", "VPN", "orologio", "volume", "accessibilità", "avvio automatico", "localizzazione"]
+
+[locales.nl]
+title = "Instellingen"
+description = "Alle instellingen van dit bureaublad in één venster: uiterlijk en lettertypen, taal en regio, datum, tijd en tijdzone, toetsenbordindelingen en sneltoetsen, muis en touchpad, geluid en microfoons, Bluetooth, netwerk, printers, opstarttoepassingen, sleutelbossen en wachtwoorden, en asset-repository's"
+keywords = ["voorkeuren", "configuratie", "configuratiescherm", "systeeminstellingen", "achtergrond", "bureaubladachtergrond", "beeldscherm", "wifi", "ethernet", "VPN", "klok", "volume", "toegankelijkheid", "automatisch starten", "landinstellingen"]
+
+[locales.pl]
+title = "Ustawienia"
+description = "Wszystkie ustawienia tego pulpitu w jednym oknie: wygląd i czcionki, język i region, data, godzina i strefa czasowa, układy klawiatury i skróty, mysz i touchpad, dźwięk i mikrofony, Bluetooth, sieć, drukarki, aplikacje autostartu, bazy kluczy i hasła oraz repozytoria zasobów"
+keywords = ["preferencje", "konfiguracja", "panel sterowania", "tapeta", "tło", "ekran", "monitor", "Wi-Fi", "Ethernet", "VPN", "zegar", "głośność", "ułatwienia dostępu", "lokalizacja"]
+
+[locales.ru]
+title = "Настройки"
+description = "Все настройки этого рабочего стола в одном окне: внешний вид и шрифты, язык и регион, дата, время и часовой пояс, раскладки клавиатуры и сочетания клавиш, мышь и сенсорная панель, звук и микрофоны, Bluetooth, сеть, принтеры, автозапуск приложений, связки ключей и пароли, а также репозитории ресурсов"
+keywords = ["параметры", "конфигурация", "панель управления", "системные настройки", "обои", "фон", "экран", "дисплей", "Wi-Fi", "Ethernet", "VPN", "часы", "громкость", "тачпад", "специальные возможности", "локаль"]
+
+[locales.uk]
+title = "Налаштування"
+description = "Усі налаштування цієї стільниці в одному вікні: вигляд і шрифти, мова та регіон, дата, час і часовий пояс, розкладки клавіатури та комбінації клавіш, миша та сенсорна панель, звук і мікрофони, Bluetooth, мережа, принтери, автозапуск програм, в'язки ключів і паролі, а також репозиторії ресурсів"
+keywords = ["параметри", "конфігурація", "панель керування", "системні налаштування", "шпалери", "фон", "екран", "дисплей", "Wi-Fi", "Ethernet", "VPN", "годинник", "гучність", "тачпад", "спеціальні можливості", "локаль"]
+
+[locales.tr]
+title = "Ayarlar"
+description = "Bu masaüstünün tüm ayarları tek pencerede: görünüm ve yazı tipleri, dil ve bölge, tarih, saat ve saat dilimi, klavye düzenleri ve kısayollar, fare ve dokunmatik yüzey, ses ve mikrofonlar, Bluetooth, ağ, yazıcılar, başlangıç uygulamaları, anahtarlıklar ve parolalar ile varlık depoları"
+keywords = ["tercihler", "yapılandırma", "denetim masası", "kontrol paneli", "sistem ayarları", "duvar kağıdı", "arka plan", "ekran", "Wi-Fi", "Ethernet", "VPN", "ses düzeyi", "erişilebilirlik", "otomatik başlatma", "yerel ayar"]
+
+[locales.zh_CN]
+title = "设置"
+description = "在一个窗口中提供此桌面的所有设置：外观和字体、语言和区域、日期、时间和时区、键盘布局和快捷键、鼠标和触摸板、声音和麦克风、Bluetooth、网络、打印机、自启动应用、密钥环和密码，以及资源仓库"
+keywords = ["首选项", "偏好设置", "配置", "控制面板", "系统设置", "壁纸", "桌面背景", "显示器", "屏幕", "无线网络", "以太网", "VPN", "时钟", "音量", "无障碍", "开机启动"]
+
+[locales.ko]
+title = "설정"
+description = "이 데스크톱의 모든 설정을 한 창에서: 모양 및 글꼴, 언어 및 지역, 날짜, 시간 및 시간대, 키보드 배열 및 단축키, 마우스 및 터치패드, 소리 및 마이크, Bluetooth, 네트워크, 프린터, 시작 프로그램, 키링 및 암호, 에셋 저장소"
+keywords = ["환경 설정", "구성", "제어판", "시스템 설정", "배경 화면", "바탕 화면", "디스플레이", "화면", "와이파이", "이더넷", "VPN", "시계", "볼륨", "접근성", "자동 시작", "로캘"]
+
+[locales.ja]
+title = "設定"
+description = "このデスクトップのすべての設定を1つのウィンドウで：外観とフォント、言語と地域、日付・時刻・タイムゾーン、キーボードレイアウトとショートカット、マウスとタッチパッド、サウンドとマイク、Bluetooth、ネットワーク、プリンター、スタートアップアプリ、キーリングとパスワード、アセットリポジトリ"
+keywords = ["環境設定", "構成", "コントロールパネル", "システム設定", "壁紙", "背景", "ディスプレイ", "画面", "Wi-Fi", "イーサネット", "VPN", "時計", "音量", "アクセシビリティ", "自動起動", "ロケール"]
+
+# Named places Start's search can open this window at. Each section is
+# one `activation::page_of` answers to, which the activation tests hold it to.
+
+[[places]]
+section = "appearance"
+title = "Appearance"
+keywords = ["Desktop background", "Wallpaper", "Background picture", "Lock screen background", "Accent color", "Fonts", "Text size"]
+[places.locales.de]
+title = "Erscheinungsbild"
+keywords = ["Desktophintergrund", "Hintergrundbild", "Hintergrund des Sperrbildschirms", "Akzentfarbe", "Schriftarten", "Textgröße"]
+[places.locales.fr]
+title = "Apparence"
+[places.locales.es]
+title = "Apariencia"
+[places.locales.pt_BR]
+title = "Aparência"
+[places.locales.it]
+title = "Aspetto"
+[places.locales.nl]
+title = "Uiterlijk"
+[places.locales.pl]
+title = "Wygląd"
+[places.locales.ru]
+title = "Внешний вид"
+[places.locales.uk]
+title = "Вигляд"
+[places.locales.tr]
+title = "Görünüm"
+[places.locales.zh_CN]
+title = "外观"
+[places.locales.ko]
+title = "모양"
+[places.locales.ja]
+title = "外観"
+
+[[places]]
+section = "fun"
+title = "Fun"
+keywords = ["Pointer fun", "Pointer swing", "Swinging pointer", "Pendulum", "Double pendulum", "Weight", "Gravity", "Bounce off screen edges", "Sleeping pointer", "Falling asleep", "Dizzy pointer", "Comet tail", "Typing sparks", "Sparks", "Typing streak", "Combo"]
+[places.locales.de]
+title = "Spaß"
+keywords = ["Spaß mit dem Zeiger", "Zeigerschwung", "Schwingender Zeiger", "Pendel", "Doppelpendel", "Gewicht", "Schwerkraft", "Am Bildschirmrand abprallen", "Schlafender Zeiger", "Einschlafen", "Schwindeliger Zeiger", "Kometenschweif", "Funken beim Tippen", "Funken", "Tippserie", "Combo"]
+
+[[places]]
+section = "accessibility"
+title = "Accessibility"
+keywords = ["Screen reader", "Screen magnification", "Zoom", "Sticky keys", "Slow keys", "Bounce keys", "Mouse keys", "High contrast", "Reduce motion", "Pointer size"]
+[places.locales.de]
+title = "Barrierefreiheit"
+keywords = ["Bildschirmleser", "Bildschirmvergrößerung", "Vergrößerung", "Einrastfunktion", "Tastenverzögerung", "Anschlagverzögerung", "Tastaturmaus", "Hoher Kontrast", "Bewegung reduzieren", "Zeigergröße"]
+[places.locales.fr]
+title = "Accessibilité"
+[places.locales.es]
+title = "Accesibilidad"
+[places.locales.pt_BR]
+title = "Acessibilidade"
+[places.locales.it]
+title = "Accessibilità"
+[places.locales.nl]
+title = "Toegankelijkheid"
+[places.locales.pl]
+title = "Ułatwienia dostępu"
+[places.locales.ru]
+title = "Специальные возможности"
+[places.locales.uk]
+title = "Спеціальні можливості"
+[places.locales.tr]
+title = "Erişilebilirlik"
+[places.locales.zh_CN]
+title = "无障碍"
+[places.locales.ko]
+title = "접근성"
+[places.locales.ja]
+title = "アクセシビリティ"
+
+[[places]]
+section = "language"
+title = "Language & Region"
+keywords = ["Interface language", "Region", "Date format", "Time format", "Number format", "Measurement units"]
+[places.locales.de]
+title = "Sprache und Region"
+keywords = ["Oberflächensprache", "Region", "Datumsformat", "Uhrzeitformat", "Zahlenformat", "Maßeinheiten"]
+[places.locales.fr]
+title = "Langue et région"
+[places.locales.es]
+title = "Idioma y región"
+[places.locales.pt_BR]
+title = "Idioma e região"
+[places.locales.it]
+title = "Lingua e regione"
+[places.locales.nl]
+title = "Taal en regio"
+[places.locales.pl]
+title = "Język i region"
+[places.locales.ru]
+title = "Язык и регион"
+[places.locales.uk]
+title = "Мова та регіон"
+[places.locales.tr]
+title = "Dil ve Bölge"
+[places.locales.zh_CN]
+title = "语言和区域"
+[places.locales.ko]
+title = "언어 및 지역"
+[places.locales.ja]
+title = "言語と地域"
+
+[[places]]
+section = "time"
+title = "Date & Time"
+keywords = ["Time zone", "Automatic time synchronization", "Network time (NTP)", "Set the date and time manually"]
+[places.locales.de]
+title = "Datum und Uhrzeit"
+keywords = ["Zeitzone", "Automatische Zeitsynchronisierung", "Netzwerkzeit (NTP)", "Datum und Uhrzeit manuell einstellen"]
+[places.locales.fr]
+title = "Date et heure"
+[places.locales.es]
+title = "Fecha y hora"
+[places.locales.pt_BR]
+title = "Data e hora"
+[places.locales.it]
+title = "Data e ora"
+[places.locales.nl]
+title = "Datum en tijd"
+[places.locales.pl]
+title = "Data i godzina"
+[places.locales.ru]
+title = "Дата и время"
+[places.locales.uk]
+title = "Дата і час"
+[places.locales.tr]
+title = "Tarih ve Saat"
+[places.locales.zh_CN]
+title = "日期和时间"
+[places.locales.ko]
+title = "날짜 및 시간"
+[places.locales.ja]
+title = "日付と時刻"
+
+[[places]]
+section = "account"
+title = "Account"
+keywords = ["Full name", "Account picture", "Avatar", "Change password"]
+[places.locales.de]
+title = "Benutzerkonto"
+keywords = ["Vollständiger Name", "Kontobild", "Avatar", "Passwort ändern"]
+[places.locales.fr]
+title = "Compte utilisateur"
+[places.locales.es]
+title = "Cuenta de usuario"
+[places.locales.pt_BR]
+title = "Conta de usuário"
+[places.locales.it]
+title = "Account utente"
+[places.locales.nl]
+title = "Account"
+[places.locales.pl]
+title = "Konto"
+[places.locales.ru]
+title = "Учётная запись"
+[places.locales.uk]
+title = "Обліковий запис"
+[places.locales.tr]
+title = "Hesap"
+[places.locales.zh_CN]
+title = "账户"
+[places.locales.ko]
+title = "계정"
+[places.locales.ja]
+title = "アカウント"
+
+[[places]]
+section = "notifications"
+title = "Notifications"
+keywords = ["Do Not Disturb", "App notifications", "Notification history"]
+[places.locales.de]
+title = "Benachrichtigungen"
+keywords = ["Nicht stören", "App-Benachrichtigungen", "Benachrichtigungsverlauf"]
+[places.locales.fr]
+title = "Notifications"
+[places.locales.es]
+title = "Notificaciones"
+[places.locales.pt_BR]
+title = "Notificações"
+[places.locales.it]
+title = "Notifiche"
+[places.locales.nl]
+title = "Meldingen"
+[places.locales.pl]
+title = "Powiadomienia"
+[places.locales.ru]
+title = "Уведомления"
+[places.locales.uk]
+title = "Сповіщення"
+[places.locales.tr]
+title = "Bildirimler"
+[places.locales.zh_CN]
+title = "通知"
+[places.locales.ko]
+title = "알림"
+[places.locales.ja]
+title = "通知"
+
+[[places]]
+section = "clipboard"
+title = "Clipboard"
+keywords = ["Clipboard history", "Remember what I copy", "Copies to keep", "Never remember copies from", "Forget all kept copies"]
+[places.locales.de]
+title = "Zwischenablage"
+keywords = ["Verlauf der Zwischenablage", "Kopiertes merken", "Zu behaltende Kopien", "Kopien nie merken von", "Alle behaltenen Kopien vergessen"]
+[places.locales.fr]
+title = "Presse-papiers"
+[places.locales.es]
+title = "Portapapeles"
+[places.locales.pt_BR]
+title = "Área de transferência"
+[places.locales.it]
+title = "Appunti"
+[places.locales.nl]
+title = "Klembord"
+[places.locales.pl]
+title = "Schowek"
+[places.locales.ru]
+title = "Буфер обмена"
+[places.locales.uk]
+title = "Буфер обміну"
+[places.locales.tr]
+title = "Pano"
+[places.locales.zh_CN]
+title = "剪贴板"
+[places.locales.ko]
+title = "클립보드"
+[places.locales.ja]
+title = "クリップボード"
+
+[[places]]
+section = "keyboard"
+title = "Keyboard layouts"
+keywords = ["Add a layout", "Layout switching shortcut", "Layouts in use"]
+[places.locales.de]
+title = "Tastaturbelegungen"
+keywords = ["Tastaturbelegung hinzufügen", "Tastenkürzel zum Belegungswechsel", "Verwendete Belegungen"]
+[places.locales.fr]
+title = "Dispositions du clavier"
+[places.locales.es]
+title = "Distribuciones de teclado"
+[places.locales.pt_BR]
+title = "Layouts de teclado"
+[places.locales.it]
+title = "Layout di tastiera"
+[places.locales.nl]
+title = "Toetsenbordindelingen"
+[places.locales.pl]
+title = "Układy klawiatury"
+[places.locales.ru]
+title = "Раскладки клавиатуры"
+[places.locales.uk]
+title = "Розкладки клавіатури"
+[places.locales.tr]
+title = "Klavye düzenleri"
+[places.locales.zh_CN]
+title = "键盘布局"
+[places.locales.ko]
+title = "키보드 배열"
+[places.locales.ja]
+title = "キーボードレイアウト"
+
+[[places]]
+section = "keyboard-typing"
+title = "Key repeat"
+keywords = ["Repeat delay", "Repeat speed", "Typing"]
+[places.locales.de]
+title = "Tastenwiederholung"
+keywords = ["Verzögerung der Wiederholung", "Geschwindigkeit der Wiederholung", "Texteingabe"]
+[places.locales.fr]
+title = "Répétition des touches"
+[places.locales.es]
+title = "Repetición de teclas"
+[places.locales.pt_BR]
+title = "Repetição de teclas"
+[places.locales.it]
+title = "Ripetizione dei tasti"
+[places.locales.nl]
+title = "Toetsherhaling"
+[places.locales.pl]
+title = "Powtarzanie klawiszy"
+[places.locales.ru]
+title = "Повтор клавиш"
+[places.locales.uk]
+title = "Повторення клавіш"
+[places.locales.tr]
+title = "Tuş tekrarı"
+[places.locales.zh_CN]
+title = "按键重复"
+[places.locales.ko]
+title = "키 반복"
+[places.locales.ja]
+title = "キーリピート"
+
+[[places]]
+section = "shortcuts"
+title = "Application shortcuts"
+keywords = ["Global shortcuts", "Push to talk"]
+[places.locales.de]
+title = "App-Tastenkürzel"
+keywords = ["Globale Tastenkürzel", "Sprechtaste"]
+[places.locales.fr]
+title = "Raccourcis des applications"
+[places.locales.es]
+title = "Atajos de aplicaciones"
+[places.locales.pt_BR]
+title = "Atalhos de aplicativos"
+[places.locales.it]
+title = "Scorciatoie delle applicazioni"
+[places.locales.nl]
+title = "Sneltoetsen voor apps"
+[places.locales.pl]
+title = "Skróty aplikacji"
+[places.locales.ru]
+title = "Сочетания клавиш приложений"
+[places.locales.uk]
+title = "Комбінації клавіш програм"
+[places.locales.tr]
+title = "Uygulama kısayolları"
+[places.locales.zh_CN]
+title = "应用快捷键"
+[places.locales.ko]
+title = "앱 단축키"
+[places.locales.ja]
+title = "アプリのショートカット"
+
+[[places]]
+section = "desktop-shortcuts"
+title = "Desktop shortcuts"
+keywords = ["Keyboard shortcuts", "Shortcuts", "Key bindings", "Custom commands", "Super+Escape shutdown shortcut"]
+[places.locales.de]
+title = "Desktop-Tastenkürzel"
+keywords = ["Tastenkürzel", "Eigene Befehle", "Tastenkürzel Super+Escape zum Herunterfahren"]
+[places.locales.fr]
+title = "Raccourcis du bureau"
+[places.locales.es]
+title = "Atajos del escritorio"
+[places.locales.pt_BR]
+title = "Atalhos da área de trabalho"
+[places.locales.it]
+title = "Scorciatoie del desktop"
+[places.locales.nl]
+title = "Sneltoetsen voor het bureaublad"
+[places.locales.pl]
+title = "Skróty pulpitu"
+[places.locales.ru]
+title = "Сочетания клавиш рабочего стола"
+[places.locales.uk]
+title = "Комбінації клавіш стільниці"
+[places.locales.tr]
+title = "Masaüstü kısayolları"
+[places.locales.zh_CN]
+title = "桌面快捷键"
+[places.locales.ko]
+title = "데스크톱 단축키"
+[places.locales.ja]
+title = "デスクトップのショートカット"
+
+[[places]]
+section = "dictation"
+title = "Dictation"
+keywords = ["Use dictation", "Speech model", "Language you speak", "Voice typing", "Speech to text"]
+[places.locales.de]
+title = "Diktieren"
+keywords = ["Diktieren verwenden", "Sprachmodell", "Gesprochene Sprache", "Spracheingabe", "Sprache zu Text"]
+
+[[places]]
+section = "mouse"
+title = "Mouse & Touchpad"
+keywords = ["Pointer speed", "Pointer acceleration", "Left-handed mouse", "Natural scrolling", "Tap to click", "Touchpad"]
+[places.locales.de]
+title = "Maus und Touchpad"
+keywords = ["Zeigergeschwindigkeit", "Zeigerbeschleunigung", "Maus für Linkshänder", "Natürliches Scrollen", "Tippen zum Klicken", "Touchpad"]
+[places.locales.fr]
+title = "Souris et pavé tactile"
+[places.locales.es]
+title = "Mouse y panel táctil"
+[places.locales.pt_BR]
+title = "Mouse e touchpad"
+[places.locales.it]
+title = "Mouse e touchpad"
+[places.locales.nl]
+title = "Muis en touchpad"
+[places.locales.pl]
+title = "Mysz i touchpad"
+[places.locales.ru]
+title = "Мышь и сенсорная панель"
+[places.locales.uk]
+title = "Миша та сенсорна панель"
+[places.locales.tr]
+title = "Fare ve Dokunmatik Yüzey"
+[places.locales.zh_CN]
+title = "鼠标和触摸板"
+[places.locales.ko]
+title = "마우스 및 터치패드"
+[places.locales.ja]
+title = "マウスとタッチパッド"
+
+[[places]]
+section = "touchpad-gestures"
+title = "Touchpad gestures"
+keywords = ["Swipes", "Three-finger swipe", "Four-finger swipe", "Switch desktops", "Window switcher"]
+[places.locales.de]
+title = "Touchpad-Gesten"
+keywords = ["Wischbewegungen", "Wischen mit drei Fingern", "Wischen mit vier Fingern", "Desktops wechseln", "Fensterwechsler"]
+[places.locales.fr]
+title = "Gestes du pavé tactile"
+[places.locales.es]
+title = "Gestos del panel táctil"
+[places.locales.pt_BR]
+title = "Gestos do touchpad"
+[places.locales.it]
+title = "Gesti del touchpad"
+[places.locales.nl]
+title = "Touchpadgebaren"
+[places.locales.pl]
+title = "Gesty touchpada"
+[places.locales.ru]
+title = "Жесты сенсорной панели"
+[places.locales.uk]
+title = "Жести сенсорної панелі"
+[places.locales.tr]
+title = "Dokunmatik yüzey hareketleri"
+[places.locales.zh_CN]
+title = "触摸板手势"
+[places.locales.ko]
+title = "터치패드 제스처"
+[places.locales.ja]
+title = "タッチパッドジェスチャー"
+
+[[places]]
+section = "tablet"
+title = "Pen & Tablet"
+keywords = ["Pen", "Tablet", "Active area", "Pressure curve", "Pen buttons"]
+[places.locales.de]
+title = "Stift & Grafiktablett"
+keywords = ["Stift", "Grafiktablett", "Aktiver Bereich", "Druckkurve", "Stifttasten"]
+[places.locales.fr]
+title = "Stylet et tablette graphique"
+[places.locales.es]
+title = "Lápiz y tableta digitalizadora"
+[places.locales.pt_BR]
+title = "Caneta e mesa digitalizadora"
+[places.locales.it]
+title = "Penna e tavoletta grafica"
+[places.locales.nl]
+title = "Pen en tekentablet"
+[places.locales.pl]
+title = "Pióro i tablet graficzny"
+[places.locales.ru]
+title = "Перо и графический планшет"
+[places.locales.uk]
+title = "Перо та графічний планшет"
+[places.locales.tr]
+title = "Kalem ve Tablet"
+[places.locales.zh_CN]
+title = "手写笔和数位板"
+[places.locales.ko]
+title = "펜 및 태블릿"
+[places.locales.ja]
+title = "ペンとタブレット"
+
+[[places]]
+section = "sound"
+title = "Sound"
+keywords = ["Volume", "Mute", "Event sounds", "Typing sounds", "Playing applications"]
+[places.locales.de]
+title = "Klang"
+keywords = ["Lautstärke", "Stummschalten", "Ereignisklänge", "Tippgeräusche", "Apps mit Tonwiedergabe"]
+[places.locales.fr]
+title = "Son"
+[places.locales.es]
+title = "Sonido"
+[places.locales.pt_BR]
+title = "Som"
+[places.locales.it]
+title = "Audio"
+[places.locales.nl]
+title = "Geluid"
+[places.locales.pl]
+title = "Dźwięk"
+[places.locales.ru]
+title = "Звук"
+[places.locales.uk]
+title = "Звук"
+[places.locales.tr]
+title = "Ses"
+[places.locales.zh_CN]
+title = "声音"
+[places.locales.ko]
+title = "소리"
+[places.locales.ja]
+title = "サウンド"
+
+[[places]]
+section = "outputs"
+title = "Sound outputs"
+keywords = ["Speakers", "Headphones", "Balance", "Default device"]
+[places.locales.de]
+title = "Klangausgänge"
+keywords = ["Lautsprecher", "Kopfhörer", "Balance", "Standardgerät"]
+[places.locales.fr]
+title = "Sorties audio"
+[places.locales.es]
+title = "Salidas de sonido"
+[places.locales.pt_BR]
+title = "Saídas de som"
+[places.locales.it]
+title = "Uscite audio"
+[places.locales.nl]
+title = "Geluidsuitgangen"
+[places.locales.pl]
+title = "Wyjścia dźwięku"
+[places.locales.ru]
+title = "Звуковые выходы"
+[places.locales.uk]
+title = "Звукові виходи"
+[places.locales.tr]
+title = "Ses çıkışları"
+[places.locales.zh_CN]
+title = "声音输出"
+[places.locales.ko]
+title = "소리 출력"
+[places.locales.ja]
+title = "サウンド出力"
+
+[[places]]
+section = "inputs"
+title = "Microphones"
+keywords = ["Microphone", "Inputs", "Microphone gain"]
+[places.locales.de]
+title = "Mikrofone"
+keywords = ["Mikrofon", "Eingänge", "Mikrofonverstärkung"]
+[places.locales.fr]
+title = "Microphones"
+[places.locales.es]
+title = "Micrófonos"
+[places.locales.pt_BR]
+title = "Microfones"
+[places.locales.it]
+title = "Microfoni"
+[places.locales.nl]
+title = "Microfoons"
+[places.locales.pl]
+title = "Mikrofony"
+[places.locales.ru]
+title = "Микрофоны"
+[places.locales.uk]
+title = "Мікрофони"
+[places.locales.tr]
+title = "Mikrofonlar"
+[places.locales.zh_CN]
+title = "麦克风"
+[places.locales.ko]
+title = "마이크"
+[places.locales.ja]
+title = "マイク"
+
+[[places]]
+section = "firmware"
+title = "Firmware"
+keywords = ["Firmware updates", "Check for firmware updates", "Update firmware", "BIOS update", "UEFI update", "fwupd", "LVFS"]
+[places.locales.de]
+title = "Firmware"
+keywords = ["Firmware-Updates", "Nach Firmware-Updates suchen", "Firmware aktualisieren", "BIOS-Update", "UEFI-Update", "fwupd", "LVFS"]
+[places.locales.fr]
+title = "Micrologiciel"
+[places.locales.es]
+title = "Firmware"
+[places.locales.pt_BR]
+title = "Firmware"
+[places.locales.it]
+title = "Firmware"
+[places.locales.nl]
+title = "Firmware"
+[places.locales.pl]
+title = "Oprogramowanie sprzętowe"
+[places.locales.ru]
+title = "Микропрограммы"
+[places.locales.uk]
+title = "Мікропрограми"
+[places.locales.tr]
+title = "Donanım Yazılımı"
+[places.locales.zh_CN]
+title = "固件"
+[places.locales.ko]
+title = "펌웨어"
+[places.locales.ja]
+title = "ファームウェア"
+
+[[places]]
+section = "graphics"
+title = "Graphics"
+keywords = ["Graphics adapter", "Power-saving graphics", "Integrated graphics", "Discrete graphics", "Hybrid graphics", "GPU", "Battery life"]
+[places.locales.de]
+title = "Grafik"
+keywords = ["Grafikadapter", "Stromsparende Grafik", "Integrierte Grafik", "Dedizierte Grafik", "Hybridgrafik", "GPU", "Akkulaufzeit"]
+[places.locales.fr]
+title = "Graphiques"
+[places.locales.es]
+title = "Gráficos"
+[places.locales.pt_BR]
+title = "Gráficos"
+[places.locales.it]
+title = "Grafica"
+[places.locales.nl]
+title = "Grafische weergave"
+[places.locales.pl]
+title = "Grafika"
+[places.locales.ru]
+title = "Графика"
+[places.locales.uk]
+title = "Графіка"
+[places.locales.tr]
+title = "Grafik"
+[places.locales.zh_CN]
+title = "图形"
+[places.locales.ko]
+title = "그래픽"
+[places.locales.ja]
+title = "グラフィックス"
+
+[[places]]
+section = "camera"
+title = "Camera"
+keywords = ["Camera access", "Webcam", "Apps using the camera", "Camera privacy"]
+[places.locales.de]
+title = "Kamera"
+keywords = ["Kamerazugriff", "Webcam", "Apps mit Kamerazugriff", "Kameradatenschutz"]
+[places.locales.fr]
+title = "Caméra"
+[places.locales.es]
+title = "Cámara"
+[places.locales.pt_BR]
+title = "Câmera"
+[places.locales.it]
+title = "Fotocamera"
+[places.locales.nl]
+title = "Camera"
+[places.locales.pl]
+title = "Kamera"
+[places.locales.ru]
+title = "Камера"
+[places.locales.uk]
+title = "Камера"
+[places.locales.tr]
+title = "Kamera"
+[places.locales.zh_CN]
+title = "摄像头"
+[places.locales.ko]
+title = "카메라"
+[places.locales.ja]
+title = "カメラ"
+
+[[places]]
+section = "printers"
+title = "Printers"
+keywords = ["Add a printer", "Default printer", "Your print jobs", "Cancel a print job", "Print a test page"]
+[places.locales.de]
+title = "Drucker"
+keywords = ["Drucker hinzufügen", "Standarddrucker", "Ihre Druckaufträge", "Druckauftrag abbrechen", "Testseite drucken"]
+[places.locales.fr]
+title = "Imprimantes"
+[places.locales.es]
+title = "Impresoras"
+[places.locales.pt_BR]
+title = "Impressoras"
+[places.locales.it]
+title = "Stampanti"
+[places.locales.nl]
+title = "Printers"
+[places.locales.pl]
+title = "Drukarki"
+[places.locales.ru]
+title = "Принтеры"
+[places.locales.uk]
+title = "Принтери"
+[places.locales.tr]
+title = "Yazıcılar"
+[places.locales.zh_CN]
+title = "打印机"
+[places.locales.ko]
+title = "프린터"
+[places.locales.ja]
+title = "プリンター"
+
+[[places]]
+section = "network"
+title = "Network connections"
+keywords = ["Wi-Fi", "Join a network", "Hidden network", "eduroam", "Cable", "IP address", "DNS"]
+[places.locales.de]
+title = "Netzwerkverbindungen"
+keywords = ["WLAN", "Mit Netzwerk verbinden", "Verborgenes Netzwerk", "eduroam", "Kabel", "IP-Adresse", "DNS"]
+[places.locales.fr]
+title = "Connexions réseau"
+[places.locales.es]
+title = "Conexiones de red"
+[places.locales.pt_BR]
+title = "Conexões de rede"
+[places.locales.it]
+title = "Connessioni di rete"
+[places.locales.nl]
+title = "Netwerkverbindingen"
+[places.locales.pl]
+title = "Połączenia sieciowe"
+[places.locales.ru]
+title = "Сетевые подключения"
+[places.locales.uk]
+title = "Мережеві підключення"
+[places.locales.tr]
+title = "Ağ bağlantıları"
+[places.locales.zh_CN]
+title = "网络连接"
+[places.locales.ko]
+title = "네트워크 연결"
+[places.locales.ja]
+title = "ネットワーク接続"
+
+[[places]]
+section = "network-activity"
+title = "Network activity"
+keywords = ["Background network traffic", "Automatic update checks", "Privacy"]
+[places.locales.de]
+title = "Netzwerkaktivität"
+keywords = ["Netzwerkverkehr im Hintergrund", "Automatische Update-Prüfungen", "Datenschutz"]
+[places.locales.fr]
+title = "Activité réseau"
+[places.locales.es]
+title = "Actividad de red"
+[places.locales.pt_BR]
+title = "Atividade de rede"
+[places.locales.it]
+title = "Attività di rete"
+[places.locales.nl]
+title = "Netwerkactiviteit"
+[places.locales.pl]
+title = "Aktywność sieci"
+[places.locales.ru]
+title = "Сетевая активность"
+[places.locales.uk]
+title = "Мережева активність"
+[places.locales.tr]
+title = "Ağ etkinliği"
+[places.locales.zh_CN]
+title = "网络活动"
+[places.locales.ko]
+title = "네트워크 활동"
+[places.locales.ja]
+title = "ネットワークアクティビティ"
+
+[[places]]
+section = "bluetooth"
+title = "Bluetooth"
+keywords = ["Search for devices", "Connect", "Remembered devices", "Forget a device"]
+[places.locales.de]
+title = "Bluetooth"
+keywords = ["Geräte suchen", "Verbinden", "Gespeicherte Geräte", "Gerät vergessen"]
+[places.locales.fr]
+title = "Bluetooth"
+[places.locales.es]
+title = "Bluetooth"
+[places.locales.pt_BR]
+title = "Bluetooth"
+[places.locales.it]
+title = "Bluetooth"
+[places.locales.nl]
+title = "Bluetooth"
+[places.locales.pl]
+title = "Bluetooth"
+[places.locales.ru]
+title = "Bluetooth"
+[places.locales.uk]
+title = "Bluetooth"
+[places.locales.tr]
+title = "Bluetooth"
+[places.locales.zh_CN]
+title = "Bluetooth"
+[places.locales.ko]
+title = "Bluetooth"
+[places.locales.ja]
+title = "Bluetooth"
+
+[[places]]
+section = "screen-sharing"
+title = "Screen sharing"
+keywords = ["Remember screen sharing", "Game streaming", "Sunshine", "Forget a program"]
+[places.locales.de]
+title = "Bildschirmfreigabe"
+keywords = ["Bildschirmfreigabe merken", "Spiele-Streaming", "Sunshine", "Programm vergessen"]
+
+[[places]]
+section = "startup"
+title = "Startup Applications"
+keywords = ["Autostart", "Startup entries", "Start now"]
+[places.locales.de]
+title = "Autostart-Anwendungen"
+keywords = ["Autostart", "Autostart-Einträge", "Jetzt starten"]
+[places.locales.fr]
+title = "Applications au démarrage"
+[places.locales.es]
+title = "Aplicaciones de inicio"
+[places.locales.pt_BR]
+title = "Aplicativos de inicialização"
+[places.locales.it]
+title = "Applicazioni all'avvio"
+[places.locales.nl]
+title = "Opstarttoepassingen"
+[places.locales.pl]
+title = "Aplikacje autostartu"
+[places.locales.ru]
+title = "Автозапуск приложений"
+[places.locales.uk]
+title = "Автозапуск програм"
+[places.locales.tr]
+title = "Başlangıç Uygulamaları"
+[places.locales.zh_CN]
+title = "自启动应用"
+[places.locales.ko]
+title = "시작 프로그램"
+[places.locales.ja]
+title = "スタートアップアプリ"
+
+[[places]]
+section = "window-rules"
+title = "Window Rules"
+keywords = ["Window rules", "Open on desktop", "Open on display", "Floating window", "Keep above", "Snap", "Tiling exception"]
+[places.locales.de]
+title = "Fensterregeln"
+keywords = ["Fensterregeln", "Auf Arbeitsfläche öffnen", "Auf Bildschirm öffnen", "Schwebendes Fenster", "Im Vordergrund halten", "Andocken", "Ausnahme von der Kachelung"]
+[places.locales.fr]
+title = "Règles des fenêtres"
+[places.locales.es]
+title = "Reglas de ventanas"
+[places.locales.pt_BR]
+title = "Regras de janelas"
+[places.locales.it]
+title = "Regole delle finestre"
+[places.locales.nl]
+title = "Vensterregels"
+[places.locales.pl]
+title = "Reguły okien"
+[places.locales.ru]
+title = "Правила окон"
+[places.locales.uk]
+title = "Правила вікон"
+[places.locales.tr]
+title = "Pencere Kuralları"
+[places.locales.zh_CN]
+title = "窗口规则"
+[places.locales.ko]
+title = "창 규칙"
+[places.locales.ja]
+title = "ウィンドウルール"
+
+[[places]]
+section = "default-applications"
+title = "Default Applications"
+keywords = ["Web browser", "Email", "File manager", "Open with", "File types"]
+[places.locales.de]
+title = "Standardanwendungen"
+keywords = ["Webbrowser", "E-Mail", "Dateiverwaltung", "Öffnen mit", "Dateitypen"]
+[places.locales.fr]
+title = "Applications par défaut"
+[places.locales.es]
+title = "Aplicaciones predeterminadas"
+[places.locales.pt_BR]
+title = "Aplicativos padrão"
+[places.locales.it]
+title = "Applicazioni predefinite"
+[places.locales.nl]
+title = "Standaardtoepassingen"
+[places.locales.pl]
+title = "Aplikacje domyślne"
+[places.locales.ru]
+title = "Приложения по умолчанию"
+[places.locales.uk]
+title = "Типові програми"
+[places.locales.tr]
+title = "Varsayılan Uygulamalar"
+[places.locales.zh_CN]
+title = "默认应用"
+[places.locales.ko]
+title = "기본 앱"
+[places.locales.ja]
+title = "既定のアプリ"
+
+[[places]]
+section = "keyrings"
+title = "Keyrings"
+keywords = ["Saved passwords", "Secrets", "Default keyring"]
+[places.locales.de]
+title = "Schlüsselbunde"
+keywords = ["Gespeicherte Passwörter", "Geheimnisse", "Standard-Schlüsselbund"]
+[places.locales.fr]
+title = "Trousseaux de clés"
+[places.locales.es]
+title = "Llaveros"
+[places.locales.pt_BR]
+title = "Chaveiros"
+[places.locales.it]
+title = "Portachiavi"
+[places.locales.nl]
+title = "Sleutelbossen"
+[places.locales.pl]
+title = "Bazy kluczy"
+[places.locales.ru]
+title = "Связки ключей"
+[places.locales.uk]
+title = "В'язки ключів"
+[places.locales.tr]
+title = "Anahtarlıklar"
+[places.locales.zh_CN]
+title = "密钥环"
+[places.locales.ko]
+title = "키링"
+[places.locales.ja]
+title = "キーリング"
+
+[[places]]
+section = "fingerprints"
+title = "Fingerprints"
+keywords = ["Fingerprint reader", "Enroll a fingerprint", "Delete a fingerprint"]
+[places.locales.de]
+title = "Fingerabdrücke"
+keywords = ["Fingerabdruckleser", "Fingerabdruck einlesen", "Fingerabdruck löschen"]
+[places.locales.fr]
+title = "Empreintes digitales"
+[places.locales.es]
+title = "Huellas dactilares"
+[places.locales.pt_BR]
+title = "Impressões digitais"
+[places.locales.it]
+title = "Impronte digitali"
+[places.locales.nl]
+title = "Vingerafdrukken"
+[places.locales.pl]
+title = "Odciski palców"
+[places.locales.ru]
+title = "Отпечатки пальцев"
+[places.locales.uk]
+title = "Відбитки пальців"
+[places.locales.tr]
+title = "Parmak İzleri"
+[places.locales.zh_CN]
+title = "指纹"
+[places.locales.ko]
+title = "지문"
+[places.locales.ja]
+title = "指紋"
+
+[[places]]
+section = "security-keys"
+title = "Security Keys"
+keywords = ["Security key", "Register a security key", "Remove security keys", "FIDO2", "U2F", "YubiKey"]
+[places.locales.de]
+title = "Sicherheitsschlüssel"
+keywords = ["Sicherheitsschlüssel registrieren", "Sicherheitsschlüssel entfernen", "Hardware-Schlüssel"]
+[places.locales.fr]
+title = "Clés de sécurité"
+[places.locales.es]
+title = "Llaves de seguridad"
+[places.locales.pt_BR]
+title = "Chaves de segurança"
+[places.locales.it]
+title = "Chiavi di sicurezza"
+[places.locales.nl]
+title = "Beveiligingssleutels"
+[places.locales.pl]
+title = "Klucze bezpieczeństwa"
+[places.locales.ru]
+title = "Ключи безопасности"
+[places.locales.uk]
+title = "Ключі безпеки"
+[places.locales.tr]
+title = "Güvenlik Anahtarları"
+[places.locales.zh_CN]
+title = "安全密钥"
+[places.locales.ko]
+title = "보안 키"
+[places.locales.ja]
+title = "セキュリティキー"
+
+[[places]]
+section = "app-repositories"
+title = "Asset Repositories"
+keywords = ["Themes", "Add a repository", "Your own apps"]
+[places.locales.de]
+title = "Asset-Repositories"
+keywords = ["Designs", "Repository hinzufügen", "Ihre eigenen Apps"]
+[places.locales.fr]
+title = "Dépôts de ressources"
+[places.locales.es]
+title = "Repositorios de recursos"
+[places.locales.pt_BR]
+title = "Repositórios de recursos"
+[places.locales.it]
+title = "Repository di risorse"
+[places.locales.nl]
+title = "Asset-repository's"
+[places.locales.pl]
+title = "Repozytoria zasobów"
+[places.locales.ru]
+title = "Репозитории ресурсов"
+[places.locales.uk]
+title = "Репозиторії ресурсів"
+[places.locales.tr]
+title = "Varlık Depoları"
+[places.locales.zh_CN]
+title = "资源仓库"
+[places.locales.ko]
+title = "에셋 저장소"
+[places.locales.ja]
+title = "アセットリポジトリ"
+
+[[places]]
+section = "installations"
+title = "Installations"
+keywords = ["Saved installations", "Saved builds", "Load a previous build", "Rollback", "Switch installation"]
+[places.locales.de]
+title = "Installationen"
+keywords = ["Gespeicherte Installationen", "Gespeicherte Stände", "Früheren Stand laden", "Zurücksetzen", "Installation wechseln"]
+[places.locales.fr]
+title = "Installations"
+[places.locales.es]
+title = "Instalaciones"
+[places.locales.pt_BR]
+title = "Instalações"
+[places.locales.it]
+title = "Installazioni"
+[places.locales.nl]
+title = "Installaties"
+[places.locales.pl]
+title = "Instalacje"
+[places.locales.ru]
+title = "Установки"
+[places.locales.uk]
+title = "Встановлення"
+[places.locales.tr]
+title = "Kurulumlar"
+[places.locales.zh_CN]
+title = "已保存的安装"
+[places.locales.ko]
+title = "설치"
+[places.locales.ja]
+title = "インストール"
+
+[[places]]
+section = "own-files"
+title = "Access to SeedDesk's files"
+keywords = ["Access to SeedDesk's files", "Always allow", "SeedDesk's own files", "Forget kept access"]
+[places.locales.de]
+title = "Zugriff auf SeedDesks Dateien"
+keywords = ["Zugriff auf SeedDesks Dateien", "Immer erlauben", "SeedDesks eigene Dateien", "Gemerkten Zugriff vergessen"]

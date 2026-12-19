@@ -1,0 +1,58 @@
+{
+  "schema": 1,
+  "list": "read",
+  "list_path": "/home/someone/.config/seeddesk/private-terms.json",
+  "account": "someone",
+  "home": "/home/someone",
+  "host": "workbench7",
+  "emails": [
+    "someone@example.invalid"
+  ],
+  "repositories": [
+    {
+      "name": "team-apps",
+      "url": "https://git.example.invalid/team/team-apps.git",
+      "apps": [
+        "notes-vault",
+        "weather"
+      ]
+    }
+  ],
+  "servers": [
+    {
+      "alias": "buildhost",
+      "host_name": "192.0.2.10",
+      "user": "builder"
+    }
+  ],
+  "hand_list": {
+    "schema": 1,
+    "terms": [
+      {
+        "terms": [
+          "/srv/vault",
+          "Example Board X1"
+        ],
+        "reason": "The owner's storage and board. Write invented ones."
+      },
+      {
+        "terms": [
+          "quietword"
+        ],
+        "reason": "A word that may stand in its own documentation.",
+        "allowed_in": [
+          "docs/*"
+        ],
+        "match": "word"
+      }
+    ],
+    "derived_exceptions": [
+      {
+        "term": "workbench7",
+        "match": "off",
+        "reason": "An example name every reader knows."
+      }
+    ]
+  },
+  "problems": []
+}

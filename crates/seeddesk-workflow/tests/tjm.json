@@ -1,0 +1,11 @@
+{
+  "performance.rs": {
+    "jobs": [
+      "fmt-seeddesk-workflow",
+      "clippy-seeddesk-workflow",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault"
+    ],
+    "flake": true
+  }
+}

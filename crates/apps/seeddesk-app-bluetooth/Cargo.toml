@@ -1,0 +1,27 @@
+[package]
+name = "seeddesk-app-bluetooth"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+[workspace]
+[features]
+test-support = ["seeddesk-app-services/test-support"]
+[dependencies]
+# Existing bounded D-Bus transport, the OBEX wire, readiness and retained
+# worker owners: headless service clients, no window or toolkit crate.
+seeddesk-app-services = { path = "../seeddesk-app-services" }
+# The caller-owned completion channel (`wake_channel`).
+seeddesk-app-storage = { path = "../seeddesk-app-storage" }
+# Unrendered descriptors; native controls own no UI catalog or locale state.
+seeddesk-locale = { path = "../../seeddesk-locale" }
+# Native binding records cross the helper's metadata interface.
+serde = { version = "=1.0.228", features = ["derive"] }
+[dev-dependencies]
+# Private bus/fragmented-frame fixtures only.
+seeddesk-app-services = { path = "../seeddesk-app-services", features = ["test-support"] }
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+[lints.clippy]
+all = { level = "deny", priority = -1 }

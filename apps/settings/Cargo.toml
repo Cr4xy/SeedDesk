@@ -1,0 +1,110 @@
+[package]
+name = "settings"
+version = "0.1.0"
+edition = "2021"
+# The sound page's kernel file lock is `File::try_lock`, which is std's own
+# since 1.89.
+rust-version = "1.89"
+license = "MIT"
+publish = false
+
+# Repository-native apps own their lockfiles and acceptance gates independently
+# of SeedDesk's root Cargo workspace.
+[workspace]
+members = ["crates/ui", "crates/input", "crates/connections"]
+
+[[bin]]
+name = "settings"
+path = "src/main.rs"
+
+[dependencies]
+# Cohesive connection-page family, sharing no concrete application state.
+seeddesk-settings-connections = { path="crates/connections" }
+# Retained native exchange owner and same-image helper dispatcher.
+seeddesk-app-obex = { version = "*", registry = "seeddesk-app-api" }
+# Cohesive input-device page family.
+seeddesk-settings-input = { path = "crates/input" }
+# Private shared Settings page contract and presentation adapters.
+seeddesk-settings-ui = { path = "crates/ui" }
+# The shared app crates this app builds on: each one for what it uses
+# (docs/agents/reference/APPS.md, "Build on the shared crates first").
+seeddesk-app-documents = { version = "*", registry = "seeddesk-app-api", features = ["printing"] }
+seeddesk-app-drawing = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-media = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-services = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-storage = { version = "*", registry = "seeddesk-app-api" }
+# Only the account page's password change and profile service, which the
+# application facade carries for the UID-bound account client.
+seeddesk-app-toolkit = { version = "*", registry = "seeddesk-app-api", features = ["account"] }
+seeddesk-app-widgets = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-window = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-sound = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-wait = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-ui = { version = "*", registry = "seeddesk-app-api" }
+# The settings form the Language & Region and Date & Time pages are, which
+# the Control windows show as windows of their own.
+seeddesk-control-ui = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-ui = { version = "*", registry = "seeddesk-app-api" }
+sha2 = "=0.11.1"
+# State that has to survive being stopped between two writes: remembered
+# networks, Bluetooth devices, printer preferences and the keyring page's
+# choices are replaced whole rather than rewritten in place.
+seeddesk-atomic-file = { version = "*", registry = "seeddesk-app-api" }
+# The Asset Repositories page lists and changes the person's asset repositories and reads
+# what became of each one through the same crate the Mutator keeps them with.
+seeddesk-asset-repositories = { version = "*", registry = "seeddesk-app-api" }
+# The language and regional-format choices, and the clock the time page shows.
+seeddesk-locale = { version = "*", registry = "seeddesk-app-api" }
+# The printing page talks to CUPS through SeedDesk's own client.
+seeddesk-printing = { version = "*", registry = "seeddesk-app-api" }
+# The seat's vocabulary — a key's keysym and the text it types, the modifiers
+# held, what the pointer did — in which the window hands its events to this
+# app's own shell and every page. The window and its loop are the shared
+# shell's, so the toolkit's `calloop` half is not asked for.
+smithay-client-toolkit = { version = "=0.21.1", default-features = false, features = ["xkbcommon"] }
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.157"
+# The time page states the clock in a named zone, from the system database.
+jiff = { version = "=1.0.0", default-features = false, features = ["std"] }
+# A security key's file is opened without following links or blocking.
+rustix = { version = "=1.1.6", features = ["fs"] }
+
+[dev-dependencies]
+# Inert connection ports for whole-window lifecycle tests.
+seeddesk-settings-connections = { path="crates/connections", features=["test-support"] }
+# Explicit input-page fixtures for whole-window tests.
+seeddesk-settings-input = { path = "crates/input", features = ["test-support"] }
+# Controlled page fixtures never enter the production graph.
+seeddesk-settings-ui = { path = "crates/ui", features = ["test-support"] }
+# The spooler fixture and the document the printing tests print.
+seeddesk-printing = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+# The in-memory user application layer the Asset Repositories page's tests
+# take a removed repository's apps out of.
+seeddesk-asset-repositories = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+# The shared crates' test support: scratch directories, test windows and
+# fixtures, as every app's tests compile them.
+seeddesk-app-documents = { version = "*", registry = "seeddesk-app-api", features = ["printing", "test-support"] }
+seeddesk-app-drawing = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-media = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-services = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-storage = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-ui = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-widgets = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-window = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-atomic-file = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-sound = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-network = { version = "*", registry = "seeddesk-app-api", features = ["http", "test-support"] }
+# A loopback TLS destination for the proxy integration test. This is the exact
+# release already pinned by HTTP consumers; no application runtime takes it.
+rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 16
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

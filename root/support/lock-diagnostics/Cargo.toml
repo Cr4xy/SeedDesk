@@ -1,0 +1,32 @@
+# The root controller's typed cross-process lock acquisitions and the advisory
+# record each publishes, in the independent privileged `root/` workspace. The
+# spawner's tests take the controller's lock through it too; the spawner itself
+# never links it.
+[package]
+name = "seeddesk-root-lock-diagnostics"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[lib]
+# The controller's and the spawner's tests cover it; it has none of its own.
+test = false
+doctest = false
+
+[dependencies]
+# The kernel lock, held for the acquisition's whole life.
+seeddesk-root-wait = { path = "../wait" }
+# The acquiring thread's identity and the effective user for the record.
+libc = "0.2"
+# The record is one bounded JSON document with a random nonce.
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
+uuid = { version = "1.17", features = ["v4"] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

@@ -1,0 +1,32 @@
+# Seals a headless test off from the machine it runs on.
+#
+# The headless session's scenarios in the root package and the Mutator's
+# headless window tests run their test sealed in namespaces of its own, so
+# nothing they start reaches a live desktop session on the same machine. Both
+# reach this crate only as a dev-dependency: it is never compiled into a
+# program SeedDesk runs, and it depends on nothing of SeedDesk's, so neither
+# replaceable package reaches the other through it.
+[package]
+name = "seeddesk-test-seal"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+publish = false
+
+[dependencies]
+seeddesk-atomic-file = { path = "../seeddesk-atomic-file" }
+seeddesk-wait = { path = "../seeddesk-wait" }
+# Which native package state and tools the seal withholds from a test.
+seeddesk-host-paths = { path = "../seeddesk-host-paths" }
+libc = "0.2"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tempfile = "3.20"
+uuid = { version = "1.17", features = ["v4"] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

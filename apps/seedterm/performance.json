@@ -1,0 +1,196 @@
+{
+  "cases": [
+    {
+      "id": "terminal.feed",
+      "package": "app:seedterm",
+      "test": "performance::feed_program_output",
+      "component": "app:seedterm",
+      "units": "program output bytes",
+      "description": "Parse coloured program output into a terminal whose scrollback is full",
+      "sources": [
+        "src/screen.rs",
+        "src/parser.rs"
+      ],
+      "tags": [
+        "terminal",
+        "seedterm",
+        "scrollback",
+        "parser",
+        "throughput",
+        "output"
+      ]
+    },
+    {
+      "id": "terminal.reflow",
+      "package": "app:seedterm",
+      "test": "performance::resize_a_full_scrollback",
+      "component": "app:seedterm",
+      "units": "retained lines re-widthed",
+      "description": "Re-width every retained line while the window is dragged; scale is the width change, not the fixed scrollback that dominates it",
+      "sources": [
+        "src/screen.rs"
+      ],
+      "tags": [
+        "terminal",
+        "seedterm",
+        "resize",
+        "reflow",
+        "scrollback",
+        "drag"
+      ]
+    },
+    {
+      "id": "terminal.scroll",
+      "package": "app:seedterm",
+      "test": "performance::scroll_through_retained_output",
+      "component": "app:seedterm",
+      "units": "visible lines",
+      "description": "Move the view through a full scrollback and read the visible lines; the scrollback limit fixes the input, so scale does not change it",
+      "sources": [
+        "src/screen.rs"
+      ],
+      "tags": [
+        "terminal",
+        "seedterm",
+        "scroll",
+        "scrollback",
+        "view"
+      ]
+    },
+    {
+      "id": "terminal.paint",
+      "package": "app:seedterm",
+      "test": "performance::paint_a_full_window",
+      "component": "app:seedterm",
+      "units": "buffer pixels in the window",
+      "description": "Paint a whole window of plain coloured build output, as every pointer step of a text selection does; a baseline for content-dependent slow frames",
+      "sources": [
+        "src/paint.rs",
+        "src/font.rs"
+      ],
+      "shared_sources": {
+        "seeddesk-app-drawing": [
+          "src/canvas.rs",
+          "src/text.rs"
+        ]
+      },
+      "tags": [
+        "terminal",
+        "seedterm",
+        "raster",
+        "paint",
+        "frame",
+        "glyph",
+        "selection"
+      ]
+    },
+    {
+      "id": "terminal.find.sparse.background",
+      "package": "app:seedterm",
+      "test": "performance::find_sparse_background_output",
+      "component": "app:seedterm",
+      "units": "retained rows",
+      "description": "Find with sparse matches after background output over saturated scrollback; includes row capture, COW mutation and matching, verifies scan count",
+      "sources": [
+        "src/search.rs",
+        "src/screen.rs",
+        "src/grid.rs"
+      ],
+      "shared_sources": {
+        "seeddesk-app-widgets": [
+          "src/find_bar.rs",
+          "src/find_bar/occurrences.rs"
+        ]
+      },
+      "tags": [
+        "terminal",
+        "seedterm",
+        "find",
+        "scrollback",
+        "sparse",
+        "background"
+      ]
+    },
+    {
+      "id": "terminal.find.sparse.active",
+      "package": "app:seedterm",
+      "test": "performance::find_sparse_active_output",
+      "component": "app:seedterm",
+      "units": "retained rows",
+      "description": "Find with sparse matches after active output over saturated scrollback; includes row capture, COW mutation and matching, verifies scan count",
+      "sources": [
+        "src/search.rs",
+        "src/screen.rs",
+        "src/grid.rs"
+      ],
+      "shared_sources": {
+        "seeddesk-app-widgets": [
+          "src/find_bar.rs",
+          "src/find_bar/occurrences.rs"
+        ]
+      },
+      "tags": [
+        "terminal",
+        "seedterm",
+        "find",
+        "scrollback",
+        "sparse",
+        "active"
+      ]
+    },
+    {
+      "id": "terminal.find.dense.background",
+      "package": "app:seedterm",
+      "test": "performance::find_dense_background_output",
+      "component": "app:seedterm",
+      "units": "retained rows",
+      "description": "Find with dense matches after background output over saturated scrollback; includes row capture, COW mutation and matching, verifies scan count",
+      "sources": [
+        "src/search.rs",
+        "src/screen.rs",
+        "src/grid.rs"
+      ],
+      "shared_sources": {
+        "seeddesk-app-widgets": [
+          "src/find_bar.rs",
+          "src/find_bar/occurrences.rs"
+        ]
+      },
+      "tags": [
+        "terminal",
+        "seedterm",
+        "find",
+        "scrollback",
+        "dense",
+        "background"
+      ]
+    },
+    {
+      "id": "terminal.find.dense.active",
+      "package": "app:seedterm",
+      "test": "performance::find_dense_active_output",
+      "component": "app:seedterm",
+      "units": "retained rows",
+      "description": "Find with dense matches after active output over saturated scrollback; includes row capture, COW mutation and matching, verifies scan count",
+      "sources": [
+        "src/search.rs",
+        "src/screen.rs",
+        "src/grid.rs"
+      ],
+      "shared_sources": {
+        "seeddesk-app-widgets": [
+          "src/find_bar.rs",
+          "src/find_bar/occurrences.rs"
+        ]
+      },
+      "tags": [
+        "terminal",
+        "seedterm",
+        "find",
+        "scrollback",
+        "dense",
+        "active"
+      ]
+    }
+  ]
+}

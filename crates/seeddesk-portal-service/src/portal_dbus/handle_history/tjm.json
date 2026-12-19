@@ -1,0 +1,12 @@
+{
+  "tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-portal-service",
+      "clippy-seeddesk-portal-service",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "tests-desktop-lib-seeddesk-portal-service"
+    ],
+    "flake": true
+  }
+}

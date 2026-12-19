@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "files": {
+    "third-party/JetBrainsMonoNerdFontMono-Regular.ttf": "OFL-1.1",
+    "third-party/unifont.otf": "GPL-2.0-or-later WITH Font-exception-2.0 OR OFL-1.1",
+    "third-party/unifont_upper.otf": "GPL-2.0-or-later WITH Font-exception-2.0 OR OFL-1.1"
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "job": "打印作业 {id}",
+  "unavailable": "状态不可用；请在设置中打开“打印机”进行检查。SeedDesk 将再次检查。",
+  "ready": "就绪",
+  "queued": "排队中",
+  "held": "已暂停",
+  "printing": "正在打印",
+  "stopped": "已停止",
+  "queue_stopped": "队列已停止",
+  "cancelled": "已取消",
+  "failed": "失败",
+  "completed": "已完成",
+  "with_reason": "{state}。{reason}",
+  "offline": "打印机处于离线状态或无法访问。请检查其电源和连接。",
+  "authentication": "打印机需要身份验证。请向队列管理员申请访问权限。",
+  "paper_empty": "请在打印机中装入纸张。",
+  "paper_jam": "请清除打印机卡纸。",
+  "supply_empty": "请更换已用完的墨水或碳粉。",
+  "unsupported": "不支持该文档格式或选项。请选择受支持的队列和设置。",
+  "resume": "请让队列管理员恢复打印机。",
+  "failure_detail": "服务无法打印此作业。再次打印前，请在设置中检查“打印机”。"
+}

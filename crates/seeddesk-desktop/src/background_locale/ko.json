@@ -1,0 +1,31 @@
+{
+  "Don't allow this time": "이번에는 허용 안 함",
+  "Always block": "항상 차단",
+  "Allow this time and enable login startup": "이번에 허용하고 로그인 시 시작 사용",
+  "Always allow and enable login startup": "항상 허용하고 로그인 시 시작 사용",
+  "Allow this time": "이번에 허용",
+  "Always allow": "항상 허용",
+  "Keep as it is": "그대로 두기",
+  "Start a separate instance at next login": "다음 로그인 시 별도 인스턴스 시작",
+  "Confirm change": "변경 확인",
+  "This app wants to keep working in the background.": "이 앱이 백그라운드에서 계속 작동하려고 합니다.",
+  "Reason given by the app:": "앱이 밝힌 이유:",
+  "Allowing also enables this app to start at login.": "허용하면 로그인 시 이 앱이 시작되도록 설정됩니다.",
+  "Login startup is unavailable for this request and will not be enabled. Background access can be allowed independently.": "이 요청에는 로그인 시 시작을 사용할 수 없으며 설정되지 않습니다. 백그라운드 접근은 별도로 허용할 수 있습니다.",
+  "This change will disable this app's existing login startup.": "이 변경으로 이 앱의 기존 로그인 시 시작이 해제됩니다.",
+  "No change requested.": "요청된 변경이 없습니다.",
+  "Block background access and disable this app's login startup?": "백그라운드 접근을 차단하고 이 앱의 로그인 시 시작을 해제하시겠습니까?",
+  "Forget the remembered background choice and remove this app's login startup?": "기억된 백그라운드 선택을 지우고 이 앱의 로그인 시 시작을 제거하시겠습니까?",
+  "Remove this app's login startup?": "이 앱의 로그인 시 시작을 제거하시겠습니까?",
+  "Disable this app's login startup?": "이 앱의 로그인 시 시작을 해제하시겠습니까?",
+  "Start a separate instance at next login. This may start another copy even when a running instance cannot be detected.": "다음 로그인 시 별도 인스턴스를 시작합니다. 실행 중인 인스턴스를 감지하지 못한 경우에도 사본이 하나 더 시작될 수 있습니다.",
+  "Scroll up": "위로 스크롤",
+  "Scroll down": "아래로 스크롤",
+  "Allow background activity?": "백그라운드 활동을 허용하시겠습니까?",
+  "Change background access?": "백그라운드 접근을 변경하시겠습니까?",
+  "Background request": "백그라운드 요청",
+  "Background permission is cooperative. Revoking it does not stop or freeze an unrestricted app.": "백그라운드 권한은 앱의 협조에 의존합니다. 권한을 취소해도 제한 없는 앱이 중지되거나 일시 정지되지는 않습니다.",
+  "waiting": {
+    "other": "백그라운드 요청 {count}개가 더 대기 중"
+  }
+}

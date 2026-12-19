@@ -1,0 +1,11 @@
+{
+  "title": "Anwendungsstarter hinzufügen?",
+  "requester": "Angefragt von",
+  "explanation": "Dies fügt einen Menüeintrag hinzu, der den Standardbefehl dieser Anwendung startet.",
+  "name": "Name des Starters",
+  "cancel": "Abbrechen",
+  "create": "Starter hinzufügen",
+  "up": "Nach oben scrollen",
+  "down": "Nach unten scrollen",
+  "overlay": "Anfrage für einen Anwendungsstarter"
+}

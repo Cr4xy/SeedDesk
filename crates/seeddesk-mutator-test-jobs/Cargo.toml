@@ -1,0 +1,45 @@
+# Test Jobs fleet/history/catalog model, Gate Runner Servers list, and the
+# Test Jobs overview panel. Zero Wayland/SCTK or frontend dependencies.
+[package]
+name = "seeddesk-mutator-test-jobs"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[features]
+default = []
+# Explicit Test Jobs window fixtures (`window_fixture`, `with_chat_runs`,
+# `CHAT_IDENTITY`) compiled only for downstream Mutator tests.
+test-support = ["seeddesk-mutator-paint/test-support"]
+
+[dependencies]
+anyhow = "1.0"
+libc = "0.2"
+seeddesk-asset-repositories = { path = "../seeddesk-asset-repositories" }
+seeddesk-atomic-file = { path = "../seeddesk-atomic-file" }
+seeddesk-core = { path = "../seeddesk-core" }
+seeddesk-locale = { path = "../seeddesk-locale" }
+seeddesk-mutator-locale = { path = "../seeddesk-mutator-locale" }
+seeddesk-mutator-paint = { path = "../seeddesk-mutator-paint" }
+seeddesk-ui = { path = "../seeddesk-ui" }
+seeddesk-workflow = { path = "../seeddesk-workflow" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0", features = ["float_roundtrip", "raw_value"] }
+sha2 = "0.11"
+tempfile = "3.20"
+
+[dev-dependencies]
+seeddesk-core = { path = "../seeddesk-core", features = ["harness-clock", "lock-contention"] }
+seeddesk-mutator-paint = { path = "../seeddesk-mutator-paint", features = ["test-support"] }
+seeddesk-test-seal = { path = "../seeddesk-test-seal" }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"

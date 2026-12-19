@@ -1,0 +1,78 @@
+{
+  "Cargo.lock": {
+    "jobs": [
+      "build-rust-app-hardware-inspector",
+      "osv-app-hardware-inspector",
+      "clippy-app-hardware-inspector",
+      "tests-app-hardware-inspector",
+      "tests-shared-seeddesk-app-ui",
+      "build-app-hardware-inspector",
+      "check-app-hardware-inspector",
+      "tests-shared-seeddesk-locale",
+      "tests-shared-seeddesk-app-drawing",
+      "tests-shared-seeddesk-app-media",
+      "tests-shared-seeddesk-app-services",
+      "tests-shared-seeddesk-app-storage",
+      "tests-shared-seeddesk-app-widgets",
+      "tests-shared-seeddesk-app-window"
+    ]
+  },
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-app-hardware-inspector",
+      "build-rust-app-hardware-inspector",
+      "osv-app-hardware-inspector",
+      "clippy-app-hardware-inspector",
+      "tests-app-hardware-inspector",
+      "tests-shared-seeddesk-app-ui",
+      "build-app-hardware-inspector",
+      "check-app-hardware-inspector",
+      "tests-shared-seeddesk-locale",
+      "tests-shared-seeddesk-app-drawing",
+      "tests-shared-seeddesk-app-media",
+      "tests-shared-seeddesk-app-services",
+      "tests-shared-seeddesk-app-storage",
+      "tests-shared-seeddesk-app-widgets",
+      "tests-shared-seeddesk-app-window"
+    ]
+  },
+  "Makefile": {
+    "jobs": [
+      "clippy-app-hardware-inspector",
+      "build-app-hardware-inspector",
+      "check-app-hardware-inspector"
+    ]
+  },
+  "icon.png": {
+    "jobs": [
+      "build-app-hardware-inspector",
+      "check-app-hardware-inspector",
+      "app-catalog",
+      "build-rust-app-hardware-inspector",
+      "clippy-app-hardware-inspector",
+      "tests-app-hardware-inspector"
+    ]
+  },
+  "performance.json": {
+    "jobs": [
+      "check-app-hardware-inspector",
+      "build-rust-app-hardware-inspector",
+      "app-catalog"
+    ]
+  },
+  "seeddesk-app.toml": {
+    "jobs": [
+      "build-app-hardware-inspector",
+      "check-app-hardware-inspector",
+      "app-catalog",
+      "build-rust-app-hardware-inspector",
+      "clippy-app-hardware-inspector",
+      "tests-app-hardware-inspector"
+    ]
+  },
+  "theme-ratchet.json": {
+    "jobs": [
+      "check-app-hardware-inspector"
+    ]
+  }
+}

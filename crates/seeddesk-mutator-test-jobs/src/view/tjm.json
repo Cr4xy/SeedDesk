@@ -1,0 +1,75 @@
+{
+  "catalog.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-test-jobs",
+      "clippy-seeddesk-mutator-test-jobs",
+      "build-rust-mutator-libraries",
+      "tests-mutator-lib-seeddesk-mutator-test-jobs",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-ui",
+      "tests-mutator-frontend",
+      "theme-ratchet",
+      "build-rust-mutator-backend",
+      "clippy-seeddesk-mutator-backend"
+    ]
+  },
+  "fixtures.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-test-jobs",
+      "clippy-seeddesk-mutator-test-jobs",
+      "build-rust-mutator-libraries",
+      "tests-mutator-lib-seeddesk-mutator-test-jobs",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-ui",
+      "tests-mutator-frontend"
+    ]
+  },
+  "fleet.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-test-jobs",
+      "clippy-seeddesk-mutator-test-jobs",
+      "build-rust-mutator-libraries",
+      "tests-mutator-lib-seeddesk-mutator-test-jobs",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-ui",
+      "tests-mutator-frontend",
+      "theme-ratchet",
+      "build-rust-mutator-backend",
+      "clippy-seeddesk-mutator-backend"
+    ]
+  },
+  "history.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-test-jobs",
+      "clippy-seeddesk-mutator-test-jobs",
+      "build-rust-mutator-libraries",
+      "tests-mutator-lib-seeddesk-mutator-test-jobs",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-ui",
+      "tests-mutator-frontend",
+      "theme-ratchet",
+      "build-rust-mutator-backend",
+      "clippy-seeddesk-mutator-backend"
+    ]
+  },
+  "tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-test-jobs",
+      "clippy-seeddesk-mutator-test-jobs",
+      "build-rust-mutator-libraries",
+      "tests-mutator-lib-seeddesk-mutator-test-jobs"
+    ],
+    "flake": true
+  }
+}

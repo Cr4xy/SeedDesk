@@ -1,0 +1,2370 @@
+{
+  "update_job_resource_estimates.py": {
+    "jobs": [
+      "py-test-jobs"
+    ]
+  },
+  "crate_standing.py": {
+    "jobs": [
+      "@app-advisories",
+      "osv-root",
+      "osv-shared-seeddesk-app-commons",
+      "osv-shared-seeddesk-app-network",
+      "osv-shared-seeddesk-app-ui",
+      "py-dependency-security",
+      "osv-root-controller",
+      "osv-shared-seeddesk-app-toolkit",
+      "tests-mutator-workspace"
+    ]
+  },
+  "host_network_service.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-root-lib-seeddesk",
+      "vm-full-protocols",
+      "tests-workflow"
+    ]
+  },
+  "app.mk": {
+    "jobs": [
+      "@app-payloads",
+      "@app-clippy",
+      "py-apps-catalog",
+      "tests-mutator-workspace",
+      "py-gate-lanes",
+      "py-build-caches",
+      "@app-checks"
+    ]
+  },
+  "app_api.py": {
+    "jobs": [
+      "@rust-app-formatting",
+      "@rust-apps",
+      "py-apps-catalog",
+      "py-dependency-updates",
+      "py-test-job-coverage",
+      "py-dependency-security",
+      "py-cargo-lockfile",
+      "py-test-jobs",
+      "osv-shared-seeddesk-app-toolkit",
+      "py-gate-lanes",
+      "@rust-test-builds",
+      "@app-test-builds",
+      "tests-mutator-frontend"
+    ]
+  },
+  "app_catalog.py": {
+    "jobs": [
+      "@rust-root",
+      "@rust-root-formatting",
+      "app-catalog",
+      "@app-payloads",
+      "py-apps-catalog",
+      "py-gate-lanes",
+      "py-gate-records",
+      "py-test-jobs",
+      "py-vm-harness-runtime",
+      "build-runtime",
+      "py-runtime-components",
+      "@app-checks",
+      "tests-core",
+      "py-test-job-gate"
+    ]
+  },
+  "app_checks.py": {
+    "jobs": [
+      "@app-checks",
+      "py-apps-catalog"
+    ]
+  },
+  "app_dependency_cache.py": {
+    "jobs": [
+      "@rust-app-formatting",
+      "@rust-apps",
+      "py-apps-catalog",
+      "py-build-caches",
+      "py-gate-records"
+    ]
+  },
+  "app_job_template_fixture.json": {
+    "jobs": [
+      "py-test-jobs",
+      "tests-mutator-others"
+    ]
+  },
+  "app_location.py": {
+    "jobs": [
+      "@app-payloads",
+      "@rust-apps",
+      "@rust-app-formatting",
+      "@rust-root",
+      "@rust-root-formatting",
+      "@rust-tests",
+      "app-catalog",
+      "build-runtime",
+      "osv-root",
+      "py-apps-catalog",
+      "py-build-caches",
+      "py-check-identity",
+      "py-dependency-security",
+      "py-dependency-updates",
+      "py-flake-gate",
+      "py-flake-hunt",
+      "py-gate-lanes",
+      "py-gate-records",
+      "py-mutator-lane",
+      "py-process-scope",
+      "py-runtime-components",
+      "py-style-gallery",
+      "py-test-job-coverage",
+      "py-test-job-gate",
+      "py-test-jobs",
+      "py-vm-harness",
+      "py-vm-harness-runtime",
+      "vm-full-session-chain",
+      "vm-vkms-rendering",
+      "tests-mutator-gate"
+    ]
+  },
+  "asset_repository.py": {
+    "jobs": [
+      "py-apps-catalog"
+    ]
+  },
+  "asset_repository_build.py": {
+    "jobs": [
+      "py-test-job-gate"
+    ]
+  },
+  "asset_repository_pins.py": {
+    "jobs": [
+      "py-test-job-gate"
+    ]
+  },
+  "app_standin.py": {
+    "jobs": [
+      "py-apps-catalog",
+      "py-vm-harness-runtime",
+      "vm-vkms-rendering",
+      "build-runtime-fault"
+    ]
+  },
+  "app_test_plan.py": {
+    "jobs": [
+      "py-apps-catalog",
+      "py-gate-records"
+    ]
+  },
+  "app_workloads.py": {
+    "jobs": [
+      "@app-checks",
+      "@app-test-builds",
+      "app-catalog",
+      "py-build-caches",
+      "py-apps-catalog",
+      "py-test-job-coverage"
+    ]
+  },
+  "artifact-handoff.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-gate-records",
+      "py-mutator-lane"
+    ]
+  },
+  "private_directories.py": {
+    "jobs": [
+      "prepare-guest-planning-inputs",
+      "py-audio-source",
+      "py-check-identity",
+      "py-dependency-record-cache",
+      "py-desktop-network-shares",
+      "py-desktop-printing",
+      "py-desktop-scenarios",
+      "py-desktop-terminal",
+      "py-flake-gate",
+      "py-fresh-install-footprint",
+      "py-full-scenarios",
+      "py-gate-lanes-3",
+      "py-gate-records",
+      "py-mutator-scenarios",
+      "py-mutator-vm-mode",
+      "py-scenario-runtime",
+      "py-test-job-gate",
+      "py-test-jobs",
+      "py-vm-harness",
+      "py-vm-harness-runtime",
+      "py-vm-input",
+      "py-vm-repetition",
+      "tests-mutator-others",
+      "vm-desktop-account-install",
+      "vm-desktop-account-session",
+      "vm-desktop-appearance",
+      "vm-desktop-application-shortcuts",
+      "vm-desktop-autostart",
+      "vm-desktop-camera",
+      "vm-desktop-network",
+      "vm-desktop-network-shares",
+      "vm-desktop-pam-unlock",
+      "vm-desktop-power",
+      "vm-desktop-printing",
+      "vm-desktop-removable-media",
+      "vm-desktop-services",
+      "vm-desktop-sshfs",
+      "vm-desktop-transfer-devices",
+      "vm-full-display-configuration",
+      "vm-full-fault-lifecycle",
+      "vm-full-media-reload",
+      "vm-full-protocols",
+      "vm-full-session-chain",
+      "vm-full-shutdown",
+      "vm-mutator-interactive-exchange",
+      "vm-mutator-window-control",
+      "vm-mutator-window-control-toolkits",
+      "vm-vkms-rendering"
+    ]
+  },
+  "atomic_file.py": {
+    "jobs": [
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "py-gate-lanes",
+      "tests-mutator-gate",
+      "py-fresh-install-footprint",
+      "vm-vkms-rendering",
+      "tests-mutator-others",
+      "tests-root-lib-seeddesk",
+      "tests-mutator-frontend",
+      "py-release-checks"
+    ]
+  },
+  "atomic_writes_check.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "background_maintenance.py": {
+    "jobs": [
+      "py-build-caches",
+      "py-diagnostic-cleanup",
+      "py-gate-records",
+      "tests-merge-manager-others"
+    ]
+  },
+  "benchmark-release-builds.py": {
+    "jobs": [
+      "py-gate-records"
+    ]
+  },
+  "bounded_scheduler.py": {
+    "jobs": [
+      "py-bounded-scheduler",
+      "py-gate-records",
+      "py-vm-harness-runtime"
+    ]
+  },
+  "build-timing.sh": {
+    "jobs": [
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "py-gate-lanes",
+      "py-gate-records",
+      "tests-mutator-gate",
+      "tests-merge-manager-others"
+    ]
+  },
+  "build-vm-runtime.sh": {
+    "jobs": [
+      "py-gate-records",
+      "py-mutator-lane",
+      "tests-merge-manager-others",
+      "py-gate-lanes"
+    ]
+  },
+  "build.sh": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-gate-records",
+      "tests-merge-manager-others"
+    ]
+  },
+  "build_cache.py": {
+    "jobs": [
+      "@rust-app-formatting",
+      "@rust-apps",
+      "@rust-root",
+      "@rust-root-formatting",
+      "py-build-caches",
+      "py-gate-records",
+      "py-apps-catalog",
+      "@rust-test-builds",
+      "@app-test-builds"
+    ]
+  },
+  "build_identity.py": {
+    "jobs": [
+      "@app-payloads",
+      "build-runtime",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "py-gate-lanes",
+      "py-gate-records",
+      "tests-root-lib-seeddesk",
+      "tests-root-nd-lib-seeddesk",
+      "py-runtime-components",
+      "tests-mutator-backend-others",
+      "build-runtime-fault",
+      "build-runtime-fault-mutator"
+    ]
+  },
+  "build_timing.py": {
+    "jobs": [
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "py-gate-lanes",
+      "py-gate-records",
+      "tests-mutator-gate"
+    ]
+  },
+  "cache_budget.py": {
+    "jobs": [
+      "py-build-caches",
+      "py-gate-records"
+    ]
+  },
+  "cache_collectors.py": {
+    "jobs": [
+      "py-build-caches"
+    ]
+  },
+  "cache_maintenance.py": {
+    "jobs": [
+      "py-build-caches",
+      "py-gate-records",
+      "tests-merge-manager-others",
+      "tests-core",
+      "tests-root-lib-seeddesk"
+    ]
+  },
+  "canonical-asset-repositories.sh": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-job-gate"
+    ]
+  },
+  "canonical-runtime.sh": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-gate-records",
+      "tests-merge-manager-others"
+    ]
+  },
+  "cargo.sh": {
+    "jobs": [
+      "@rust-app-formatting",
+      "@rust-apps",
+      "@rust-root",
+      "@rust-root-formatting",
+      "py-apps-catalog",
+      "py-build-caches",
+      "py-dependency-security",
+      "py-gate-lanes",
+      "py-gate-records",
+      "py-release-acceptance",
+      "py-test-job-gate",
+      "build-runtime",
+      "py-process-scope",
+      "osv-root",
+      "py-cargo-lockfile",
+      "osv-root-controller",
+      "osv-shared-seeddesk-app-toolkit",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "py-dependency-updates",
+      "py-test-jobs"
+    ]
+  },
+  "cargo_cache_view.py": {
+    "jobs": [
+      "@rust-app-formatting",
+      "@rust-apps",
+      "@rust-root",
+      "@rust-root-formatting",
+      "py-dependency-security",
+      "py-gate-records"
+    ]
+  },
+  "cargo_disk_usage.py": {
+    "jobs": [
+      "py-build-caches",
+      "py-gate-records",
+      "py-release-acceptance"
+    ]
+  },
+  "cargo_lockfile.py": {
+    "jobs": [
+      "py-cargo-lockfile",
+      "osv-root",
+      "osv-shared-seeddesk-app-commons",
+      "osv-shared-seeddesk-app-network",
+      "osv-shared-seeddesk-app-ui",
+      "py-dependency-what-if",
+      "osv-shared-seeddesk-app-toolkit",
+      "tests-mutator-frontend"
+    ]
+  },
+  "check.sh": {
+    "jobs": [
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "py-build-caches",
+      "py-dependency-updates",
+      "py-gate-lanes",
+      "py-gate-records",
+      "py-mutator-lane",
+      "py-mutator-scenarios",
+      "py-flake-gate",
+      "py-runtime-components",
+      "py-test-job-gate",
+      "tests-mutator-frontend",
+      "tests-merge-manager-others",
+      "tests-mutator-gate"
+    ]
+  },
+  "check_history.py": {
+    "jobs": [
+      "py-gate-records",
+      "py-test-job-coverage"
+    ]
+  },
+  "check_identity.py": {
+    "jobs": [
+      "py-theme-ratchet",
+      "py-check-identity",
+      "py-gate-records",
+      "py-flake-gate",
+      "py-flake-hunt",
+      "py-test-job-coverage",
+      "py-desktop-test-registration"
+    ]
+  },
+  "check_observation.py": {
+    "jobs": [
+      "py-gate-records",
+      "py-test-jobs",
+      "py-test-job-gate",
+      "py-vm-harness-runtime",
+      "tests-workflow"
+    ]
+  },
+  "checked_test_reuse.py": {
+    "jobs": [
+      "@rust-tests",
+      "py-test-jobs",
+      "py-test-job-gate"
+    ]
+  },
+  "checked_test_store.py": {
+    "jobs": [
+      "build-rust-root-all-features",
+      "py-test-jobs",
+      "py-test-job-gate",
+      "@rust-test-builds",
+      "@app-test-builds"
+    ]
+  },
+  "checkpoint_unittest.py": {
+    "jobs": [
+      "@python-tests"
+    ]
+  },
+  "compiler_cache.py": {
+    "jobs": [
+      "@rust-apps",
+      "@rust-root",
+      "py-build-caches",
+      "py-compiler-cache",
+      "py-gate-records"
+    ]
+  },
+  "compiler_cache_metrics.py": {
+    "jobs": [
+      "py-build-caches",
+      "py-compiler-cache",
+      "py-gate-records"
+    ]
+  },
+  "compiler_trace.py": {
+    "jobs": [
+      "@rust-apps",
+      "@rust-root",
+      "py-build-caches",
+      "py-compiler-cache",
+      "py-gate-records"
+    ]
+  },
+  "component_store.py": {
+    "jobs": [
+      "py-runtime-components",
+      "py-test-jobs",
+      "py-gate-records",
+      "py-test-job-gate",
+      "build-runtime-fault",
+      "build-runtime-fault-mutator"
+    ]
+  },
+  "coverage_diff.py": {
+    "jobs": [
+      "py-test-job-coverage"
+    ]
+  },
+  "crash-report.sh": {
+    "jobs": [
+      "py-gate-records",
+      "py-mutator-scenarios",
+      "tests-root-bin-seeddeskctl",
+      "tests-merge-manager-others",
+      "tests-root-nd-bin-seeddeskctl",
+      "vm-full-fault-lifecycle"
+    ]
+  },
+  "dependency_record_cache.py": {
+    "jobs": [
+      "@rust-apps",
+      "@rust-root",
+      "@app-advisories",
+      "osv-root",
+      "py-dependency-record-cache",
+      "py-gate-records",
+      "osv-shared-seeddesk-app-toolkit",
+      "tests-mutator-workspace"
+    ]
+  },
+  "dependency_rustc.py": {
+    "jobs": [
+      "@rust-apps",
+      "@rust-root",
+      "py-compiler-cache",
+      "py-gate-records"
+    ]
+  },
+  "dependency_security.py": {
+    "jobs": [
+      "@rust-apps",
+      "@rust-root",
+      "@app-advisories",
+      "osv-root",
+      "py-dependency-record-cache",
+      "py-dependency-security",
+      "py-gate-records",
+      "osv-root-controller",
+      "osv-shared-seeddesk-app-toolkit"
+    ]
+  },
+  "dependency_security_attempt.py": {
+    "jobs": [
+      "@rust-apps",
+      "@rust-root",
+      "py-dependency-security",
+      "py-gate-records",
+      "py-process-scope"
+    ]
+  },
+  "dependency_updates.py": {
+    "jobs": [
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "py-dependency-record-cache",
+      "py-dependency-updates",
+      "py-gate-records",
+      "tests-mutator-portals",
+      "py-cargo-lockfile",
+      "py-dependency-what-if",
+      "tests-mutator-frontend"
+    ]
+  },
+  "dependency_upgrade_turn.py": {
+    "jobs": [
+      "py-apps-catalog",
+      "py-dependency-updates",
+      "py-gate-records"
+    ]
+  },
+  "dependency_what_if.py": {
+    "jobs": [
+      "py-dependency-what-if"
+    ]
+  },
+  "native_sources.py": {
+    "jobs": [
+      "py-dependency-updates",
+      "py-gate-lanes",
+      "osv-root",
+      "py-dependency-security"
+    ]
+  },
+  "production_check.py": {
+    "jobs": [
+      "check-production-root",
+      "check-production-desktop",
+      "check-production-mutator",
+      "check-production-merge-manager",
+      "py-release-builds"
+    ]
+  },
+  "release_signatures.py": {
+    "jobs": [
+      "py-dependency-updates",
+      "py-vm-harness-runtime",
+      "osv-root",
+      "py-dependency-security"
+    ]
+  },
+  "vendored_crates.py": {
+    "jobs": [
+      "py-dependency-updates",
+      "py-apps-catalog",
+      "@app-checks",
+      "@app-payloads"
+    ]
+  },
+  "vm_slot_lock_check.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "pidfd_pin_check.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "socket_table_text_check.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "unanswered_guard_check.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "desktop-lane.sh": {
+    "jobs": [
+      "build-runtime-desktop",
+      "py-build-caches",
+      "py-gate-lanes",
+      "py-gate-records",
+      "py-mutator-lane",
+      "tests-merge-manager-others"
+    ]
+  },
+  "desktop_tests.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-gate-records",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-private-bus",
+      "tests-desktop-test-protocol-compatibility",
+      "py-desktop-test-registration",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features"
+    ]
+  },
+  "diagnostic_cleanup.py": {
+    "jobs": [
+      "py-diagnostic-cleanup",
+      "py-gate-records",
+      "tests-merge-manager-others"
+    ]
+  },
+  "diagnostic_lifetime.py": {
+    "jobs": [
+      "py-diagnostic-cleanup",
+      "py-gate-records",
+      "tests-merge-manager-others",
+      "tests-core",
+      "tests-root-lib-seeddesk"
+    ]
+  },
+  "diagnostic_summary.py": {
+    "jobs": [
+      "py-build-caches",
+      "py-gate-records"
+    ]
+  },
+  "feature_coverage.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-gate-records"
+    ]
+  },
+  "flake-gate.sh": {
+    "jobs": [
+      "py-gate-records",
+      "tests-merge-manager-others",
+      "py-gate-lanes-2"
+    ]
+  },
+  "flake_gate.py": {
+    "jobs": [
+      "py-gate-records",
+      "py-flake-gate",
+      "py-flake-hunt",
+      "py-test-job-gate",
+      "tests-mutator-frontend"
+    ]
+  },
+  "flake_hunt.py": {
+    "jobs": [
+      "py-flake-hunt",
+      "py-gate-records"
+    ]
+  },
+  "focused.sh": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-gate-records",
+      "py-style-gallery",
+      "tests-mutator-frontend",
+      "py-test-job-gate",
+      "py-gate-lanes-2"
+    ]
+  },
+  "focused_admission.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-gate-lanes-2"
+    ]
+  },
+  "focused_vm_revision.py": {
+    "jobs": [
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "py-gate-records",
+      "py-flake-gate",
+      "tests-mutator-gate"
+    ]
+  },
+  "focused_vm_runtime.py": {
+    "jobs": [
+      "py-gate-records",
+      "py-mutator-lane",
+      "py-flake-gate"
+    ]
+  },
+  "fault_runtime.py": {
+    "jobs": [
+      "py-runtime-components"
+    ]
+  },
+  "flake_claims.py": {
+    "jobs": [
+      "py-gate-records",
+      "tests-mutator-host"
+    ]
+  },
+  "frame_stalls.py": {
+    "jobs": [
+      "py-gate-records"
+    ]
+  },
+  "gate_history.py": {
+    "jobs": [
+      "py-gate-records",
+      "py-test-job-gate"
+    ]
+  },
+  "job_trace.py": {
+    "jobs": [
+      "build-runtime",
+      "clippy-seeddesk-atomic-file",
+      "doctests-seeddesk-app-ui",
+      "fmt-seeddesk-app-ui",
+      "fmt-seeddesk-atomic-file",
+      "py-gate-records",
+      "py-mutator-lane",
+      "py-process-scope",
+      "py-test-job-gate",
+      "vm-vkms-rendering",
+      "tests-workflow",
+      "tests-mutator-frontend"
+    ]
+  },
+  "gate_readiness.py": {
+    "jobs": [
+      "py-gate-records"
+    ]
+  },
+  "gate_test_progress.py": {
+    "jobs": [
+      "py-gate-records",
+      "py-process-scope"
+    ]
+  },
+  "host_pressure.py": {
+    "jobs": [
+      "vm-vkms-rendering",
+      "py-gate-records"
+    ]
+  },
+  "host_dependency_packages.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "vm-vkms-rendering",
+      "vm-full-session-chain",
+      "tests-workflow",
+      "tests-root-bin-seeddeskctl",
+      "tests-root-nd-bin-seeddeskctl"
+    ]
+  },
+  "host_requirements.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs",
+      "py-test-job-gate",
+      "py-test-job-coverage",
+      "vm-vkms-rendering",
+      "vm-full-session-chain",
+      "py-gate-records",
+      "tests-workflow",
+      "tests-root-bin-seeddeskctl",
+      "tests-root-nd-bin-seeddeskctl",
+      "tests-mutator-frontend"
+    ]
+  },
+  "host_repair.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "build-xserver"
+    ]
+  },
+  "host_storage.py": {
+    "jobs": [
+      "py-gate-records",
+      "py-vm-harness",
+      "vm-full-session-chain",
+      "py-test-job-gate",
+      "py-runtime-components",
+      "py-test-jobs",
+      "tests-mutator-gate"
+    ]
+  },
+  "incremental_guard.py": {
+    "jobs": [
+      "py-build-caches",
+      "py-gate-records"
+    ]
+  },
+  "install-host-dependencies.sh": {
+    "jobs": [
+      "py-gate-lanes"
+    ]
+  },
+  "launch_times.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-gate-records"
+    ]
+  },
+  "license_policy.py": {
+    "jobs": [
+      "@rust-root",
+      "@rust-root-formatting",
+      "app-catalog",
+      "py-apps-catalog",
+      "py-gate-records",
+      "@app-checks"
+    ]
+  },
+  "lock_context.py": {
+    "jobs": [
+      "build-runtime",
+      "clippy-seeddesk-atomic-file",
+      "doctests-seeddesk-app-ui",
+      "osv-root",
+      "py-dependency-updates",
+      "py-gate-records",
+      "py-gate-lanes",
+      "py-runtime-components",
+      "py-test-job-gate",
+      "py-vm-harness",
+      "tests-merge-manager-others",
+      "vm-vkms-rendering",
+      "tests-mutator-others",
+      "py-vm-harness-runtime",
+      "py-test-jobs",
+      "tests-root-lib-seeddesk",
+      "tests-core",
+      "osv-shared-seeddesk-app-toolkit",
+      "tests-mutator-gate"
+    ]
+  },
+  "measure-vm-performance.sh": {
+    "jobs": [
+      "py-gate-records",
+      "tests-merge-manager-others"
+    ]
+  },
+  "merge_history.py": {
+    "jobs": [
+      "py-gate-records"
+    ]
+  },
+  "mutator-lane.sh": {
+    "jobs": [
+      "build-runtime-mutator",
+      "py-build-caches",
+      "py-gate-lanes",
+      "py-gate-records",
+      "py-mutator-lane",
+      "tests-merge-manager-others"
+    ]
+  },
+  "mutator_host_limits.py": {
+    "jobs": [
+      "py-gate-records"
+    ]
+  },
+  "only_suggestions.py": {
+    "jobs": [
+      "py-test-jobs",
+      "@rust-test-builds",
+      "@app-test-builds"
+    ]
+  },
+  "performance.py": {
+    "jobs": [
+      "py-build-caches",
+      "py-gate-records",
+      "app-catalog"
+    ]
+  },
+  "process_scope.py": {
+    "jobs": [
+      "@all",
+      "tests-root-lib-seeddesk-test-seal",
+      "tests-root-actual-clients"
+    ]
+  },
+  "python_source.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-root-boundary",
+      "py-apps-catalog",
+      "py-gate-records",
+      "py-flake-gate",
+      "py-test-job-gate",
+      "py-test-jobs",
+      "py-theme-ratchet"
+    ]
+  },
+  "release-builds.py": {
+    "jobs": [
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "py-gate-records",
+      "py-mutator-lane",
+      "py-release-builds",
+      "py-runtime-components"
+    ]
+  },
+  "preview-build.sh": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-job-gate"
+    ]
+  },
+  "resource_rust_test.py": {
+    "jobs": [
+      "py-process-scope"
+    ]
+  },
+  "resource_scheduler.py": {
+    "jobs": [
+      "py-process-scope"
+    ]
+  },
+  "run-vm-layer.sh": {
+    "jobs": [
+      "vm-vkms-rendering",
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "py-gate-lanes",
+      "py-gate-records",
+      "py-mutator-lane",
+      "py-vm-harness-runtime",
+      "tests-merge-manager-others"
+    ]
+  },
+  "run.sh": {
+    "jobs": [
+      "py-desktop-scenarios",
+      "py-gate-lanes",
+      "py-gate-records",
+      "py-mutator-scenarios",
+      "py-runtime-components",
+      "tests-merge-manager-others",
+      "vm-desktop-account-install",
+      "py-gate-lanes-2"
+    ]
+  },
+  "runtime_components.py": {
+    "jobs": [
+      "build-runtime",
+      "build-runtime-fault",
+      "build-runtime-fault-mutator",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-xserver",
+      "@app-payloads",
+      "py-runtime-components",
+      "py-release-builds"
+    ]
+  },
+  "runtime_snapshots.py": {
+    "jobs": [
+      "build-runtime-fault",
+      "build-runtime-fault-mutator",
+      "py-runtime-components",
+      "py-vm-harness-runtime",
+      "py-mutator-lane",
+      "py-flake-gate",
+      "vm-full-display-configuration"
+    ]
+  },
+  "rust_formatting.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-gate-records",
+      "fmt-seeddesk-private-text",
+      "fmt-seeddesk-desktop",
+      "tests-mutator-frontend"
+    ]
+  },
+  "rust_resolution.py": {
+    "jobs": [
+      "mutator-no-default-features",
+      "py-gate-lanes"
+    ]
+  },
+  "python_test_cgroup.py": {
+    "jobs": [
+      "py-process-scope",
+      "py-test-job-gate"
+    ],
+    "flake": true
+  },
+  "rust_test_runtime.py": {
+    "jobs": [
+      "@rust-tests",
+      "py-gate-lanes",
+      "py-gate-records",
+      "py-process-scope",
+      "py-test-jobs"
+    ]
+  },
+  "rust_toolchain.py": {
+    "jobs": [
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "tests-mutator-portals",
+      "py-dependency-updates",
+      "py-gate-lanes",
+      "py-test-jobs",
+      "tests-mutator-others",
+      "@rust-test-builds",
+      "@app-test-builds",
+      "tests-mutator-frontend"
+    ]
+  },
+  "rust_toolchain_hosts.py": {
+    "jobs": [
+      "py-dependency-updates"
+    ]
+  },
+  "rust_toolchain_upgrade_turn.py": {
+    "jobs": [
+      "py-dependency-updates"
+    ]
+  },
+  "project_upgrade_turn.py": {
+    "jobs": [
+      "py-dependency-updates"
+    ]
+  },
+  "scripted_turn_support.py": {
+    "jobs": [
+      "py-apps-catalog",
+      "py-dependency-updates",
+      "py-gate-records"
+    ]
+  },
+  "sibling_changes.py": {
+    "jobs": [
+      "py-gate-records",
+      "tests-mutator-agents"
+    ]
+  },
+  "sleep_check.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "human_docs_budget.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "descriptor_path_check.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "gate_output_check.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "counted_wait_check.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "compiled_input_check.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "stage_name_check.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "fixture_admission_check.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "wall_deadline_check.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "hang_guard_check.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "parents_mode_check.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "scratch_hidden_check.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "loop_thread_check.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "widget_pick_check.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "idle_clock_check.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "desktop_neighbour_check.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "launch_focus_check.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "worker_answer_check.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "guest_wait_bound_check.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "guest_bound_check.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "not_run_check.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "cargo_home_name_check.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "forbidden_text_check.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "dated_comment_check.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "machine_name_check.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "diverted_sleep_check.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "footage_answer_check.py": {
+    "jobs": [
+      "py-test-jobs"
+    ]
+  },
+  "command_line_check.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "answer_timeout_check.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "kept_pass_checker_check.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "process_count_check.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "bypassed_constructor_check.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "host_git_check.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "stand_in_wait_check.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "clippy_early.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "source-fingerprint.sh": {
+    "jobs": [
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "py-flake-gate",
+      "py-gate-records",
+      "tests-mutator-gate",
+      "tests-root-bin-seeddeskctl",
+      "tests-merge-manager-others",
+      "tests-root-nd-bin-seeddeskctl"
+    ]
+  },
+  "stop.sh": {
+    "jobs": [
+      "py-gate-records",
+      "py-mutator-scenarios",
+      "tests-root-bin-seeddeskctl",
+      "tests-merge-manager-others",
+      "tests-root-nd-bin-seeddeskctl",
+      "vm-full-fault-lifecycle"
+    ]
+  },
+  "test-agent-apis-live.py": {
+    "jobs": [
+      "py-gate-records",
+      "py-mutator-scenarios"
+    ]
+  },
+  "test-all-profile.sh": {
+    "jobs": [
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "py-gate-records",
+      "tests-mutator-gate",
+      "tests-mutator-workspace",
+      "tests-merge-manager-others",
+      "py-test-job-gate"
+    ]
+  },
+  "test-all.sh": {
+    "jobs": [
+      "py-apps-catalog",
+      "py-build-caches",
+      "py-dependency-security",
+      "py-dependency-updates",
+      "py-gate-lanes",
+      "py-gate-records",
+      "py-mutator-lane",
+      "py-mutator-scenarios",
+      "py-flake-gate",
+      "py-test-job-coverage",
+      "tests-merge-manager-others",
+      "py-test-job-gate"
+    ]
+  },
+  "test-vm.sh": {
+    "jobs": [
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "py-gate-records",
+      "py-mutator-lane",
+      "py-flake-gate",
+      "tests-mutator-gate",
+      "tests-mutator-workspace",
+      "tests-merge-manager-others",
+      "py-gate-lanes-2"
+    ]
+  },
+  "test_job_apps.py": {
+    "jobs": [
+      "@app-payloads",
+      "py-gate-records",
+      "py-test-jobs",
+      "@app-test-builds",
+      "py-apps-catalog"
+    ]
+  },
+  "test_job_coverage.py": {
+    "jobs": [
+      "py-gate-records",
+      "py-test-job-coverage",
+      "py-test-jobs",
+      "py-vm-harness-runtime",
+      "tests-shared-seeddesk-locale",
+      "py-desktop-test-registration",
+      "py-gate-lanes",
+      "@rust-test-builds",
+      "@app-test-builds"
+    ]
+  },
+  "test_failure_diagnostics.py": {
+    "jobs": [
+      "py-test-job-gate"
+    ]
+  },
+  "test_job_gate.py": {
+    "jobs": [
+      "prepare-guest-planning-inputs",
+      "py-test-job-gate",
+      "py-test-jobs",
+      "py-flake-gate",
+      "tests-mutator-gate",
+      "tests-mutator-frontend"
+    ]
+  },
+  "test_job_model.py": {
+    "jobs": [
+      "clippy-seeddesk-atomic-file",
+      "fmt-seeddesk-atomic-file",
+      "osv-root",
+      "py-apps-catalog",
+      "py-build-caches",
+      "py-flake-gate",
+      "py-flake-hunt",
+      "py-gate-lanes",
+      "py-runtime-components",
+      "py-test-job-coverage",
+      "py-test-job-gate",
+      "py-test-jobs",
+      "py-vm-harness-runtime",
+      "tests-root-lib-seeddesk-atomic-file",
+      "vm-vkms-rendering",
+      "@rust-test-builds",
+      "@app-test-builds",
+      "tests-mutator-frontend"
+    ]
+  },
+  "test_job_runner.py": {
+    "jobs": [
+      "clippy-seeddesk-atomic-file",
+      "fmt-seeddesk-atomic-file",
+      "osv-root",
+      "py-flake-hunt",
+      "py-test-job-gate",
+      "py-process-scope",
+      "py-test-jobs",
+      "tests-root-lib-seeddesk-atomic-file",
+      "vm-vkms-rendering",
+      "py-gate-lanes",
+      "tests-mutator-frontend"
+    ]
+  },
+  "test_job_rust.py": {
+    "jobs": [
+      "@rust-tests",
+      "@app-payloads",
+      "py-build-caches",
+      "py-footage",
+      "py-gate-records",
+      "py-test-job-coverage",
+      "py-test-jobs",
+      "build-rust-root-controller",
+      "tests-root-controller"
+    ]
+  },
+  "test_jobs.py": {
+    "jobs": [
+      "py-gate-records",
+      "py-flake-gate",
+      "py-test-job-gate",
+      "py-test-jobs",
+      "py-theme-ratchet",
+      "tests-mutator-frontend",
+      "py-desktop-test-registration"
+    ]
+  },
+  "third_party_archives.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-apps-catalog",
+      "py-dependency-updates",
+      "py-gate-records"
+    ]
+  },
+  "third_party_notices.py": {
+    "jobs": [
+      "@app-payloads",
+      "py-apps-catalog",
+      "py-dependency-updates",
+      "py-gate-records",
+      "@app-checks",
+      "py-gate-lanes",
+      "build-runtime-root",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-nd-test-controller-licenses",
+      "tests-root-test-controller-licenses",
+      "check-production-root"
+    ]
+  },
+  "app_notice_source.py": {
+    "jobs": [
+      "py-apps-catalog",
+      "py-test-jobs"
+    ]
+  },
+  "third_party_license_policy.json": {
+    "jobs": [
+      "py-apps-catalog",
+      "@app-checks"
+    ]
+  },
+  "third_party_licenses.py": {
+    "jobs": [
+      "py-apps-catalog",
+      "@app-checks"
+    ]
+  },
+  "unused_dependencies.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "vm-build.sh": {
+    "jobs": [
+      "py-gate-records",
+      "tests-merge-manager-others",
+      "py-vm-harness-runtime",
+      "py-gate-lanes-2"
+    ]
+  },
+  "vm_margins.py": {
+    "jobs": [
+      "py-gate-records",
+      "py-vm-harness-runtime"
+    ]
+  },
+  "vm_observation.py": {
+    "jobs": [
+      "vm-vkms-rendering",
+      "py-gate-records",
+      "py-vm-harness-runtime"
+    ]
+  },
+  "wait_until.py": {
+    "jobs": [
+      "py-gate-lanes"
+    ]
+  },
+  "wayland_protocol_policy.py": {
+    "jobs": [
+      "@rust-root",
+      "@rust-root-formatting",
+      "app-catalog",
+      "py-apps-catalog",
+      "py-gate-records"
+    ]
+  },
+  "xwayland-client-handoff.patch": {
+    "jobs": [
+      "build-xserver",
+      "py-apps-catalog",
+      "py-gate-lanes"
+    ]
+  },
+  "xwayland-cursor-shapes.patch": {
+    "jobs": [
+      "build-xserver",
+      "py-apps-catalog",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "tests-desktop-bin-seeddesk-desktop"
+    ]
+  },
+  "xwayland_server.py": {
+    "jobs": [
+      "build-xserver",
+      "py-gate-lanes",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "py-apps-catalog",
+      "py-dependency-updates",
+      "osv-root",
+      "py-dependency-security"
+    ]
+  },
+  "native_archive_cache.py": {
+    "jobs": [
+      "build-xserver",
+      "py-gate-lanes"
+    ]
+  },
+  "test_job_costs.py": {
+    "jobs": [
+      "py-test-jobs"
+    ]
+  },
+  "chat_transcript.py": {
+    "jobs": [
+      "py-gate-records",
+      "tests-mutator-agents"
+    ]
+  },
+  "chat_worktrees.py": {
+    "jobs": [
+      "py-build-caches",
+      "py-gate-lanes",
+      "py-gate-records",
+      "py-test-job-gate",
+      "py-test-jobs",
+      "py-vm-harness-runtime"
+    ]
+  },
+  "chat_status.py": {
+    "jobs": [
+      "py-gate-records"
+    ]
+  },
+  "uninstall.sh": {
+    "jobs": [
+      "py-gate-records"
+    ]
+  },
+  "user_footprint.py": {
+    "jobs": [
+      "py-gate-records"
+    ]
+  },
+  "seeddesk_locations.py": {
+    "jobs": [
+      "tests-root-lib-seeddesk",
+      "tests-root-nd-lib-seeddesk",
+      "py-gate-records",
+      "py-mutator-scenarios",
+      "tests-core"
+    ]
+  },
+  "sdscheduler-build.sh": {
+    "jobs": [
+      "build-sdscheduler",
+      "py-gate-lanes"
+    ]
+  },
+  "sdscheduler-tests.sh": {
+    "jobs": [
+      "tests-sdscheduler"
+    ]
+  },
+  "sdscheduler-stress.sh": {
+    "jobs": []
+  },
+  "sdscheduler_chaos_soak.py": {
+    "jobs": []
+  },
+  "sdscheduler-ensure.sh": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-gate-records",
+      "py-test-job-gate"
+    ]
+  },
+  "host_console_login.py": {
+    "jobs": [
+      "tests-root-lib-seeddesk",
+      "tests-root-nd-lib-seeddesk",
+      "py-gate-lanes",
+      "vm-full-session-chain",
+      "tests-workflow"
+    ]
+  },
+  "host_power_access.py": {
+    "jobs": [
+      "tests-root-lib-seeddesk",
+      "tests-root-nd-lib-seeddesk",
+      "py-gate-lanes",
+      "vm-vkms-rendering",
+      "tests-workflow"
+    ]
+  },
+  "host_privileged_service.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-root-lib-seeddesk",
+      "vm-full-session-chain",
+      "tests-workflow"
+    ]
+  },
+  "host_spawner.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "vm-full-session-chain",
+      "tests-workflow",
+      "vm-desktop-account-install"
+    ]
+  },
+  "native_toolchain.py": {
+    "jobs": [
+      "build-xserver",
+      "py-gate-lanes",
+      "vm-full-session-chain"
+    ]
+  },
+  "desktop_test_registration.py": {
+    "jobs": [
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "py-desktop-test-registration",
+      "py-test-job-coverage",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features"
+    ]
+  },
+  "desktop_test_sources.py": {
+    "jobs": [
+      "py-desktop-test-registration",
+      "py-test-jobs"
+    ]
+  },
+  "install_report.py": {
+    "jobs": [
+      "py-gate-records",
+      "py-gate-lanes"
+    ]
+  },
+  "test_capabilities.py": {
+    "jobs": [
+      "@python-tests",
+      "@rust-tests",
+      "vm-vkms-rendering",
+      "vm-desktop-services"
+    ]
+  },
+  "repository_compatibility.py": {
+    "jobs": [
+      "py-test-job-gate"
+    ]
+  },
+  "repository_state.py": {
+    "jobs": [
+      "py-gate-records"
+    ]
+  },
+  "private_scratch.py": {
+    "jobs": [
+      "clippy-seeddesk-atomic-file",
+      "fmt-seeddesk-atomic-file",
+      "osv-root",
+      "py-flake-hunt",
+      "py-gate-lanes",
+      "py-test-job-gate",
+      "py-test-jobs",
+      "tests-root-lib-seeddesk-atomic-file",
+      "vm-vkms-rendering"
+    ]
+  },
+  "private_pulse_server.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-vm-harness-runtime",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-root-headless-session",
+      "vm-full-media-reload",
+      "py-audio-source",
+      "@app-tests-of-seeddesk-app-commons",
+      "tests-root-lib-seeddesk-sound",
+      "tests-root-nd-lib-seeddesk-sound",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-network",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "tests-mutator-others",
+      "py-dependency-updates"
+    ]
+  },
+  "audio_tone.py": {
+    "jobs": [
+      "py-vm-harness-runtime",
+      "tests-root-headless-session",
+      "vm-full-media-reload",
+      "py-audio-actor",
+      "py-audio-source"
+    ]
+  },
+  "test_capability_probes.py": {
+    "jobs": [
+      "tests-root-headless-session",
+      "py-gate-lanes",
+      "py-test-job-gate",
+      "tests-mutator-workspace",
+      "tests-mutator-frontend",
+      "tests-mutator-others",
+      "tests-root-lib-seeddesk",
+      "tests-root-nd-lib-seeddesk",
+      "tests-root-lib-seeddesk-gpu",
+      "tests-root-nd-lib-seeddesk-gpu",
+      "tests-shared-seeddesk-app-gpu",
+      "@app-tests-of-seeddesk-app-gpu",
+      "py-vm-harness-runtime",
+      "tests-shared-seeddesk-app-toolkit",
+      "py-gate-lanes-2",
+      "py-gate-lanes-3",
+      "py-gate-lanes-4"
+    ]
+  },
+  "capability_source_check.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-apps-catalog"
+    ]
+  },
+  "app_test_capabilities.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-apps-catalog",
+      "@app-checks",
+      "@rust-tests"
+    ]
+  },
+  "root_helper_build.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "vm-full-session-chain"
+    ]
+  },
+  "host_python_package.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-workflow"
+    ]
+  },
+  "host_rpm_package.py": {
+    "jobs": [
+      "py-gate-lanes"
+    ]
+  },
+  "range_offer.py": {
+    "jobs": [
+      "py-gate-records"
+    ]
+  },
+  "root_work_status.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-job-gate",
+      "tests-root-lib-seeddesk",
+      "vm-vkms-rendering",
+      "vm-full-session-chain"
+    ]
+  },
+  "diagnostic_app_failures.py": {
+    "jobs": [
+      "build-runtime",
+      "build-runtime-fault",
+      "py-test-job-gate",
+      "py-test-jobs",
+      "py-runtime-components",
+      "py-vm-harness-runtime"
+    ]
+  },
+  "root_work_cache.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "vm-vkms-rendering",
+      "vm-full-session-chain"
+    ]
+  },
+  "maintenance_controller.py": {
+    "jobs": [
+      "build-vm-maintenance",
+      "py-gate-lanes",
+      "py-gate-records",
+      "py-runtime-components",
+      "vm-desktop-account-install",
+      "tests-merge-manager-landing"
+    ]
+  },
+  "account.mk": {
+    "jobs": [
+      "py-style-gallery",
+      "py-build-caches",
+      "py-cargo-lockfile",
+      "py-dependency-updates",
+      "py-gate-lanes",
+      "py-gate-records",
+      "py-mutator-lane",
+      "py-mutator-scenarios",
+      "tests-root-bin-seeddeskctl",
+      "tests-merge-manager-others",
+      "tests-root-nd-bin-seeddeskctl",
+      "vm-full-session-chain",
+      "py-flake-gate",
+      "py-test-job-gate",
+      "tests-mutator-frontend"
+    ]
+  },
+  "native_programs.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-dependency-updates",
+      "fmt-root-controller",
+      "check-production-root-controller",
+      "clippy-root-controller",
+      "tests-root-controller",
+      "osv-root-controller",
+      "build-rust-root-controller",
+      "@rust-test-builds",
+      "@app-test-builds",
+      "tests-mutator-frontend"
+    ]
+  },
+  "background_work.py": {
+    "jobs": [
+      "py-test-job-gate"
+    ]
+  },
+  "style_gallery.py": {
+    "jobs": [
+      "py-style-gallery",
+      "py-test-jobs",
+      "py-test-job-gate"
+    ]
+  },
+  "style_gallery_fixtures.json": {
+    "jobs": [
+      "py-style-gallery"
+    ]
+  },
+  "style_gallery_review.json": {
+    "jobs": [
+      "py-style-gallery"
+    ]
+  },
+  "theme_ratchet.py": {
+    "jobs": [
+      "theme-ratchet",
+      "py-theme-ratchet",
+      "@app-checks",
+      "py-apps-catalog",
+      "py-test-jobs"
+    ]
+  },
+  "theme_sound_audit.py": {
+    "jobs": [
+      "py-style-gallery"
+    ]
+  },
+  "tree_check_rule.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "tree_scan.py": {
+    "jobs": [
+      "py-gate-records",
+      "py-flake-gate",
+      "py-test-job-gate",
+      "py-test-jobs",
+      "py-theme-ratchet"
+    ]
+  },
+  "tree_check_memo.py": {
+    "jobs": [
+      "py-gate-records",
+      "py-flake-gate",
+      "py-test-job-gate",
+      "py-test-jobs",
+      "py-theme-ratchet",
+      "tests-mutator-frontend",
+      "tests-mutator-gate"
+    ]
+  },
+  "tree_check_shadow.py": {
+    "jobs": [
+      "py-gate-records",
+      "py-flake-gate",
+      "py-test-job-gate",
+      "py-test-jobs",
+      "py-theme-ratchet"
+    ]
+  },
+  "style_gallery_content.json": {
+    "jobs": [
+      "py-style-gallery"
+    ]
+  },
+  "app_frames.py": {
+    "jobs": [
+      "py-style-gallery"
+    ]
+  },
+  "theme_assets.py": {
+    "jobs": [
+      "@asset-theme-checks",
+      "py-test-jobs",
+      "py-apps-catalog"
+    ]
+  },
+  "quick_check.py": {
+    "jobs": [
+      "py-test-job-gate"
+    ]
+  },
+  "persistent_test_filesystem.py": {
+    "jobs": [
+      "py-test-jobs",
+      "tests-root-lib-seeddesk-test-seal"
+    ]
+  },
+  "host_ddc_access.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "vm-vkms-rendering",
+      "vm-full-session-chain",
+      "tests-workflow"
+    ]
+  },
+  "runtime_assets.py": {
+    "jobs": [
+      "py-build-caches",
+      "build-runtime",
+      "build-runtime-fault",
+      "build-runtime-fault-mutator",
+      "py-runtime-components",
+      "py-vm-harness-runtime",
+      "vm-full-session-chain",
+      "py-gate-lanes"
+    ]
+  },
+  "host_media_access.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-workflow",
+      "vm-desktop-camera"
+    ]
+  },
+  "localization_catalogs.py": {
+    "jobs": [
+      "py-apps-catalog"
+    ]
+  },
+  "build_inputs.py": {
+    "jobs": [
+      "@rust-tests",
+      "py-gate-lanes",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "py-test-jobs",
+      "py-runtime-components",
+      "py-release-builds",
+      "build-runtime-fault",
+      "build-runtime-fault-mutator"
+    ]
+  },
+  "production_build_inputs.py": {
+    "jobs": [
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-vm-maintenance",
+      "py-runtime-components",
+      "py-release-builds",
+      "build-runtime-fault",
+      "build-runtime-fault-mutator"
+    ]
+  },
+  "chat_storage_peaks.py": {
+    "jobs": [
+      "py-gate-records"
+    ]
+  },
+  "evidence_archive.py": {
+    "jobs": [
+      "py-diagnostic-cleanup"
+    ]
+  },
+  "build_units.py": {
+    "jobs": [
+      "py-build-caches"
+    ]
+  },
+  "official_updates.py": {
+    "jobs": [
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "tests-mutator-portals",
+      "py-dependency-updates"
+    ]
+  },
+  "official_upgrade_turn.py": {
+    "jobs": [
+      "py-dependency-updates"
+    ]
+  },
+  "generation_bundle_cleanup.py": {
+    "jobs": [
+      "py-build-caches",
+      "tests-core",
+      "tests-root-lib-seeddesk"
+    ]
+  },
+  "root_package_client.py": {
+    "jobs": [
+      "py-root-boundary",
+      "py-gate-lanes"
+    ]
+  },
+  "root_boundary.py": {
+    "jobs": [
+      "py-root-boundary",
+      "py-gate-lanes"
+    ]
+  },
+  "device_group_footprint.py": {
+    "jobs": [
+      "py-fresh-install-footprint"
+    ]
+  },
+  "crate_archive_store.py": {
+    "jobs": [
+      "@rust-app-formatting",
+      "@rust-apps",
+      "@rust-root",
+      "@rust-root-formatting",
+      "py-dependency-security",
+      "py-gate-records",
+      "@app-payloads",
+      "py-apps-catalog",
+      "py-dependency-updates",
+      "@app-checks",
+      "py-gate-lanes",
+      "build-runtime-root",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-nd-test-controller-licenses",
+      "tests-root-test-controller-licenses",
+      "check-production-root"
+    ]
+  },
+  "shared_build_cache.py": {
+    "jobs": [
+      "@rust-app-formatting",
+      "@rust-apps",
+      "@rust-root",
+      "@rust-root-formatting",
+      "py-dependency-security",
+      "py-gate-records",
+      "@app-payloads",
+      "py-apps-catalog",
+      "py-dependency-updates",
+      "@app-checks",
+      "py-gate-lanes",
+      "build-runtime-root",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-nd-test-controller-licenses",
+      "tests-root-test-controller-licenses",
+      "check-production-root",
+      "build-xserver"
+    ]
+  },
+  "mutator_git.py": {
+    "jobs": [
+      "py-mutator-lane",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-workspace",
+      "tests-mutator-others"
+    ]
+  },
+  "diagnostic_inputs.py": {
+    "jobs": [
+      "py-dependency-security",
+      "py-flake-gate",
+      "py-flake-hunt",
+      "py-footage",
+      "py-gate-lanes",
+      "py-gate-lanes-2",
+      "py-gate-records",
+      "py-test-job-gate",
+      "py-test-jobs"
+    ]
+  },
+  "gate_machinery.py": {
+    "jobs": [
+      "py-apps-catalog",
+      "py-build-caches",
+      "py-dependency-security",
+      "py-dependency-updates",
+      "py-gate-lanes",
+      "py-gate-records",
+      "py-mutator-lane",
+      "py-mutator-scenarios",
+      "py-flake-gate",
+      "py-test-job-coverage",
+      "tests-merge-manager-others",
+      "py-test-job-gate"
+    ]
+  },
+  "focused_source.py": {
+    "jobs": [
+      "tests-mutator-gate",
+      "py-test-job-gate",
+      "py-gate-records"
+    ]
+  },
+  "footage.py": {
+    "jobs": [
+      "py-footage",
+      "py-gate-lanes-2"
+    ]
+  },
+  "footage_browser.py": {
+    "jobs": [
+      "py-footage"
+    ]
+  },
+  "login_bound_check.py": {
+    "jobs": [
+      "py-test-jobs"
+    ]
+  },
+  "test_clock_check.py": {
+    "jobs": [
+      "py-test-jobs"
+    ]
+  },
+  "process_sample_check.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "sdscheduler_client.py": {
+    "jobs": [
+      "py-test-jobs",
+      "py-test-job-gate",
+      "py-flake-gate",
+      "py-flake-hunt",
+      "py-gate-lanes",
+      "py-gate-lanes-2",
+      "py-gate-records",
+      "py-dependency-security"
+    ]
+  },
+  "sdscheduler_env_probe.py": {
+    "jobs": [
+      "build-sdscheduler",
+      "tests-sdscheduler",
+      "py-gate-lanes",
+      "py-gate-lanes-2",
+      "py-gate-lanes-3",
+      "py-gate-lanes-4"
+    ]
+  },
+  "gate_plan.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-gate-records",
+      "py-test-jobs",
+      "py-test-job-gate",
+      "py-runtime-components",
+      "py-flake-gate",
+      "tests-mutator-frontend",
+      "py-apps-catalog",
+      "py-flake-hunt",
+      "py-test-job-coverage"
+    ]
+  },
+  "cross_package_path_check.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "private_terms_check.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs",
+      "py-test-job-gate"
+    ]
+  },
+  "durable_download_check.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "py-test-jobs"
+    ]
+  },
+  "scene.py": {
+    "jobs": [
+      "py-footage",
+      "tests-mutator-workspace"
+    ]
+  },
+  "landing_dependencies.py": {
+    "jobs": [
+      "py-dependency-security",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-runtime-merge-manager",
+      "tests-merge-manager-landing",
+      "tests-merge-manager-others",
+      "tests-mutator-merge-manager-daemon"
+    ]
+  },
+  "vm_maintenance.py": {
+    "jobs": [
+      "build-vm-maintenance",
+      "py-runtime-components",
+      "py-vm-harness",
+      "py-vm-harness-runtime",
+      "vm-full-fault-lifecycle",
+      "vm-desktop-account-install"
+    ]
+  },
+  "headless_test.py": {
+    "jobs": [
+      "py-gate-lanes-2"
+    ]
+  },
+  "unix_socket_address.py": {
+    "jobs": [
+      "py-flake-gate",
+      "py-flake-hunt",
+      "py-gate-lanes",
+      "py-gate-records",
+      "py-test-job-gate",
+      "py-test-jobs",
+      "py-dependency-security"
+    ]
+  },
+  "release_checks.py": {
+    "jobs": [
+      "py-release-checks"
+    ]
+  }
+}

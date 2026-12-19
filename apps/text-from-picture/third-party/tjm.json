@@ -1,0 +1,16 @@
+{
+  "DejaVuSansMono-LICENSE.txt": {
+    "jobs": [
+      "build-app-text-from-picture",
+      "check-app-text-from-picture"
+    ]
+  },
+  "DejaVuSansMono.ttf": {
+    "jobs": [
+      "build-rust-app-text-from-picture",
+      "tests-app-text-from-picture",
+      "build-app-text-from-picture",
+      "check-app-text-from-picture"
+    ]
+  }
+}

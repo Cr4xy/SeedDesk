@@ -1,0 +1,126 @@
+# cargo-vet audits file
+#
+# Audits that admit crates SeedDesk's dependency policy would otherwise refuse
+# because they are not established on crates.io (scripts/crate_standing.py).
+# No agent may add an entry without the person's explicit approval in the chat
+# ("New crates must be established" in docs/agents/dependencies.md). Once the
+# person approves in a chat, the agent writes the declaration, commits and
+# proposes; on a computer that keeps unestablished-crate approvals, the Merge
+# Manager asks the person to confirm the exact release and archive before it
+# lands.
+#
+# The original 17 versions were approved by the maintainer after a
+# line-by-line review of the exact crates.io archives SeedDesk's lockfiles pin:
+# all files read in full, each published package compared with the upstream
+# commit its .cargo_vcs_info.json records, and mechanical sweeps for network,
+# process, file, FFI, start-up and obfuscation patterns. safe-to-run records that
+# nothing in them is malicious; it does not claim they are free of the upstream
+# memory-safety bugs each note names.
+
+[[audits.appendlist]]
+who = "SeedDesk dependency audit, approved by the maintainer on 2026-10-07"
+criteria = "safe-to-run"
+version = "1.4.0"
+notes = "Matches upstream commit 79daf877d7e1. Append-only list; no I/O, two sound unsafe blocks. Identical to upstream apart from CRLF line endings."
+
+[[audits.ocrs]]
+who = "SeedDesk dependency audit, approved by the maintainer on 2026-10-07"
+criteria = "safe-to-run"
+version = "0.13.0"
+notes = "Matches upstream commit 2d15fd9e93e2. OCR library over rten; no network, process or file access in the library, no unsafe code; the WebAssembly API is wasm32-only."
+
+[[audits.renderdoc-sys]]
+who = "SeedDesk dependency audit, approved by the maintainer on 2026-10-07"
+criteria = "safe-to-run"
+version = "1.1.0"
+notes = "Matches upstream commit 0276afc3686d. RenderDoc API type definitions only; links and exports nothing. The release commit is on no upstream branch, but its renderdoc-sys tree is identical (same git tree hash) to commits on upstream branches."
+
+[[audits.rten]]
+who = "SeedDesk dependency audit, approved by the maintainer on 2026-10-07"
+criteria = "safe-to-run"
+version = "0.26.0"
+notes = "Matches upstream commit 14cbf4620476. Inference runtime; reads only tuning/debug environment variables (RTEN_NUM_THREADS, RTEN_TIMING, RTEN_USE_POOL, RTEN_OPTIMIZER_DEBUG, RTEN_INFER_SHAPES_DEBUG); file and mmap model loading is feature-gated. Upstream bug, not malicious (robertknight/rten issue 1373, open): sizes computed from a model's declared tensor shapes are multiplied without overflow checks, so without them a crafted model can defeat rten-tensor's length checks and read or write out of bounds. SeedDesk builds every rten crate with release overflow checks and loads only models whose content it pins."
+
+[[audits.rten-base]]
+who = "SeedDesk dependency audit, approved by the maintainer on 2026-10-07"
+criteria = "safe-to-run"
+version = "0.26.0"
+notes = "Matches upstream commit 14cbf4620476. Shared utilities. Upstream bug seen in this review, not malicious: cast_mut_slice accepts bool as a source type, so safe code can write an invalid bool through a u8 view; neither rten nor SeedDesk calls it."
+
+[[audits.rten-gemm]]
+who = "SeedDesk dependency audit, approved by the maintainer on 2026-10-07"
+criteria = "safe-to-run"
+version = "0.26.0"
+notes = "Matches upstream commit 14cbf4620476. Matrix multiplication kernels; inline assembly is single SIMD instructions behind CPU-feature checks. Upstream bugs seen in this review, not malicious: unchecked offsets in int8 im2col packing and block-quantised packing reachable from its safe public API. rten builds its own int8 offsets in range, and its one block-quantised caller, MatMulNBits, is in the contrib feature, which SeedDesk does not build."
+
+[[audits.rten-imageproc]]
+who = "SeedDesk dependency audit, approved by the maintainer on 2026-10-07"
+criteria = "safe-to-run"
+version = "0.26.0"
+notes = "Matches upstream commit 14cbf4620476. Image-processing geometry helpers; no I/O, no unsafe code."
+
+[[audits.rten-model-file]]
+who = "SeedDesk dependency audit, approved by the maintainer on 2026-10-07"
+criteria = "safe-to-run"
+version = "0.26.0"
+notes = "Matches upstream commit 14cbf4620476. FlatBuffers schema and header parser; schema_generated.rs matches schema.fbs type for type and contains only standard generator output."
+
+[[audits.rten-onnx]]
+who = "SeedDesk dependency audit, approved by the maintainer on 2026-10-29"
+criteria = "safe-to-run"
+version = "0.26.0"
+notes = "Approved by the maintainer for the archive with SHA-256 96944374568990b8d1bbc5bae5957585866f9dd8256130460405730948bfd42e, so that dictation can read the published Whisper models in ONNX format with the RTen runtime SeedDesk already uses, rather than adding a second inference runtime. Matches upstream commit 14cbf4620476 (src and Cargo.toml identical to its rten-onnx directory). Protobuf and ONNX message parser; no dependencies, forbid(unsafe_code), no network, process or environment access; reads files only through a File its caller passes. Upstream weakness, not malicious (robertknight/rten issue 1218, closed as out of scope): a bytes field's buffer is allocated at its declared length before reading, so a crafted file can request a very large allocation; SeedDesk verifies every model file's SHA-256 when it downloads it."
+
+[[audits.rten-parallel]]
+who = "SeedDesk dependency audit, approved by the maintainer on 2026-10-07"
+criteria = "safe-to-run"
+version = "0.26.0"
+notes = "Matches upstream commit 14cbf4620476. Thread-pool helpers over rayon; no I/O, no unsafe code."
+
+[[audits.rten-shape-inference]]
+who = "SeedDesk dependency audit, approved by the maintainer on 2026-10-07"
+criteria = "safe-to-run"
+version = "0.26.0"
+notes = "Matches upstream commit 14cbf4620476. Symbolic shape inference; safe Rust only, no I/O."
+
+[[audits.rten-simd]]
+who = "SeedDesk dependency audit, approved by the maintainer on 2026-10-07"
+criteria = "safe-to-run"
+version = "0.26.0"
+notes = "Matches upstream commit 14cbf4620476. Portable SIMD; every intrinsic falls inside the CPU features its constructor checks; the macOS sysctl lookup is not compiled on Linux."
+
+[[audits.rten-tensor]]
+who = "SeedDesk dependency audit, approved by the maintainer on 2026-10-07"
+criteria = "safe-to-run"
+version = "0.26.0"
+notes = "Matches upstream commit 14cbf4620476. Tensor library; no I/O. Upstream soundness bugs seen in this review, not malicious: Send/Sync for views without element-type bounds, and an element yielded twice when a non-contiguous view is iterated from both ends; SeedDesk's tensors hold plain numbers and nothing it builds iterates that way. Upstream bug, not malicious (robertknight/rten issue 1373, open): sizes computed from a model's declared tensor shapes are multiplied without overflow checks, so without them a crafted model can defeat rten-tensor's length checks and read or write out of bounds. SeedDesk builds every rten crate with release overflow checks and loads only models whose content it pins."
+
+[[audits.rten-vecmath]]
+who = "SeedDesk dependency audit, approved by the maintainer on 2026-10-07"
+criteria = "safe-to-run"
+version = "0.26.0"
+notes = "Matches upstream commit 14cbf4620476. Vectorised math functions; no I/O. Upstream soundness bug seen in this review, not malicious: ExtendInit for zero-sized element types only, which no caller uses."
+
+[[audits.xcursor]]
+who = "SeedDesk dependency audit, approved by the maintainer on 2026-10-07"
+criteria = "safe-to-run"
+version = "0.3.11"
+notes = "Matches upstream commit 4760fa50b935. X cursor theme loader; reads HOME, XCURSOR_PATH, XDG_DATA_HOME, XDG_DATA_DIRS and index.theme files, writes nothing, no unsafe code."
+
+[[audits.xkbcommon]]
+who = "SeedDesk dependency audit, approved by the maintainer on 2026-10-07"
+criteria = "safe-to-run"
+version = "0.8.0"
+notes = "Matches upstream commit 02e6d6cd1347. libxkbcommon bindings; every extern function matches the system library's API; links only xkbcommon (and xkbcommon-x11 behind a feature). Upstream soundness bugs, not malicious: NULL pointers reaching CStr::from_ptr (rust-x-bindings/xkbcommon-rs issue 74, open) and, seen in this review, key_get_utf8 building a String from UTF-8 cut at 64 bytes and an unchecked log-level enum conversion. SeedDesk never reads the log level; the others depend on the keymap, which comes from SeedDesk's settings, the input method the person chose or the display server an app runs on."
+
+[[audits.xkbcommon]]
+who = "SeedDesk dependency audit, approved by the maintainer on 2026-10-07"
+criteria = "safe-to-run"
+version = "0.9.0"
+notes = "Matches upstream commit cfe39aa0d2bd. Reviewed as a delta from 0.8.0; carries the upstream soundness bugs named for 0.8.0 and adds an example program."
+
+[[audits.ocrs]]
+who = "SeedDesk dependency audit, approved by the maintainer on 2026-10-29"
+criteria = "safe-to-run"
+version = "0.13.1"
+notes = "Exact archive SHA-256 2e4192a7dbc7570398ef97ab2606799703b6ea11da53f637d705d44546614435. Reviewed as a complete archive delta from approved 0.13.0: all 13 production Rust files are byte-identical, with the same 21 regular files and no links/special entries. Changes are version/VCS metadata, ONNX added to defaults, README/example model paths/URLs and the archive example lockfile. Text from Picture disables defaults and retains its existing RTen parser."

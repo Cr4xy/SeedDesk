@@ -1,0 +1,95 @@
+schema = 1
+id = "stopwatch"
+title = "Stopwatch"
+description = "Time something and keep its laps, or run named countdowns side by side that ring when they run out"
+keywords = [
+    "stopwatch",
+    "timer",
+    "countdown",
+    "alarm",
+    "lap",
+    "split",
+    "elapsed",
+    "chronometer",
+    "egg timer",
+    "pomodoro",
+    "clock",
+    "time",
+    "count down",
+    "kitchen timer",
+]
+binary = "stopwatch"
+width = 820
+height = 620
+icon = "icon.png"
+# A countdown is a moment in the future, and it arrives whether or not this
+# window is open. SeedDesk keeps one half of this app standing for the whole
+# session; it is what rings the countdown somebody set and then closed the
+# window on, and what puts the still-running stopwatch they forgot on the
+# warning list.
+background = true
+
+[locales.de]
+title = "Stoppuhr"
+description = "Misst Zeiten und Runden und verwaltet Countdowns mit Alarm"
+keywords = ["Stoppuhr", "Timer", "Countdown", "Zeitmessung", "Runden", "Alarm", "Kurzzeitwecker"]
+
+[locales.fr]
+title = "Chronomètre"
+description = "Chronométrer quelque chose et garder ses tours, ou lancer côte à côte des comptes à rebours nommés qui sonnent une fois écoulés"
+keywords = ["minuteur", "minuterie", "alarme", "tours", "temps intermédiaire", "pomodoro", "horloge", "minuteur de cuisine"]
+
+[locales.es]
+title = "Cronómetro"
+description = "Cronometrar algo y guardar sus vueltas, o ejecutar en paralelo cuentas atrás con nombre que suenan al terminar"
+keywords = ["temporizador", "cuenta regresiva", "alarma", "tiempo parcial", "pomodoro", "reloj", "temporizador de cocina"]
+
+[locales.pt_BR]
+title = "Cronômetro"
+description = "Cronometrar algo e registrar as voltas, ou executar lado a lado contagens regressivas com nome que tocam ao terminar"
+keywords = ["temporizador", "timer", "alarme", "tempo parcial", "pomodoro", "relógio", "timer de cozinha"]
+
+[locales.it]
+title = "Cronometro"
+description = "Cronometrare qualcosa e registrarne i giri, oppure avviare fianco a fianco conti alla rovescia con nome che suonano allo scadere"
+keywords = ["timer", "countdown", "sveglia", "allarme", "tempo parziale", "pomodoro", "orologio", "contaminuti"]
+
+[locales.nl]
+title = "Stopwatch"
+description = "Iets timen en de rondetijden bewaren, of benoemde afteltimers naast elkaar laten lopen die afgaan als ze aflopen"
+keywords = ["timer", "aftellen", "wekker", "alarm", "tussentijd", "pomodoro", "klok", "kookwekker", "eierwekker"]
+
+[locales.pl]
+title = "Stoper"
+description = "Mierzenie czasu z zapisem okrążeń oraz nazwane minutniki działające obok siebie, które dzwonią po upływie czasu"
+keywords = ["odliczanie", "alarm", "międzyczas", "pomodoro", "zegar", "timer", "czasomierz"]
+
+[locales.ru]
+title = "Секундомер"
+description = "Засекайте время с отметкой кругов или запускайте рядом именованные таймеры обратного отсчёта, которые звенят по истечении времени"
+keywords = ["обратный отсчёт", "будильник", "сигнал", "промежуточное время", "хронометр", "помодоро", "часы", "кухонный таймер"]
+
+[locales.uk]
+title = "Секундомір"
+description = "Засікайте час із позначенням кіл або запускайте поруч іменовані таймери зворотного відліку, які дзвонять, коли час спливає"
+keywords = ["зворотний відлік", "будильник", "сигнал", "проміжний час", "хронометр", "помодоро", "годинник", "кухонний таймер"]
+
+[locales.tr]
+title = "Kronometre"
+description = "Bir şeyin süresini ölçün ve turlarını saklayın ya da süre dolunca çalan adlandırılmış geri sayımları yan yana çalıştırın"
+keywords = ["zamanlayıcı", "alarm", "ara zaman", "süre ölçer", "pomodoro", "saat", "mutfak zamanlayıcısı", "yumurta zamanlayıcısı"]
+
+[locales.zh_CN]
+title = "秒表"
+description = "为某件事计时并记录分圈，或并排运行带名称的倒计时，时间到时响铃"
+keywords = ["计时器", "定时器", "闹钟", "提醒", "分段计时", "计圈", "番茄钟", "时钟", "厨房定时器"]
+
+[locales.ko]
+title = "스톱워치"
+description = "시간을 재고 랩을 기록하거나, 이름을 붙인 카운트다운 여러 개를 나란히 실행해 끝나면 알람이 울리게 합니다"
+keywords = ["타이머", "랩 타임", "구간 기록", "경과 시간", "뽀모도로", "시계", "주방 타이머", "초시계"]
+
+[locales.ja]
+title = "ストップウォッチ"
+description = "時間を計ってラップを記録したり、名前付きのカウントダウンを並べて動かし、終了時に鳴らしたりできます"
+keywords = ["タイマー", "アラーム", "ラップタイム", "スプリット", "経過時間", "ポモドーロ", "時計", "キッチンタイマー", "計時"]

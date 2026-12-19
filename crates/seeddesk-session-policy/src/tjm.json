@@ -1,0 +1,108 @@
+{
+  "fingerprint_reader.rs": {
+    "jobs": [
+      "fmt-seeddesk-session-policy",
+      "clippy-seeddesk-session-policy",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-session-policy"
+    ]
+  },
+  "keyring.rs": {
+    "jobs": [
+      "fmt-seeddesk-session-policy",
+      "clippy-seeddesk-session-policy",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-session-policy",
+      "py-gate-records",
+      "theme-ratchet"
+    ]
+  },
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-session-policy",
+      "clippy-seeddesk-session-policy",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-session-policy"
+    ]
+  },
+  "polkit.rs": {
+    "jobs": [
+      "fmt-seeddesk-session-policy",
+      "clippy-seeddesk-session-policy",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-session-policy",
+      "vm-desktop-services",
+      "py-desktop-scenarios",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "theme-ratchet"
+    ]
+  },
+  "polkit_factor_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-session-policy",
+      "clippy-seeddesk-session-policy",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "tests-desktop-lib-seeddesk-session-policy"
+    ],
+    "flake": true
+  },
+  "secret_text.rs": {
+    "jobs": [
+      "fmt-seeddesk-session-policy",
+      "clippy-seeddesk-session-policy",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-session-policy",
+      "vm-desktop-services",
+      "py-desktop-scenarios",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "theme-ratchet"
+    ]
+  },
+  "usb_arrivals.rs": {
+    "jobs": [
+      "fmt-seeddesk-session-policy",
+      "clippy-seeddesk-session-policy",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-session-policy"
+    ]
+  }
+}

@@ -1,0 +1,40 @@
+[package]
+name = "seeddesk-app-drawing"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+# Shared application code; never a member or dependency of the root workspace.
+[workspace]
+
+[patch.crates-io]
+smithay-client-toolkit = { path = "../../../third-party/smithay-client-toolkit" }
+
+[features]
+test-support = ["seeddesk-app-media/test-support"]
+
+[dependencies]
+seeddesk-locale = { path = "../../seeddesk-locale" }
+seeddesk-app-storage = { path = "../seeddesk-app-storage" }
+seeddesk-app-ui = { path = "../seeddesk-app-ui" }
+seeddesk-app-media = { path = "../seeddesk-app-media" }
+seeddesk-ui = { path = "../../seeddesk-ui" }
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.157"
+bytemuck = { version = "=1.25.2", features = ["extern_crate_alloc", "min_const_generics"] }
+raw-window-handle = { version = "=0.6.2", features = ["std"] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+
+[dev-dependencies]
+seeddesk-app-storage = { path = "../seeddesk-app-storage", features = ["test-support"] }
+
+[package.metadata.seeddesk.unused-dependencies]
+bytemuck = "unifies the app GPU feature graph below shared drawing"
+raw-window-handle = "unifies the app GPU feature graph below shared drawing"

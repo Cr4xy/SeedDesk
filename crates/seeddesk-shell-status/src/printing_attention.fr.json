@@ -1,0 +1,22 @@
+{
+  "job": "Tâche d'impression {id}",
+  "unavailable": "État indisponible ; ouvrez Imprimantes dans les Paramètres pour vérifier. SeedDesk vérifiera à nouveau.",
+  "ready": "Prêt",
+  "queued": "En file d'attente",
+  "held": "Suspendu",
+  "printing": "Impression en cours",
+  "stopped": "Arrêté",
+  "queue_stopped": "File d'attente arrêtée",
+  "cancelled": "Annulé",
+  "failed": "Échec",
+  "completed": "Terminé",
+  "with_reason": "{state}. {reason}",
+  "offline": "L'imprimante est hors ligne ou injoignable. Vérifiez son alimentation et sa connexion.",
+  "authentication": "L'imprimante exige une authentification. Demandez l'accès à l'administrateur de la file d'attente.",
+  "paper_empty": "Chargez du papier dans l'imprimante.",
+  "paper_jam": "Éliminez le bourrage papier de l'imprimante.",
+  "supply_empty": "Remplacez l'encre ou le toner épuisé.",
+  "unsupported": "Le format du document ou les options ne sont pas pris en charge. Choisissez une file d'attente et des paramètres compatibles.",
+  "resume": "Demandez à l'administrateur de la file d'attente de relancer l'imprimante.",
+  "failure_detail": "Le service n'a pas pu imprimer cette tâche. Vérifiez Imprimantes dans les Paramètres avant de relancer l'impression."
+}

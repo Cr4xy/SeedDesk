@@ -1,0 +1,32 @@
+[package]
+name = "seeddesk-app-obex"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+[workspace]
+[dependencies]
+# Existing identity-safe file custody and atomic profile/cache publication.
+seeddesk-atomic-file = { path="../../seeddesk-atomic-file" }
+# Exact BlueZ session binding and process-unique correlation scopes.
+seeddesk-app-bluetooth = { path = "../seeddesk-app-bluetooth" }
+# Existing exchange protocol, D-Bus and file questions: headless service
+# clients, no window or toolkit crate.
+seeddesk-app-services = { path = "../seeddesk-app-services" }
+# Process/file custody, locks, the build identity and journal lines.
+seeddesk-app-storage = { path = "../seeddesk-app-storage" }
+# Deferred status descriptors leave localization to the caller.
+seeddesk-locale = { path = "../../seeddesk-locale" }
+# Existing native helper metadata and diagnostics.
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.157"
+# Bounded native descriptor and process operations (unchanged dependency).
+rustix = { version = "=1.1.6", features = ["fs"] }
+[dev-dependencies]
+# Controlled helper/provider and transport fixtures.
+seeddesk-app-services = { path = "../seeddesk-app-services", features = ["test-support"] }
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+[lints.clippy]
+all = { level = "deny", priority = -1 }

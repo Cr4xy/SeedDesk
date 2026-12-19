@@ -1,0 +1,9 @@
+{
+  "read": "Vos choix de notifications s'appliquent à cette session. Les paramètres enregistrés n'ont pas pu être lus. Réessayez de les lire avant d'enregistrer.",
+  "save": "Vos choix de notifications s'appliquent à cette session, mais n'ont pas pu être enregistrés. Réessayez de les enregistrer.",
+  "capacity": "Il n'y a plus de place pour enregistrer ce choix de notification. Réinitialisez d'abord un choix inutilisé.",
+  "invalid-request": "Les Paramètres ont envoyé une demande de notification non valide. Fermez puis rouvrez les Paramètres.",
+  "edits-blocked": "Répondez d'abord à la question ouverte du bureau ou déverrouillez le bureau avant de modifier les choix de notifications.",
+  "missing-source": "Cette source de notifications n'est pas disponible. Actualisez la liste et choisissez-la à nouveau.",
+  "settings-only": "Seuls les Paramètres peuvent lire ou modifier les choix de notifications."
+}

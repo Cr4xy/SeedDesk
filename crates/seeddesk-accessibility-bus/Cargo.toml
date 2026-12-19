@@ -1,0 +1,28 @@
+# The core's D-Bus connection as the transport of the shared accessibility
+# engine, which the desktop's shell and the Mutator reach a screen reader
+# through. It lies above the core and the engine so that neither links the
+# other: the core stays free of the toolkit, and no app reaches the core.
+[package]
+name = "seeddesk-accessibility-bus"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[dependencies]
+# The D-Bus codec and connection, and the watchdog clock bus waits run on.
+seeddesk-core = { path = "../seeddesk-core" }
+# The accessibility engine whose transport this is.
+seeddesk-accessibility = { path = "../seeddesk-accessibility" }
+# The core's connection reports its failures as these errors.
+anyhow = "1.0"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"

@@ -1,0 +1,57 @@
+[package]
+name = "hardware-inspector"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.86"
+license = "MIT"
+publish = false
+
+# Repository-native apps own their lockfiles and acceptance gates independently
+# of SeedDesk's root Cargo workspace.
+[workspace]
+
+[[bin]]
+name = "hardware-inspector"
+path = "src/main.rs"
+
+[dependencies]
+seeddesk-atomic-file = { version = "*", registry = "seeddesk-app-api" }
+# The shared app crates this app builds on: each one for what it uses
+# (docs/agents/reference/APPS.md, "Build on the shared crates first").
+seeddesk-app-drawing = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-media = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-services = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-storage = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-widgets = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-window = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-ui = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-ui = { version = "*", registry = "seeddesk-app-api" }
+# Point at... responses use SeedDesk's bounded JSON schema.
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.157"
+# Whether setup applied a hardware fix as it now stands is the fix file's
+# SHA-256 against the one setup recorded.
+sha2 = "=0.11.1"
+
+[dev-dependencies]
+# The shared crates' test support: scratch directories, test windows and
+# fixtures, as every app's tests compile them.
+seeddesk-app-drawing = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-media = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-services = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-storage = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-ui = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-widgets = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-window = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-atomic-file = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 16
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

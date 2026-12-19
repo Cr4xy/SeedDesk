@@ -1,0 +1,12 @@
+# SeedDesk existing-session unlock, for traditional Unix accounts on Ubuntu and Linux Mint.
+# SeedDesk maintains this private default under /var/lib/seeddesk/pam.
+# The password is checked by pam_unix directly, through its installed
+# unix_chkpwd helper. Do not include common-auth: switching fingerprint login
+# on for the system (pam-auth-update's fprintd profile, Linux Mint's Fingwit)
+# puts pam_fprintd there, and a finger accepted through this service would
+# skip the check for readers plugged in while locked. Fingerprints and security
+# keys have services of their own beside this one. Directory accounts and extra
+# factors need a reviewed administrator policy; see UNLOCKING.md.
+# No nullok, session creation, credential establishment, or password-change stack.
+auth requisite pam_unix.so
+account include /etc/pam.d/common-account

@@ -1,0 +1,32 @@
+[package]
+name = "seeddesk-portal-contract"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[dependencies]
+# Existing printer and print-option descriptions in portal messages.
+seeddesk-printing = { path = "../seeddesk-printing" }
+# Shared desktop protocol, session locations and authenticated transport.
+seeddesk-core = { path = "../seeddesk-core" }
+# Preserve existing serialized domain records.
+serde = { version = "1.0", features = ["derive", "rc"] }
+# Preserve bounded JSON messages and reload records.
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
+# Existing structured error propagation and context.
+anyhow = "1.0"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+
+[package.metadata.seeddesk]
+# Structural checks follow this role rather than a package-name prefix.
+desktop-role = "contract"

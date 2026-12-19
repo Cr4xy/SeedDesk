@@ -1,0 +1,11 @@
+{
+  "title": "Adicionar um atalho de aplicativo?",
+  "requester": "Solicitado por",
+  "explanation": "Isso adiciona ao menu uma entrada que executa o comando padrão deste aplicativo.",
+  "name": "Nome do atalho",
+  "cancel": "Cancelar",
+  "create": "Adicionar atalho",
+  "up": "Rolar para cima",
+  "down": "Rolar para baixo",
+  "overlay": "Solicitação de atalho de aplicativo"
+}

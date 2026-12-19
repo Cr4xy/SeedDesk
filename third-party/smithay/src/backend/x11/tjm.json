@@ -1,0 +1,44 @@
+{
+  "buffer.rs": {
+    "jobs": [
+      "py-apps-catalog",
+      "py-gate-records"
+    ]
+  },
+  "error.rs": {
+    "jobs": [
+      "py-apps-catalog",
+      "py-gate-records"
+    ]
+  },
+  "extension.rs": {
+    "jobs": [
+      "py-apps-catalog",
+      "py-gate-records"
+    ]
+  },
+  "input.rs": {
+    "jobs": [
+      "py-apps-catalog",
+      "py-gate-records"
+    ]
+  },
+  "mod.rs": {
+    "jobs": [
+      "py-apps-catalog",
+      "py-gate-records"
+    ]
+  },
+  "surface.rs": {
+    "jobs": [
+      "py-apps-catalog",
+      "py-gate-records"
+    ]
+  },
+  "window_inner.rs": {
+    "jobs": [
+      "py-apps-catalog",
+      "py-gate-records"
+    ]
+  }
+}

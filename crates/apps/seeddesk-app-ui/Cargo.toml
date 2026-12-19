@@ -1,0 +1,65 @@
+[package]
+name = "seeddesk-app-ui"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+# This small frontend companion exists only for repository applications. Its
+# own workspace keeps the root workspace independent of app-only Wayland UI,
+# preserving the cheap app gate for every change below `crates/apps/`.
+[workspace]
+
+# This workspace builds SeedDesk's own copy of the toolkit, as every app graph
+# reaching the shared window shell does (scripts/app_api.py, the root
+# `[patch.crates-io]`): the shell builds on SeedDesk's change to its windows.
+[patch.crates-io]
+smithay-client-toolkit = { path = "../../../third-party/smithay-client-toolkit" }
+
+[features]
+# Shared cleanup barriers and fault injection for consuming app tests only,
+# and the storage worker's holds this crate's own clipboard tests wait on: every
+# graph that tests this crate enables it.
+test-support = ["seeddesk-app-storage/test-support"]
+# Builds for the scripted footage recorder only, never production: the client
+# half of its clock protocol (`footage_clock_protocol`).
+footage = ["seeddesk-protocol-clients/footage"]
+
+[dependencies]
+seeddesk-private-text = { path = "../../seeddesk-private-text" }
+seeddesk-client-input = { path = "../../seeddesk-client-input" }
+seeddesk-ui = { path = "../../seeddesk-ui" }
+# The build identity, the process cleanup worker and the work a scope reports,
+# owned below every window by the headless storage crate and re-exported here.
+seeddesk-app-storage = { path = "../seeddesk-app-storage" }
+# The frame-stall reporter every app that draws a window records with (`stall`).
+seeddesk-stall-client = { path = "../../seeddesk-stall-client" }
+seeddesk-protocol-clients = { path = "../../seeddesk-protocol-clients" }
+# Button cursor handling uses no optional SCTK subsystem. Consumers opt into
+# keyboard or event-loop support themselves instead of inheriting it here.
+smithay-client-toolkit = { version = "=0.21.1", default-features = false }
+# Native windows report missed frame deadlines as a small, closed document.
+# Keeping the wire shape here lets every app and Task Manager agree without a
+# dependency on either application's implementation.
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.157"
+# Point at... and the semantic UI inventory travel over SeedDesk's own Wayland
+# extension, whose one client copy is generated here, at the exact releases
+# every app already locks.
+wayland-client = { version = "=0.31.15", features = ["system"] }
+wayland-scanner = "=0.31.11"
+# Safe access to CLOCK_THREAD_CPUTIME_ID keeps per-frame CPU attribution out of
+# every application's unsafe boundary. The clipboard makes the pipes its pastes
+# and drops arrive on, sized for a picture, through the same safe calls.
+rustix = { version = "=1.1.6", features = ["time", "fs", "pipe"] }
+# X11 windows and selections use the same owned XCB connection. Raw native
+# handles remain borrowed from that owner when Vulkan creates a surface.
+x11rb = { version = "=0.14.0", features = ["allow-unsafe-code", "cursor", "xkb", "xinput", "screensaver", "present", "dri3"] }
+raw-window-handle = "=0.6.2"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

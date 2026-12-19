@@ -1,0 +1,95 @@
+{
+  "devices.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk",
+      "vm-full-session-chain",
+      "py-gate-records",
+      "tests-root-headless-session"
+    ]
+  },
+  "keyboard_leds_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-lib-seeddesk"
+    ],
+    "flake": true
+  },
+  "receipts.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk",
+      "tests-root-headless-session",
+      "vm-full-session-chain",
+      "vm-full-keyboard-clipboard",
+      "vm-desktop-application-shortcuts"
+    ]
+  },
+  "receipts_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-lib-seeddesk"
+    ],
+    "flake": true
+  },
+  "seat.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk",
+      "vm-full-session-chain",
+      "vm-full-keyboard-clipboard",
+      "py-gate-records",
+      "tests-root-headless-session"
+    ]
+  },
+  "virtual_seat.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-headless-session",
+      "tests-root-lib-seeddesk"
+    ]
+  },
+  "pointer_buttons_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-lib-seeddesk"
+    ],
+    "flake": true
+  },
+  "tablet.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk",
+      "tests-root-headless-session"
+    ]
+  },
+  "tablet_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-lib-seeddesk"
+    ],
+    "flake": true
+  }
+}

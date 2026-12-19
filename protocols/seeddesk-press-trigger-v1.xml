@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="seeddesk_press_trigger_v1">
+  <copyright>
+    Copyright (c) 2026 Brotcrunsher and SeedDesk contributors
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+  </copyright>
+
+  <description summary="a control whose press the rest of the desktop never sees">
+    Some controls start a tool that works on the whole desktop, such as
+    pointing at a widget anywhere on it. Pressing one of them must not change
+    what that tool is about to work on: an ordinary press on a window closes
+    every other program's open menu, moves keyboard focus, raises the window,
+    and closes the desktop's own menus, so the menu the tool was meant to
+    point at would be gone before the tool started.
+
+    This is how a client declares such a control. It names one rectangle of
+    one of its own surfaces. A primary-button press inside that rectangle,
+    landing where that surface is what the pointer is over, is held back from
+    everything else: no client receives the press or its release, no popup
+    grab sees it, focus and stacking stay as they were, and the desktop's own
+    shell is not told of it. The client is told through `triggered` instead,
+    and starts its tool from there.
+
+    Only a press the surface would have received anyway is ever held back.
+    A press on something drawn above the surface, such as another window, a
+    popup over it, or desktop art claiming that point, reaches what it lands
+    on as usual, and so does every other button.
+  </description>
+
+  <interface name="seeddesk_press_trigger_manager_v1" version="1">
+    <description summary="declares press triggers on surfaces">
+      A global that hands out one press trigger per surface.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="stop using the manager">
+        Destroying the manager does not affect the triggers it created; each
+        of those lives until its own object is destroyed.
+      </description>
+    </request>
+
+    <request name="get_press_trigger">
+      <description summary="obtain the press trigger of one surface">
+        Creates the press trigger of `surface`. It holds no rectangle until
+        the first `set_region`.
+
+        Asking twice for the same surface without destroying the first
+        trigger returns an inert second object. Its requests have no effect
+        and it never receives an event, but it remains valid until the client
+        destroys it; one mistaken declaration must not terminate the client's
+        Wayland connection.
+      </description>
+      <arg name="id" type="new_id" interface="seeddesk_press_trigger_v1"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+  </interface>
+
+  <interface name="seeddesk_press_trigger_v1" version="1">
+    <description summary="one surface's held-back press region">
+      The rectangle of one surface whose primary presses are held back from
+      the rest of the desktop and reported here instead.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="withdraw the trigger">
+        Presses inside the former rectangle reach the surface as ordinary
+        presses again.
+      </description>
+    </request>
+
+    <request name="set_region">
+      <description summary="name the rectangle, or withdraw it">
+        Replaces the trigger's rectangle, in the surface's own logical
+        coordinates, with immediate effect. A width or height that is not
+        positive withdraws it, which is how a client stops holding presses
+        back while its control is hidden or covered by its own UI.
+      </description>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </request>
+
+    <event name="triggered">
+      <description summary="the control was pressed">
+        Sent once for each held-back primary press, when it is pressed. Its
+        release is held back as well and is not reported.
+      </description>
+    </event>
+  </interface>
+</protocol>

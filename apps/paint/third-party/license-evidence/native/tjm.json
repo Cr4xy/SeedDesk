@@ -1,0 +1,57 @@
+{
+  "fixture-generator-COPYRIGHT.txt": {
+    "jobs": [
+      "check-app-paint"
+    ]
+  },
+  "zxing-arch-headers-NOTICE.txt": {
+    "jobs": [
+      "check-app-paint"
+    ]
+  },
+  "GPL-3.0-LICENSE.txt": {
+    "jobs": [
+      "check-app-paint"
+    ]
+  },
+  "Apache-2.0-LICENSE.txt": {
+    "jobs": [
+      "check-app-paint"
+    ]
+  },
+  "libpng-arch-LICENSE.txt": {
+    "jobs": [
+      "check-app-paint"
+    ]
+  },
+  "zint-arch-COPYRIGHT.txt": {
+    "jobs": [
+      "check-app-paint"
+    ]
+  },
+  "zlib-arch-LICENSE.txt": {
+    "jobs": [
+      "check-app-paint"
+    ]
+  },
+  "zxing-3.1.1-LICENSE.txt": {
+    "jobs": [
+      "check-app-paint"
+    ]
+  },
+  "gcc13-COPYRIGHT.txt": {
+    "jobs": [
+      "check-app-paint"
+    ]
+  },
+  "zxing-noble-COPYRIGHT.txt": {
+    "jobs": [
+      "check-app-paint"
+    ]
+  },
+  "zxing-3.1.1-libzueci-NOTICE.txt": {
+    "jobs": [
+      "check-app-paint"
+    ]
+  }
+}

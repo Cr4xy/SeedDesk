@@ -1,0 +1,11 @@
+{
+  "shown_slot.rs": {
+    "jobs": [
+      "fmt-seeddesk-renderer",
+      "clippy-seeddesk-renderer",
+      "tests-root-lib-seeddesk-renderer",
+      "tests-root-nd-lib-seeddesk-renderer"
+    ],
+    "flake": true
+  }
+}

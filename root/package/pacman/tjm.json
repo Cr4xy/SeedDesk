@@ -1,0 +1,30 @@
+{
+  "post_install": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  },
+  "pre_remove": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  },
+  "post_remove": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  },
+  "post_upgrade": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-workflow",
+      "py-root-components"
+    ]
+  }
+}

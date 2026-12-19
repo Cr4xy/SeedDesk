@@ -1,0 +1,20 @@
+{
+  "choose_application": "Elegir una aplicación de correo",
+  "opening": "Abriendo el borrador del correo…",
+  "no_capable_handler": "Ninguna aplicación de correo instalada puede abrir este borrador.",
+  "no_capable_attachment_handler": "Ninguna aplicación de correo instalada puede abrir este borrador con todos sus adjuntos.",
+  "invalid_request": "Este borrador de correo contiene un campo que no se puede usar.",
+  "transport_limit": "Esta aplicación de correo no puede recibir el borrador completo. Elija otra aplicación de correo.",
+  "unavailable": "No se puede preparar el borrador del correo en este momento. Vuelva a intentarlo en breve.",
+  "attachment_unreadable": "No se pudo leer un adjunto del correo.",
+  "attachment_changed": "Un adjunto del correo cambió mientras se preparaba.",
+  "attachments_unavailable": "No se pudieron preparar aquí los adjuntos del correo.",
+  "storage_full": "No hay suficiente espacio de almacenamiento para preparar los adjuntos del correo.",
+  "cancelled": "Se canceló la apertura del borrador del correo.",
+  "handoff_failed": "No se pudo entregar el borrador del correo a la aplicación de correo.",
+  "handoff_unconfirmed": "Puede que la aplicación de correo haya abierto el borrador, pero no lo confirmó. Compruébelo antes de volver a intentarlo.",
+  "handoff_requested": "Se pidió a la aplicación de correo que abriera un borrador.",
+  "default_not_saved": "Se entregó el borrador del correo, pero no se pudo guardar la aplicación predeterminada.",
+  "not_opened": "No se abrió el borrador del correo",
+  "draft_too_long": "Este borrador de correo es demasiado largo para pasarlo a su aplicación de correo."
+}

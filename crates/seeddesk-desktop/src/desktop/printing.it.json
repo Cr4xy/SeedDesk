@@ -1,0 +1,12 @@
+{
+  "pages": "Pagine:",
+  "all_pages": "Tutte (oppure inserire 1, 3-5)",
+  "range_error": "Inserire pagine come 1, 3-5 oppure lasciare vuoto per tutte le pagine.",
+  "orientation": "Orientamento: {orientation}",
+  "landscape": "Orizzontale",
+  "portrait": "Verticale",
+  "rendered_orientation": "Orientamento: già reso dall'applicazione",
+  "rendered_pages": "Pagine: già rese dall'applicazione",
+  "page_value": "Pagine: {pages}",
+  "prepare_detail": "L'applicazione rende questo layout una volta prima di inviare il PDF a CUPS."
+}

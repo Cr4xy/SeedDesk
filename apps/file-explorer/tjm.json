@@ -1,0 +1,120 @@
+{
+  "Cargo.lock": {
+    "jobs": [
+      "vm-desktop-sshfs",
+      "vm-desktop-removable-media",
+      "build-rust-app-file-explorer",
+      "osv-app-file-explorer",
+      "clippy-app-file-explorer",
+      "tests-app-file-explorer",
+      "tests-app-file-explorer-agent-view",
+      "tests-shared-seeddesk-app-ui",
+      "build-app-file-explorer",
+      "doctests-seeddesk-app-commons",
+      "check-app-file-explorer",
+      "tests-shared-seeddesk-locale",
+      "doctests-seeddesk-app-toolkit",
+      "tests-shared-seeddesk-app-documents",
+      "tests-shared-seeddesk-app-drawing",
+      "tests-shared-seeddesk-app-file-listing",
+      "tests-shared-seeddesk-app-file-ops",
+      "tests-shared-seeddesk-app-media",
+      "tests-shared-seeddesk-app-services",
+      "tests-shared-seeddesk-app-storage",
+      "tests-shared-seeddesk-app-widgets",
+      "tests-shared-seeddesk-app-window",
+      "tests-shared-seeddesk-app-file-browser"
+    ]
+  },
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-app-file-explorer",
+      "vm-desktop-sshfs",
+      "vm-desktop-removable-media",
+      "build-rust-app-file-explorer",
+      "osv-app-file-explorer",
+      "clippy-app-file-explorer",
+      "tests-app-file-explorer",
+      "tests-app-file-explorer-agent-view",
+      "tests-shared-seeddesk-app-ui",
+      "build-app-file-explorer",
+      "doctests-seeddesk-app-commons",
+      "check-app-file-explorer",
+      "tests-shared-seeddesk-locale",
+      "doctests-seeddesk-app-toolkit",
+      "tests-shared-seeddesk-app-documents",
+      "tests-shared-seeddesk-app-drawing",
+      "tests-shared-seeddesk-app-file-listing",
+      "tests-shared-seeddesk-app-file-ops",
+      "tests-shared-seeddesk-app-media",
+      "tests-shared-seeddesk-app-services",
+      "tests-shared-seeddesk-app-storage",
+      "tests-shared-seeddesk-app-widgets",
+      "tests-shared-seeddesk-app-window",
+      "tests-shared-seeddesk-app-file-browser"
+    ]
+  },
+  "Makefile": {
+    "jobs": [
+      "clippy-app-file-explorer",
+      "build-app-file-explorer",
+      "check-app-file-explorer"
+    ]
+  },
+  "build.rs": {
+    "jobs": [
+      "fmt-app-file-explorer",
+      "build-rust-app-file-explorer",
+      "clippy-app-file-explorer",
+      "tests-app-file-explorer-agent-view",
+      "build-app-file-explorer",
+      "check-app-file-explorer"
+    ]
+  },
+  "icon.png": {
+    "jobs": [
+      "build-app-file-explorer",
+      "check-app-file-explorer",
+      "app-catalog",
+      "build-rust-app-file-explorer",
+      "clippy-app-file-explorer",
+      "tests-app-file-explorer"
+    ]
+  },
+  "performance.json": {
+    "jobs": [
+      "check-app-file-explorer",
+      "build-rust-app-file-explorer",
+      "app-catalog"
+    ]
+  },
+  "seeddesk-app.toml": {
+    "jobs": [
+      "vm-full-session-chain",
+      "vm-desktop-services",
+      "vm-desktop-sshfs",
+      "vm-mutator-window-control",
+      "vm-mutator-conversation-chain",
+      "vm-desktop-removable-media",
+      "py-vm-harness-runtime",
+      "build-app-file-explorer",
+      "check-app-file-explorer",
+      "app-catalog",
+      "build-rust-app-file-explorer",
+      "clippy-app-file-explorer",
+      "tests-app-file-explorer",
+      "tests-app-file-explorer-agent-view"
+    ]
+  },
+  "test-exclusions.json": {
+    "jobs": [
+      "check-app-file-explorer",
+      "tests-app-file-explorer"
+    ]
+  },
+  "theme-ratchet.json": {
+    "jobs": [
+      "check-app-file-explorer"
+    ]
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "timing.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "tests-core",
+      "tests-root-lib-seeddesk",
+      "vm-mutator-window-control",
+      "py-gate-records",
+      "build-rust-core"
+    ]
+  }
+}

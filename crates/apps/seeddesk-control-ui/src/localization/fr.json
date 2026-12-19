@@ -1,0 +1,7 @@
+{
+  "Cancel": "Annuler",
+  "Choose {label}": "Choisir {label}",
+  "Save changes?": "Enregistrer les modifications ?",
+  "The About data belongs to a different app.": "Les informations « À propos » appartiennent à une autre application.",
+  "The settings worker stopped before confirming your changes. Your input remains in this window.": "Le processus des paramètres s'est arrêté avant de confirmer vos modifications. Vos saisies restent dans cette fenêtre."
+}

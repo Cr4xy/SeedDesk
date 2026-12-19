@@ -1,0 +1,100 @@
+# The code every SeedDesk program shares: the desktop protocol and the state
+# it carries, locations, clocks, locks, performance records, the session's
+# services and the kept builds. The root package's standing binaries (the
+# broker, the controller and the recorder), the desktop generation, the
+# Mutator, the merge-manager daemon and `crates/seeddesk-workflow` all build on
+# it, and it depends on none of them, so a change to code only the broker uses
+# rebuilds neither the desktop nor the Mutator.
+#
+# Nothing here is native: the compositor, Smithay and the DRM, session and
+# input backends stay in the root package, so this crate has one production
+# configuration. Its features exist only for tests, and a production
+# executable carrying one is refused (`scripts/release-builds.py`).
+[package]
+name = "seeddesk-core"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+build = "build.rs"
+
+[features]
+default = []
+# The fault fixtures the root controller's and the headless session's fault
+# builds publish through the account runtime library
+# (`locations::broker_mode::publish_account_fixture`,
+# `runtime_installation::seed_fixture_installation_nonce`).
+fault-injection = []
+# Seeded contention in nonblocking lock acquisitions
+# (`lock_diagnostics::contention`), which acts only in a process handed a
+# seed. Only test builds ask for it; the library's own tests have it without
+# asking.
+lock-contention = []
+# The shared mocked clock a headless test runs every process on
+# (`clock::harness`). Only test builds ask for it. A process built with it
+# still reads the machine's clocks unless its harness installed the mocked one
+# or named it in `SEEDDESK_HARNESS_CLOCK`.
+harness-clock = []
+
+[dependencies]
+seeddesk-private-text = { path = "../seeddesk-private-text" }
+# The session's service wire formats, which apps speak from the same source.
+seeddesk-service-wire = { path = "../seeddesk-service-wire" }
+# The XDG base directories, MIME associations and native package paths.
+seeddesk-host-paths = { path = "../seeddesk-host-paths" }
+anyhow = "1.0"
+libc = "0.2"
+# `mount` and `thread`: `mount_assembly` enters a user and mount namespace
+# (`unshare`) and mounts a sandbox's binds onto places it holds open
+# (`open_tree`, `move_mount`) before Bubblewrap runs.
+rustix = { version = "=1.1.6", features = ["fs", "mount", "net", "thread"] }
+serde = { version = "1.0", features = ["derive", "rc"] }
+# `float_roundtrip` is what makes a number read back the number that was
+# written. Without it the parser is allowed to land one unit in the last place
+# away from the value the writer emitted, so a performance snapshot states a
+# measurement it did not take and a protocol message arrives holding a scale,
+# a position, or a rate its sender never sent.
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
+# Every file this crate writes is published whole: `std::fs::write` and
+# `File::create` are refused by `clippy.toml`.
+seeddesk-atomic-file = { path = "../seeddesk-atomic-file" }
+# The input-method, pointer, app-call, inventory and image contracts the
+# toolkit shares, and the toolkit's clock hook. The toolkit itself is never
+# linked: nothing built on the core shapes text, paints or holds a font.
+seeddesk-ui-contract = { path = "../seeddesk-ui-contract" }
+seeddesk-wait = { path = "../seeddesk-wait" }
+sha2 = "0.11"
+tracing = { version = "0.1", features = ["max_level_trace", "release_max_level_debug"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "fmt", "smallvec", "tracing-log", "json"] }
+tempfile = "3.20"
+uuid = { version = "1.17", features = ["v4"] }
+
+[dev-dependencies]
+proptest = "1.7"
+# The fixed-seed configuration every property test runs with.
+seeddesk-proptest = { path = "../seeddesk-proptest" }
+# The measurement support of the ignored workload tests below tests/.
+seeddesk-performance-support = { path = "../seeddesk-performance-support" }
+# Seals the tests off from the host. A dev-dependency only: nothing a
+# standing binary is built from reaches it.
+seeddesk-test-seal = { path = "../seeddesk-test-seal" }
+# The event loop the broker drives the performance snapshot worker from, for
+# the tests that hold that worker stalled while the loop keeps dispatching.
+calloop = "0.14"
+
+[build-dependencies]
+anyhow = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+# The native package paths the host profile generator validates against.
+seeddesk-host-paths = { path = "../seeddesk-host-paths" }
+serde_json = "1.0"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"

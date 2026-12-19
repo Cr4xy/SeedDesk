@@ -1,0 +1,156 @@
+{
+  "icu.c": {
+    "jobs": [
+      "build-runtime-desktop",
+      "vm-desktop-services",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "@app-test-builds-using-seeddesk-locale",
+      "tests-desktop-bin-seeddesk-desktop",
+      "@app-tests-of-seeddesk-locale",
+      "@app-payloads-using-seeddesk-locale",
+      "doctests-seeddesk-locale",
+      "@app-checks-exercising-seeddesk-locale",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-locale"
+    ]
+  },
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-locale",
+      "build-runtime-desktop",
+      "vm-desktop-services",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "@app-test-builds-using-seeddesk-locale",
+      "clippy-seeddesk-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "@app-tests-of-seeddesk-locale",
+      "@app-payloads-using-seeddesk-locale",
+      "doctests-seeddesk-locale",
+      "py-gate-records",
+      "@app-checks-exercising-seeddesk-locale",
+      "build-rust-shared-seeddesk-locale",
+      "tests-shared-seeddesk-locale",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "py-apps-catalog",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-locale"
+    ]
+  },
+  "messages.rs": {
+    "jobs": [
+      "fmt-seeddesk-locale",
+      "build-runtime-desktop",
+      "vm-desktop-services",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "@app-test-builds-using-seeddesk-locale",
+      "clippy-seeddesk-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "@app-tests-of-seeddesk-locale",
+      "@app-payloads-using-seeddesk-locale",
+      "doctests-seeddesk-locale",
+      "py-gate-records",
+      "@app-checks-exercising-seeddesk-locale",
+      "build-rust-shared-seeddesk-locale",
+      "tests-shared-seeddesk-locale",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-locale"
+    ]
+  },
+  "formatting.rs": {
+    "jobs": [
+      "fmt-seeddesk-locale",
+      "build-runtime-desktop",
+      "vm-desktop-services",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "@app-test-builds-using-seeddesk-locale",
+      "clippy-seeddesk-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "@app-tests-of-seeddesk-locale",
+      "@app-payloads-using-seeddesk-locale",
+      "doctests-seeddesk-locale",
+      "py-gate-records",
+      "@app-checks-exercising-seeddesk-locale",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "build-rust-mutator-fault",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-locale"
+    ]
+  },
+  "presentation.rs": {
+    "jobs": [
+      "fmt-seeddesk-locale",
+      "build-rust-shared-seeddesk-locale",
+      "tests-shared-seeddesk-locale",
+      "@app-payloads-using-seeddesk-locale",
+      "@app-checks-exercising-seeddesk-locale",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-locale"
+    ]
+  },
+  "messages_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-locale",
+      "build-rust-shared-seeddesk-locale",
+      "tests-shared-seeddesk-locale",
+      "clippy-seeddesk-locale"
+    ],
+    "flake": true
+  },
+  "presentation_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-locale",
+      "build-rust-shared-seeddesk-locale",
+      "tests-shared-seeddesk-locale",
+      "clippy-seeddesk-locale"
+    ],
+    "flake": true
+  },
+  "message_value.rs": {
+    "jobs": [
+      "fmt-seeddesk-locale",
+      "build-runtime-desktop",
+      "vm-desktop-services",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "@app-test-builds-using-seeddesk-locale",
+      "clippy-seeddesk-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "@app-tests-of-seeddesk-locale",
+      "@app-payloads-using-seeddesk-locale",
+      "doctests-seeddesk-locale",
+      "py-gate-records",
+      "@app-checks-exercising-seeddesk-locale",
+      "build-rust-shared-seeddesk-locale",
+      "tests-shared-seeddesk-locale",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-locale"
+    ]
+  }
+}

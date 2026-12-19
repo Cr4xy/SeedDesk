@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+case "$1" in
+    remove|purge)
+        systemctl daemon-reload || echo 'SeedDesk warning: systemd could not reload after host settings removal; reboot to finish.' >&2
+        udevadm control --reload-rules || echo 'SeedDesk warning: udev could not reload after host settings removal; reboot to finish.' >&2
+        ;;
+esac
+# Live values stay until reboot; never reset another program's kernel state.

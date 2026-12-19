@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="218" viewBox="0 0 1080 218" role="img" aria-labelledby="title desc">
+  <title id="title">Finding your way along the bar</title>
+  <desc id="desc">On the left, Menu, four desktops and a button for each open program. On the right, look for the bell, Wi-Fi, speaker, display and clock.</desc>
+  <rect width="1080" height="218" rx="18" fill="#172322"/>
+  <g stroke="#86d3b4" stroke-width="2" fill="none" stroke-linejoin="round">
+    <path d="M90 51V70L69 91M194 166v-38M353 51v42M600 51v10l91 10v11M682 166v-10l57-10v-10M793 51v41M856 166v-38M985 51v40"/>
+  </g>
+  <g fill="#e9f7ef" font-family="DejaVu Sans, sans-serif" font-size="23" text-anchor="middle">
+    <text x="90" y="39">Menu</text>
+    <text x="194" y="194">Desktops</text>
+    <text x="353" y="39">Open programs</text>
+    <text x="600" y="39">Notifications</text>
+    <text x="682" y="194">Wi-Fi</text>
+    <text x="793" y="39">Sound</text>
+    <text x="856" y="194">Displays</text>
+    <text x="985" y="39">Clock</text>
+  </g>
+  <rect x="12" y="80" width="1056" height="58" rx="8" fill="#111313" stroke="#536761" stroke-width="1.5"/>
+  <path d="M43 121q0-14-12-18 1 10 10 10M41 113q2-17 13-16-1 11-13 16" fill="#98d77b" stroke="#98d77b" stroke-width="2"/>
+  <rect x="124" y="90" width="36" height="38" rx="4" fill="#31533c"/>
+  <path d="M162 90h109v38H162zM293 90h52v38h-52zM350 90h52v38h-52z" fill="#292d2b"/>
+  <g font-family="DejaVu Sans, sans-serif" fill="#f2f5f3" font-size="21">
+    <text x="61" y="117">Menu</text>
+    <text x="135" y="117">1</text><text x="172" y="117">2</text>
+    <text x="209" y="117">3</text><text x="246" y="117">4</text>
+    <text x="987" y="117" text-anchor="middle">12:00</text>
+  </g>
+  <g stroke-linejoin="round">
+    <rect x="308" y="95" width="22" height="28" rx="2" fill="#e8ecf2"/>
+    <path d="M308 98h22" stroke="#7ca8eb" stroke-width="5"/>
+    <path d="M312 105h14m-14 5h14m-14 5h10" stroke="#566d84" stroke-width="2"/>
+    <path d="M360 99h13l4 4h14v18h-31z" fill="#6493d8"/>
+    <path d="M360 107h31v14h-31z" fill="#f7c66c"/>
+  </g>
+  <g fill="none" stroke="#e3e9e6" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M678 117h26l-4-5v-6a9 9 0 0 0-18 0v6zM689 121q2 2 4 0M691 96v-1"/>
+    <path d="M723 104q16-13 32 0m-27 5q11-9 22 0m-17 5q6-5 12 0"/>
+    <circle cx="739" cy="120" r="2" fill="#e3e9e6"/>
+    <path d="M778 104h6l8-7v24l-8-7h-6z" fill="#e3e9e6"/>
+    <path d="M798 104q4 5 0 10M803 99q9 10 0 20"/>
+    <path d="M841 97h30v20h-30zM856 117v6m-8 0h16"/>
+  </g>
+</svg>

@@ -1,0 +1,17 @@
+{
+  "title": "화면 색 선택",
+  "begin": "색 선택",
+  "confirm": "색 사용",
+  "cancel": "취소",
+  "question.intro": "이 앱이 화면에서 색 하나를 읽으려고 합니다.",
+  "question.freeze": "색 선택을 누르면 화면이 정지됩니다. 아직 아무것도 공유되지 않습니다.",
+  "question.confirm": "픽셀을 확인하면 그 색만 공유됩니다. Esc를 누르면 취소됩니다.",
+  "selecting.point": "포인터를 움직여 정지된 화면에서 픽셀을 선택하십시오.",
+  "selecting.keys": "화살표 키: 한 픽셀 이동. Tab / Shift+Tab: 화면 전환.",
+  "selecting.confirm": "픽셀을 클릭하거나 색 사용 또는 Enter를 눌러 공유하십시오. Esc를 누르면 취소됩니다.",
+  "requester.identified": "요청자",
+  "requester.unidentified": "SeedDesk가 요청한 프로그램을 확인할 수 없습니다.",
+  "target.coordinates": "{output}: {x}, {y}",
+  "target.none": "선택할 화면 픽셀을 가리키십시오.",
+  "question.status": "색을 공유하지 않고 취소할 수 있습니다."
+}

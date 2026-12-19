@@ -1,0 +1,17 @@
+{
+  "title": "Wybierz kolor z ekranu",
+  "begin": "Wybierz kolor",
+  "confirm": "Użyj koloru",
+  "cancel": "Anuluj",
+  "question.intro": "Ta aplikacja chce odczytać jeden kolor z ekranu.",
+  "question.freeze": "Wybierz kolor zamraża obraz ekranu. Nic nie jest jeszcze udostępniane.",
+  "question.confirm": "Potwierdzenie piksela udostępnia tylko jego kolor. Esc anuluje.",
+  "selecting.point": "Przesuń wskaźnik, aby wybrać piksel z zamrożonego ekranu.",
+  "selecting.keys": "Klawisze strzałek przesuwają o jeden piksel. Tab / Shift+Tab zmienia ekran.",
+  "selecting.confirm": "Kliknij piksel, wybierz Użyj koloru lub naciśnij Enter, aby go udostępnić. Esc anuluje.",
+  "requester.identified": "Zlecone przez",
+  "requester.unidentified": "SeedDesk nie może zidentyfikować programu, który wysłał żądanie.",
+  "target.coordinates": "{output}: {x}, {y}",
+  "target.none": "Wskaż piksel na ekranie, aby go wybrać.",
+  "question.status": "Możesz anulować bez udostępniania koloru."
+}

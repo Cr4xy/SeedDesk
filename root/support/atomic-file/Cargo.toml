@@ -1,0 +1,23 @@
+# Publishing a file whole for the independent privileged `root/` workspace.
+#
+# `std::fs::write` and `File::create` are refused by Clippy (`root/clippy.toml`),
+# because a file created before it is filled can be observed half-written.
+[package]
+name = "seeddesk-root-atomic-file"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+publish = false
+
+[dependencies]
+rustix = { version = "=1.1.6", features = ["fs"] }
+
+[dev-dependencies]
+tempfile = "3.20"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

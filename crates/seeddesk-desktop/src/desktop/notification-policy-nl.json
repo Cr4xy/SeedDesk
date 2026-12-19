@@ -1,0 +1,9 @@
+{
+  "read": "Meldingskeuzes gelden voor deze sessie. Opgeslagen instellingen konden niet worden gelezen. Probeer ze opnieuw te lezen voordat u opslaat.",
+  "save": "Meldingskeuzes gelden voor deze sessie, maar konden niet worden opgeslagen. Probeer ze opnieuw op te slaan.",
+  "capacity": "Er is geen ruimte om deze meldingskeuze op te slaan. Zet eerst een ongebruikte keuze terug.",
+  "invalid-request": "Instellingen heeft een ongeldig meldingsverzoek verzonden. Sluit Instellingen en open het opnieuw.",
+  "edits-blocked": "Beantwoord eerst de openstaande bureaubladvraag of ontgrendel het bureaublad voordat u meldingskeuzes wijzigt.",
+  "missing-source": "Die meldingsbron is niet beschikbaar. Vernieuw de lijst en kies hem opnieuw.",
+  "settings-only": "Alleen Instellingen mag meldingskeuzes lezen of wijzigen."
+}

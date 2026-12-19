@@ -1,0 +1,26 @@
+{
+  "inner.rs": {
+    "jobs": [
+      "py-apps-catalog",
+      "py-gate-records"
+    ]
+  },
+  "mod.rs": {
+    "jobs": [
+      "py-apps-catalog",
+      "py-gate-records"
+    ]
+  },
+  "phd.rs": {
+    "jobs": [
+      "py-apps-catalog",
+      "py-gate-records"
+    ]
+  },
+  "version.rs": {
+    "jobs": [
+      "py-apps-catalog",
+      "py-gate-records"
+    ]
+  }
+}

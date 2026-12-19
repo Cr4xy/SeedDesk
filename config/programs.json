@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "programs": [
+    {
+      "id": "maintenance",
+      "manifest": "root/Cargo.toml",
+      "source": "root/controller/main.rs",
+      "binary": "seeddeskctl-root",
+      "root": true,
+      "compiler_recipe": "root/scripts/maintenance_program.py"
+    },
+    {
+      "id": "account-bridge",
+      "manifest": "Cargo.toml",
+      "source": "src/bin/seeddeskctl.rs",
+      "binary": "seeddeskctl",
+      "root": false
+    }
+  ]
+}

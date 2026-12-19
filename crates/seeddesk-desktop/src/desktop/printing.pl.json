@@ -1,0 +1,12 @@
+{
+  "pages": "Strony:",
+  "all_pages": "Wszystkie (lub wpisz 1, 3-5)",
+  "range_error": "Wpisz strony, np. 1, 3-5, lub pozostaw puste, aby wydrukować wszystkie.",
+  "orientation": "Orientacja: {orientation}",
+  "landscape": "Pozioma",
+  "portrait": "Pionowa",
+  "rendered_orientation": "Orientacja: już wyrenderowana przez aplikację",
+  "rendered_pages": "Strony: już wyrenderowane przez aplikację",
+  "page_value": "Strony: {pages}",
+  "prepare_detail": "Aplikacja renderuje ten układ jeden raz przed wysłaniem pliku PDF do CUPS."
+}

@@ -1,0 +1,20 @@
+{
+  "File Explorer could not answer. Confirm again.": "Менеджер файлів не зміг відповісти. Підтвердьте ще раз.",
+  "File Explorer could not confirm whether its answer reached the program.": "Менеджер файлів не зміг підтвердити, чи дійшла його відповідь до програми.",
+  "File Explorer could not prepare its answer to this file request.": "Менеджер файлів не зміг підготувати відповідь на цей запит файлів.",
+  "File Explorer could not prepare this selection.": "Менеджер файлів не зміг підготувати цей вибір.",
+  "Scroll the file list and questions": "Прокрутити список файлів і запитання",
+  "SeedDesk answered something else about this file request.": "SeedDesk дав неочікувану відповідь на цей запит файлів.",
+  "SeedDesk answered this file request in a way File Explorer does not understand.": "SeedDesk відповів на цей запит файлів так, що Менеджер файлів не може цього зрозуміти.",
+  "SeedDesk could not be reached about this file request.": "Не вдалося зв'язатися з SeedDesk щодо цього запиту файлів.",
+  "SeedDesk did not answer in time; confirm again.": "SeedDesk не відповів вчасно. Підтвердьте ще раз.",
+  "SeedDesk did not confirm this answer. It may still be working.": "SeedDesk не підтвердив цю відповідь. Можливо, обробка ще триває.",
+  "SeedDesk did not confirm this selection outcome.": "SeedDesk не підтвердив результат цього вибору.",
+  "SeedDesk did not confirm this selection submission.": "SeedDesk не підтвердив надсилання цього вибору.",
+  "SeedDesk did not return the updated lists.": "SeedDesk не повернув оновлені списки.",
+  "SeedDesk's list update could not be read.": "Не вдалося прочитати оновлення списку від SeedDesk.",
+  "The list could not be updated.": "Не вдалося оновити список.",
+  "The list watch could not be prepared.": "Не вдалося підготувати стеження за списком.",
+  "This SeedDesk answers file requests differently than File Explorer expects.": "Ця версія SeedDesk відповідає на запити файлів інакше, ніж очікує Менеджер файлів.",
+  "This selection is too large to hand to the program in one answer. Choose fewer files and try again.": "Цей вибір завеликий, щоб передати його програмі в одній відповіді. Виберіть менше файлів і спробуйте знову."
+}

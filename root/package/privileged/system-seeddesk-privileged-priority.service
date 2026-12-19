@@ -1,0 +1,44 @@
+[Unit]
+Description=SeedDesk process priority
+PartOf=seeddesk-privileged.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I -B /usr/lib/seeddesk/privileged-service.py priority
+Environment=PATH=/usr/bin:/bin
+# Another account's thread priority needs CAP_SYS_NICE alone; its checks read
+# only world-readable /proc status, stat and cgroup files.
+DynamicUser=yes
+AmbientCapabilities=CAP_SYS_NICE
+CapabilityBoundingSet=CAP_SYS_NICE
+UMask=0077
+NoNewPrivileges=yes
+SystemCallFilter=@system-service
+# Ptrace authority must never write: deny the syscalls that alter another
+# process through it, even those @system-service never grants.
+SystemCallFilter=~process_vm_writev process_vm_readv ptrace pidfd_getfd
+SystemCallErrorNumber=EPERM
+SystemCallArchitectures=native
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectHostname=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProcSubset=pid
+RestrictSUIDSGID=yes
+TasksMax=32
+LimitNOFILE=256
+MemoryMax=256M
+RestrictAddressFamilies=AF_UNIX
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+Restart=on-failure
+RestartSec=2s

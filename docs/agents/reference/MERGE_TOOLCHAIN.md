@@ -1,0 +1,23 @@
+# The Merge Manager's protected compiler
+
+- The host manager installs the candidate's exact `rust-toolchain.toml` pin under `<git-common-dir>/seeddesk/merge-manager/toolchains/<pin-digest>/` with private rustup/Cargo homes and a completed receipt. Profile/components belong to the pin; Clippy, rustfmt, and LLVM tools are always included.
+- Root-owned system rustup runs with an explicitly configured environment, `--no-self-update`, and fixed `https://static.rust-lang.org`. The manager compiles in selector list `config/rustup-selector.json`: `/usr/bin/rustup`, or Fedora's `/usr/bin/rustup-init` run with `argv[0]` `rustup`; every link, directory, and program must be immutable root-owned (only absence moves to the next candidate). Rustup verifies manifest/component checksums; fixed code/system Python parses candidate TOML as data, and candidate scripts plus account compiler/configuration do not prepare the toolchain.
+- A temporary install publishes only after required executables exist; failure or cancellation refuses validation (no account-compiler fallback). Completed pins reuse locally without downloads or a full hash each time. After success, old/partial installs retire; failed upgrades may retain the old install but cannot use it for the new pin. One validation worker owns this lifecycle, and pin upgrades temporarily need space for both installs.
+- Host-local validation binds the chosen install read-only and puts its bin first in `PATH`. Protected `RUSTUP_HOME`/toolchain selection survives cleaned and nested commands; automatic installation is disabled. Cargo uses a private configuration-free home, account toolchain homes are masked, and the wrapper, probes, and checked-build reuse share the selector. Remote Test Jobs use their server's toolchains.
+- The store stays below common Git state even with a custom manager state path. Agent evidence mounts are read-only, brokered gates see no manager store, app builders restore only declared writable stores, and a private overlay cannot write through it. Changing this daemon requires landing and Restart SeedDesk; agents cannot provision its host directory.
+
+## Other build inputs audited
+
+Protecting the compiler does not authenticate every input or reused output. These are accepted/unresolved trust boundaries, not instructions to implement all proposed isolation; source tests establish selection/reuse behavior, not whole-validation timing parity or complete supply-chain authenticity.
+
+| Input | Remaining boundary |
+| --- | --- |
+| Cargo registry/Git sources | Builders read existing trees; archive hashes authenticate downloads, not every already-extracted tree. Independent verified manager sources would add storage/downloads. |
+| Shared compiler outputs | Ordinary agent sandboxes (not just build producers) have direct write access to `SEEDDESK_COMPILER_CACHE` and can write payloads and digests. A manager-only cache would add duplicate storage and cold compilation. |
+| Component/checked-test outputs | Read-only to agents, writable to gates/builders/manager. Integrity is not trusted-producer attestation; the person did not choose loss of chat-built runtime reuse. |
+| Builder-local targets/app caches | Each builder owns its target; shared stores carry outputs across them. Fresh manager targets would discard local build reuse. |
+| Public dependency records and notice cache | Ordinary agent sandboxes have direct write access to `~/.cache/seeddesk/dependency-records/v1` and `~/.cache/seeddesk/shared-build-cache/crate-notices-v1`; `~/.cache/seeddesk/crate-standing/` is bound read-only, and Merge Manager landing judgement reads only that table and index records in its own state directory. These cached policy observations gate crate admission (allowing Cargo to run `build.rs`/proc-macros and link into the desktop) rather than being separate from execution authority; independent/authenticated records would add refreshes/storage. |
+| Acceptance proofs | Read-only to agents; gates/manager/builders write them. Producer authentication is separate from output/source trust; dropping reuse repeats checks. |
+| Repository app builder | Uses the account toolchain; this manager change does not protect its compiler. |
+| Canonical build/launch/Restart fallback | Retained exact-commit runtime is preferred; missing runtime can compile as the account with shared caches. Requiring accepted retained bytes would change this launch fallback. |
+| System tools/libraries/fixed helper compiler | Read-only system inputs and separately protected fixed-helper toolchain; no writable sandbox route was found in the audit. |

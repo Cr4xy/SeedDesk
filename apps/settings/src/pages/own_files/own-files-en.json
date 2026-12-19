@@ -1,0 +1,18 @@
+{
+  "title": "Access to SeedDesk's files",
+  "explanation": "SeedDesk asks before a sandboxed repository app or a Flatpak receives a folder or file that is, lies in or holds SeedDesk's own folders. Answers kept with Always allow appear here. Forgetting an entry takes effect the next time the app opens that place; access an app already holds stays until it closes or its folder grant ends.",
+  "loading": "Reading kept answers…",
+  "unreadable": "Kept answers cannot be shown right now.",
+  "none": "No app is always allowed right now.",
+  "access-write": "can change files",
+  "access-read": "can read files",
+  "forget": "Forget",
+  "refresh": "Refresh",
+  "unavailable": "Kept answers could not be reached. Press Refresh to try again.",
+  "unconfirmed": "The desktop did not answer in time, so it is not known whether your last change was saved. Press Refresh to see what applies now.",
+  "invalid-reply": "The desktop's answer could not be read. Press Refresh to try again.",
+  "invalid-selection": "That entry no longer matches what the desktop lists. Press Refresh, then try again.",
+  "desktop-mismatch": "Settings and this desktop do not agree about access to SeedDesk's files. Restart SeedDesk or reopen Settings, then try again.",
+  "desktop-invalid-entry": "The desktop refused that entry. Press Refresh, then try again.",
+  "desktop-refused": "The desktop refused that request. Press Refresh to try again."
+}

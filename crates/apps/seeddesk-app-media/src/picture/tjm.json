@@ -1,0 +1,249 @@
+{
+  "orientation.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-media",
+      "@app-test-builds-using-seeddesk-app-media",
+      "@app-tests-of-seeddesk-app-media",
+      "@app-payloads-using-seeddesk-app-media",
+      "doctests-seeddesk-app-media",
+      "py-gate-records",
+      "tests-root-actual-clients",
+      "@app-checks-exercising-seeddesk-app-media",
+      "@app-tests-of-seeddesk-app-drawing",
+      "@app-tests-of-seeddesk-app-widgets",
+      "@app-tests-of-seeddesk-app-documents",
+      "@app-tests-of-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-app-media"
+    ]
+  },
+  "scratch.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-media",
+      "@app-test-builds-using-seeddesk-app-media",
+      "@app-tests-of-seeddesk-app-media",
+      "@app-payloads-using-seeddesk-app-media",
+      "doctests-seeddesk-app-media",
+      "@app-checks-exercising-seeddesk-app-media",
+      "@app-tests-of-seeddesk-app-drawing",
+      "@app-tests-of-seeddesk-app-widgets",
+      "@app-tests-of-seeddesk-app-documents",
+      "@app-tests-of-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-app-media"
+    ]
+  },
+  "orientation_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-media",
+      "@app-tests-of-seeddesk-app-media",
+      "clippy-seeddesk-app-media"
+    ],
+    "flake": true
+  },
+  "admission_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-media",
+      "@app-tests-of-seeddesk-app-media",
+      "clippy-seeddesk-app-media"
+    ],
+    "flake": true
+  },
+  "bmp.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-media",
+      "@app-test-builds-using-seeddesk-app-media",
+      "@app-tests-of-seeddesk-app-media",
+      "@app-payloads-using-seeddesk-app-media",
+      "doctests-seeddesk-app-media",
+      "py-gate-records",
+      "tests-root-actual-clients",
+      "@app-checks-exercising-seeddesk-app-media",
+      "theme-ratchet",
+      "@app-tests-of-seeddesk-app-drawing",
+      "@app-tests-of-seeddesk-app-widgets",
+      "@app-tests-of-seeddesk-app-documents",
+      "@app-tests-of-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-app-media"
+    ]
+  },
+  "file.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-media",
+      "@app-test-builds-using-seeddesk-app-media",
+      "@app-tests-of-seeddesk-app-media",
+      "@app-payloads-using-seeddesk-app-media",
+      "doctests-seeddesk-app-media",
+      "py-gate-records",
+      "tests-root-actual-clients",
+      "@app-checks-exercising-seeddesk-app-media",
+      "@app-tests-of-seeddesk-app-drawing",
+      "@app-tests-of-seeddesk-app-widgets",
+      "@app-tests-of-seeddesk-app-documents",
+      "@app-tests-of-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-app-media"
+    ]
+  },
+  "ico.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-media",
+      "@app-test-builds-using-seeddesk-app-media",
+      "@app-tests-of-seeddesk-app-media",
+      "@app-payloads-using-seeddesk-app-media",
+      "doctests-seeddesk-app-media",
+      "py-gate-records",
+      "tests-root-actual-clients",
+      "@app-checks-exercising-seeddesk-app-media",
+      "@app-tests-of-seeddesk-app-drawing",
+      "@app-tests-of-seeddesk-app-widgets",
+      "@app-tests-of-seeddesk-app-documents",
+      "@app-tests-of-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-app-media"
+    ]
+  },
+  "file_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-media",
+      "@app-tests-of-seeddesk-app-media",
+      "clippy-seeddesk-app-media"
+    ],
+    "flake": true
+  },
+  "file_cancel_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-media",
+      "@app-tests-of-seeddesk-app-media",
+      "clippy-seeddesk-app-media"
+    ],
+    "flake": true
+  },
+  "cancellation_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-media",
+      "@app-tests-of-seeddesk-app-media",
+      "clippy-seeddesk-app-media"
+    ],
+    "flake": true
+  },
+  "gif.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-media",
+      "@app-test-builds-using-seeddesk-app-media",
+      "@app-tests-of-seeddesk-app-media",
+      "@app-payloads-using-seeddesk-app-media",
+      "doctests-seeddesk-app-media",
+      "py-gate-records",
+      "tests-root-actual-clients",
+      "@app-checks-exercising-seeddesk-app-media",
+      "@app-tests-of-seeddesk-app-drawing",
+      "@app-tests-of-seeddesk-app-widgets",
+      "@app-tests-of-seeddesk-app-documents",
+      "@app-tests-of-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-app-media"
+    ]
+  },
+  "memory.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-media",
+      "@app-test-builds-using-seeddesk-app-media",
+      "@app-tests-of-seeddesk-app-media",
+      "@app-payloads-using-seeddesk-app-media",
+      "doctests-seeddesk-app-media",
+      "py-gate-records",
+      "tests-root-actual-clients",
+      "@app-checks-exercising-seeddesk-app-media",
+      "@app-tests-of-seeddesk-app-drawing",
+      "@app-tests-of-seeddesk-app-widgets",
+      "@app-tests-of-seeddesk-app-documents",
+      "@app-tests-of-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-app-media"
+    ]
+  },
+  "indexed.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-media",
+      "@app-test-builds-using-seeddesk-app-media",
+      "@app-tests-of-seeddesk-app-media",
+      "@app-payloads-using-seeddesk-app-media",
+      "doctests-seeddesk-app-media",
+      "@app-checks-exercising-seeddesk-app-media",
+      "@app-tests-of-seeddesk-app-drawing",
+      "@app-tests-of-seeddesk-app-widgets",
+      "@app-tests-of-seeddesk-app-documents",
+      "@app-tests-of-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-app-media"
+    ]
+  },
+  "webp.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-media",
+      "@app-test-builds-using-seeddesk-app-media",
+      "@app-tests-of-seeddesk-app-media",
+      "@app-payloads-using-seeddesk-app-media",
+      "doctests-seeddesk-app-media",
+      "py-gate-records",
+      "tests-root-actual-clients",
+      "@app-checks-exercising-seeddesk-app-media",
+      "@app-tests-of-seeddesk-app-drawing",
+      "@app-tests-of-seeddesk-app-widgets",
+      "@app-tests-of-seeddesk-app-documents",
+      "@app-tests-of-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-app-media"
+    ]
+  },
+  "jpeg.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-media",
+      "@app-test-builds-using-seeddesk-app-media",
+      "@app-tests-of-seeddesk-app-media",
+      "@app-payloads-using-seeddesk-app-media",
+      "doctests-seeddesk-app-media",
+      "py-gate-records",
+      "tests-root-actual-clients",
+      "@app-checks-exercising-seeddesk-app-media",
+      "@app-tests-of-seeddesk-app-drawing",
+      "@app-tests-of-seeddesk-app-widgets",
+      "@app-tests-of-seeddesk-app-documents",
+      "@app-tests-of-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-app-media"
+    ]
+  }
+}

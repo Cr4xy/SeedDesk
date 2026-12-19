@@ -1,0 +1,19 @@
+{
+  "title": "Schermdeling",
+  "explanation": "Sommige programma's, zoals servers voor gamestreaming, moeten uw scherm delen wanneer niemand achter de computer zit om dat goed te keuren. Als dit is ingeschakeld, biedt een programma dat onthouden wil worden de volgende keer dat u het goedkeurt Delen en onthouden aan. Alleen volledige schermen worden onthouden, nooit de bediening van uw computer. Het vergrendelen van het scherm stopt nog steeds alle deling.",
+  "remember-heading": "Schermdeling onthouden",
+  "remember-is-off": "Schermdeling onthouden: uit",
+  "remember-is-on": "Schermdeling onthouden: aan",
+  "remember-detail": "Als u dit uitschakelt, worden alle programma's hieronder vergeten.",
+  "loading": "De onthouden programma's worden gelezen…",
+  "unreadable": "De onthouden programma's kunnen nu niet worden getoond.",
+  "none": "Er is nog geen programma onthouden.",
+  "displays": "Schermen: {displays}",
+  "forget": "Vergeten",
+  "refresh": "Vernieuwen",
+  "unavailable": "De keuzes voor schermdeling zijn niet bereikbaar. Vernieuw om het opnieuw te proberen.",
+  "unconfirmed": "Het bureaublad heeft niet op tijd geantwoord, dus het is niet bekend of uw laatste wijziging is doorgevoerd. Vernieuw om te zien wat nu geldt.",
+  "invalid-reply": "Het antwoord van het bureaublad kon niet worden gelezen. Vernieuw om het opnieuw te proberen.",
+  "invalid-selection": "Die keuze komt niet meer overeen met wat het bureaublad toont. Vernieuw en kies opnieuw.",
+  "desktop-problem": "Het bureaublad heeft een probleem met schermdeling gemeld:"
+}

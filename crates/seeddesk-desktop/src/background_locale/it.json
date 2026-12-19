@@ -1,0 +1,33 @@
+{
+  "Don't allow this time": "Non consentire questa volta",
+  "Always block": "Blocca sempre",
+  "Allow this time and enable login startup": "Consenti questa volta e attiva l'avvio all'accesso",
+  "Always allow and enable login startup": "Consenti sempre e attiva l'avvio all'accesso",
+  "Allow this time": "Consenti questa volta",
+  "Always allow": "Consenti sempre",
+  "Keep as it is": "Lascia invariato",
+  "Start a separate instance at next login": "Avvia un'istanza separata al prossimo accesso",
+  "Confirm change": "Conferma modifica",
+  "This app wants to keep working in the background.": "Questa app vuole continuare a funzionare in background.",
+  "Reason given by the app:": "Motivo indicato dall'app:",
+  "Allowing also enables this app to start at login.": "Consentendo si attiva anche l'avvio di questa app all'accesso.",
+  "Login startup is unavailable for this request and will not be enabled. Background access can be allowed independently.": "L'avvio all'accesso non è disponibile per questa richiesta e non verrà attivato. L'accesso in background può essere consentito separatamente.",
+  "This change will disable this app's existing login startup.": "Questa modifica disattiverà l'avvio all'accesso esistente di questa app.",
+  "No change requested.": "Nessuna modifica richiesta.",
+  "Block background access and disable this app's login startup?": "Bloccare l'accesso in background e disattivare l'avvio all'accesso di questa app?",
+  "Forget the remembered background choice and remove this app's login startup?": "Dimenticare la scelta memorizzata per il background e rimuovere l'avvio all'accesso di questa app?",
+  "Remove this app's login startup?": "Rimuovere l'avvio all'accesso di questa app?",
+  "Disable this app's login startup?": "Disattivare l'avvio all'accesso di questa app?",
+  "Start a separate instance at next login. This may start another copy even when a running instance cannot be detected.": "Avvia un'istanza separata al prossimo accesso. Potrebbe avviarsi un'altra copia anche quando non è possibile rilevare un'istanza in esecuzione.",
+  "Scroll up": "Scorri verso l'alto",
+  "Scroll down": "Scorri verso il basso",
+  "Allow background activity?": "Consentire l'attività in background?",
+  "Change background access?": "Modificare l'accesso in background?",
+  "Background request": "Richiesta di attività in background",
+  "Background permission is cooperative. Revoking it does not stop or freeze an unrestricted app.": "L'autorizzazione al background si basa sulla collaborazione dell'app. Revocarla non ferma né blocca un'app senza restrizioni.",
+  "waiting": {
+    "one": "Ancora {count} richiesta in background in attesa",
+    "many": "Ancora {count} di richieste in background in attesa",
+    "other": "Ancora {count} richieste in background in attesa"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "read": "Las opciones de notificación se aplican a esta sesión. No se pudo leer la configuración guardada. Vuelva a intentar leerla antes de guardar.",
+  "save": "Las opciones de notificación se aplican a esta sesión, pero no se pudieron guardar. Vuelva a intentar guardarlas.",
+  "capacity": "No hay espacio para guardar esta opción de notificación. Restablezca primero una opción que no use.",
+  "invalid-request": "Configuración envió una solicitud de notificación no válida. Cierre Configuración y vuelva a abrirla.",
+  "edits-blocked": "Responda la pregunta abierta del escritorio o desbloquee el escritorio antes de cambiar las opciones de notificación.",
+  "missing-source": "Esa fuente de notificaciones no está disponible. Actualice la lista y vuelva a elegirla.",
+  "settings-only": "Solo Configuración puede leer o cambiar las opciones de notificación."
+}

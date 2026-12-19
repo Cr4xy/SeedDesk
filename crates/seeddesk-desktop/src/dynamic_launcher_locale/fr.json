@@ -1,0 +1,11 @@
+{
+  "title": "Ajouter un lanceur d'application ?",
+  "requester": "Demandé par",
+  "explanation": "Ceci ajoute une entrée de menu qui lance la commande par défaut de cette application.",
+  "name": "Nom du lanceur",
+  "cancel": "Annuler",
+  "create": "Ajouter le lanceur",
+  "up": "Défiler vers le haut",
+  "down": "Défiler vers le bas",
+  "overlay": "Demande de lanceur d'application"
+}

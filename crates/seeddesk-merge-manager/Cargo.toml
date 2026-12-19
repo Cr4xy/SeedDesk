@@ -1,0 +1,81 @@
+# The merge-manager daemon: the background service that integrates, gates and
+# lands accepted Mutator work. Like the broker and the privileged controller
+# it keeps running across previews, so
+# `crates/seeddesk-workflow/src/preview_closure.rs` walks it as a standing
+# binary, and a change to it is a stable-boundary change. It is a
+# package of its own so that a change to it rebuilds only it, and a change to
+# the broker or the controller never rebuilds it: its release build is the
+# runtime component `build-runtime-merge-manager`, and its tests run once, in
+# the configuration it ships, rather than inside both of the root package's
+# test builds.
+#
+# It reaches the core, never the root package with its `native` side, and
+# must reach neither replaceable package: `tests/vm/test_mutator_package.py` and
+# `test_desktop_package.py` prove that for every standing program's package.
+[package]
+name = "seeddesk-merge-manager"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "seeddesk-merge-manager"
+path = "src/main.rs"
+
+[features]
+# Test-only features, each the core's of the same name and nothing more, so
+# the core's markers (`crates/seeddesk-core/src/test_only_features.rs`) say
+# what a build carries. The daemon's own code reads only `harness-clock`: a daemon built
+# with it runs the stand-ins a sealed headless test names (`cli.rs`,
+# `candidate.rs`). Its tests and its fault executable are built with all
+# three, as they were while it was a root binary; its production release
+# build with none.
+fault-injection = ["seeddesk-core/fault-injection"]
+harness-clock = ["seeddesk-core/harness-clock"]
+lock-contention = ["seeddesk-core/lock-contention"]
+
+[dependencies]
+anyhow = "1.0"
+clap = { version = "4.5", features = ["derive"] }
+libc = "0.2"
+# The code every SeedDesk program shares; the daemon owns no display, input
+# or Wayland client, and reaches nothing of the root package.
+seeddesk-core = { path = "../seeddesk-core" }
+# The Asset Repositories configuration and clones, which the daemon names to the gates
+# it runs and retires archived chats' worktrees in.
+seeddesk-asset-repositories = { path = "../seeddesk-asset-repositories" }
+# Git on folders a chat's agent or a gate's code can write, such as
+# a submitted worktree: the Git
+# directories named by SeedDesk, host-only configuration, no program started.
+seeddesk-agent-git = { path = "../seeddesk-agent-git" }
+seeddesk-atomic-file = { path = "../seeddesk-atomic-file" }
+seeddesk-wait = { path = "../seeddesk-wait" }
+# What only the daemon and the Mutator use: its protocol and history, chat
+# ranges, the stable-boundary walk, the gate's records, provider accounts and
+# the repair models. A standing library, walked module by module like the
+# root's.
+seeddesk-workflow = { path = "../seeddesk-workflow" }
+serde = { version = "1.0", features = ["derive"] }
+# `float_roundtrip` for the same reason the core asks for it: a record must
+# read back the numbers its writer wrote.
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
+sha2 = "0.11"
+signal-hook = "0.4"
+uuid = { version = "1.17", features = ["v4"] }
+
+[dev-dependencies]
+seeddesk-agent-git = { path = "../seeddesk-agent-git", features = ["test-support"] }
+# Bounds the tests that wait on another process with its hang guard.
+seeddesk-test-seal = { path = "../seeddesk-test-seal" }
+tempfile = "3.20"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"

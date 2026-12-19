@@ -1,0 +1,32 @@
+{
+  "mod.rs": {
+    "jobs": [
+      "fmt-app-settings",
+      "build-rust-app-settings",
+      "tests-app-settings",
+      "clippy-app-settings",
+      "build-app-settings",
+      "vm-desktop-network"
+    ]
+  },
+  "watch.rs": {
+    "jobs": [
+      "fmt-app-settings",
+      "build-rust-app-settings",
+      "tests-app-settings",
+      "clippy-app-settings",
+      "build-app-settings",
+      "vm-desktop-network"
+    ]
+  },
+  "warn.rs": {
+    "jobs": [
+      "fmt-app-settings",
+      "build-rust-app-settings",
+      "tests-app-settings",
+      "clippy-app-settings",
+      "build-app-settings",
+      "vm-desktop-network"
+    ]
+  }
+}

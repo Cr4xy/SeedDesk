@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "source": "root/package/userns/seeddesk-userns-exec",
+      "path": "usr/lib/seeddesk/userns/seeddesk-userns-exec",
+      "root": true,
+      "mode": 448,
+      "desktop_account_access": "r-x",
+      "template": false
+    },
+    {
+      "source": "root/package/userns/seeddesk-host-userns",
+      "path": "etc/apparmor.d/seeddesk-host-userns",
+      "root": true,
+      "template": false
+    }
+  ]
+}

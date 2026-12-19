@@ -1,0 +1,35 @@
+use super::*;
+use std::os::unix::process::ExitStatusExt;
+use tempfile::TempDir;
+
+mod support;
+use support::*;
+
+mod activity;
+mod candidate;
+mod canonical_push;
+mod class_refusals;
+mod classification;
+mod cli;
+mod conflicts;
+mod dependency_approvals;
+mod diagnostic_cleanup;
+mod git;
+mod history;
+mod integration;
+mod integration_recovery;
+mod landing;
+mod ownership;
+mod proposals;
+mod qualification;
+mod reconcile;
+mod repair_decisions;
+mod repair_models;
+mod repair_pipeline;
+mod repositories;
+mod sandbox;
+mod server;
+mod state;
+mod toolchain;
+mod validation;
+mod workspace_cleanup;

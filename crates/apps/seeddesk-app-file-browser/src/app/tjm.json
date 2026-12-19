@@ -1,0 +1,308 @@
+{
+  "listing_ui_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-browser",
+      "build-rust-shared-seeddesk-app-file-browser",
+      "tests-shared-seeddesk-app-file-browser",
+      "clippy-seeddesk-app-file-browser"
+    ],
+    "flake": true
+  },
+  "recovery_flow.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-browser",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "py-gate-records",
+      "clippy-seeddesk-app-file-browser"
+    ],
+    "flake": true
+  },
+  "commands.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-browser",
+      "vm-desktop-sshfs",
+      "vm-mutator-interactive-exchange",
+      "vm-desktop-removable-media",
+      "@app-test-builds-using-seeddesk-app-file-browser",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "@app-payloads-using-seeddesk-app-file-browser",
+      "doctests-seeddesk-app-file-browser",
+      "py-gate-records",
+      "@app-checks-exercising-seeddesk-app-file-browser",
+      "theme-ratchet",
+      "vm-desktop-transfer-devices",
+      "clippy-seeddesk-app-file-browser"
+    ]
+  },
+  "worker_events.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-browser",
+      "vm-desktop-sshfs-recovery",
+      "vm-desktop-removable-media",
+      "@app-test-builds-using-seeddesk-app-file-browser",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "@app-payloads-using-seeddesk-app-file-browser",
+      "@app-checks-exercising-seeddesk-app-file-browser",
+      "vm-desktop-transfer-devices",
+      "clippy-seeddesk-app-file-browser"
+    ]
+  },
+  "remote.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-browser",
+      "vm-desktop-sshfs",
+      "vm-mutator-interactive-exchange",
+      "vm-desktop-removable-media",
+      "@app-test-builds-using-seeddesk-app-file-browser",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "@app-payloads-using-seeddesk-app-file-browser",
+      "doctests-seeddesk-app-file-browser",
+      "py-gate-records",
+      "@app-checks-exercising-seeddesk-app-file-browser",
+      "theme-ratchet",
+      "vm-desktop-transfer-devices",
+      "vm-desktop-network-shares",
+      "clippy-seeddesk-app-file-browser"
+    ]
+  },
+  "remote_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-browser",
+      "build-rust-shared-seeddesk-app-file-browser",
+      "tests-shared-seeddesk-app-file-browser",
+      "clippy-seeddesk-app-file-browser"
+    ],
+    "flake": true
+  },
+  "cross_volume_flow.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-browser",
+      "@app-test-builds-using-seeddesk-app-file-browser",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "@app-payloads-using-seeddesk-app-file-browser",
+      "@app-checks-exercising-seeddesk-app-file-browser",
+      "clippy-seeddesk-app-file-browser"
+    ]
+  },
+  "file_search.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-browser",
+      "@app-test-builds-using-seeddesk-app-file-browser",
+      "tests-shared-seeddesk-app-file-browser",
+      "@app-payloads-using-seeddesk-app-file-browser",
+      "@app-checks-exercising-seeddesk-app-file-browser",
+      "clippy-seeddesk-app-file-browser"
+    ]
+  },
+  "file_search_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-browser",
+      "build-rust-shared-seeddesk-app-file-browser",
+      "tests-shared-seeddesk-app-file-browser",
+      "clippy-seeddesk-app-file-browser"
+    ],
+    "flake": true
+  },
+  "file_manager_bridge.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-browser",
+      "@app-test-builds-using-seeddesk-app-file-browser",
+      "tests-shared-seeddesk-app-file-browser",
+      "@app-payloads-using-seeddesk-app-file-browser",
+      "@app-checks-exercising-seeddesk-app-file-browser",
+      "clippy-seeddesk-app-file-browser"
+    ]
+  },
+  "localization_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-browser",
+      "@app-test-builds-using-seeddesk-app-file-browser",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "clippy-seeddesk-app-file-browser"
+    ],
+    "flake": true
+  },
+  "places_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-browser",
+      "@app-test-builds-using-seeddesk-app-file-browser",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "clippy-seeddesk-app-file-browser"
+    ],
+    "flake": true
+  },
+  "permissions_flow.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-browser",
+      "@app-test-builds-using-seeddesk-app-file-browser",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "@app-payloads-using-seeddesk-app-file-browser",
+      "@app-checks-exercising-seeddesk-app-file-browser",
+      "clippy-seeddesk-app-file-browser"
+    ]
+  },
+  "permissions_flow_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-browser",
+      "build-rust-shared-seeddesk-app-file-browser",
+      "tests-shared-seeddesk-app-file-browser",
+      "clippy-seeddesk-app-file-browser"
+    ],
+    "flake": true
+  },
+  "holders_flow.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-browser",
+      "@app-test-builds-using-seeddesk-app-file-browser",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "@app-payloads-using-seeddesk-app-file-browser",
+      "@app-checks-exercising-seeddesk-app-file-browser",
+      "clippy-seeddesk-app-file-browser"
+    ]
+  },
+  "holders_flow_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-browser",
+      "build-rust-shared-seeddesk-app-file-browser",
+      "tests-shared-seeddesk-app-file-browser",
+      "clippy-seeddesk-app-file-browser"
+    ],
+    "flake": true
+  },
+  "drop_flow.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-browser",
+      "@app-test-builds-using-seeddesk-app-file-browser",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "@app-payloads-using-seeddesk-app-file-browser",
+      "@app-checks-exercising-seeddesk-app-file-browser",
+      "clippy-seeddesk-app-file-browser"
+    ]
+  },
+  "drop_flow_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-browser",
+      "build-rust-shared-seeddesk-app-file-browser",
+      "tests-shared-seeddesk-app-file-browser",
+      "clippy-seeddesk-app-file-browser"
+    ],
+    "flake": true
+  },
+  "permissions_dialog.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-browser",
+      "@app-test-builds-using-seeddesk-app-file-browser",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "@app-payloads-using-seeddesk-app-file-browser",
+      "@app-checks-exercising-seeddesk-app-file-browser",
+      "clippy-seeddesk-app-file-browser"
+    ]
+  },
+  "holders_dialog.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-browser",
+      "@app-test-builds-using-seeddesk-app-file-browser",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "@app-payloads-using-seeddesk-app-file-browser",
+      "@app-checks-exercising-seeddesk-app-file-browser",
+      "clippy-seeddesk-app-file-browser"
+    ]
+  },
+  "permissions_dialog_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-browser",
+      "build-rust-shared-seeddesk-app-file-browser",
+      "tests-shared-seeddesk-app-file-browser",
+      "clippy-seeddesk-app-file-browser"
+    ],
+    "flake": true
+  },
+  "deletion_flow.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-browser",
+      "@app-test-builds-using-seeddesk-app-file-browser",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "@app-payloads-using-seeddesk-app-file-browser",
+      "@app-checks-exercising-seeddesk-app-file-browser",
+      "clippy-seeddesk-app-file-browser"
+    ]
+  },
+  "deletion_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-browser",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "clippy-seeddesk-app-file-browser"
+    ],
+    "flake": true
+  },
+  "listing_ui.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-browser",
+      "@app-test-builds-using-seeddesk-app-file-browser",
+      "tests-shared-seeddesk-app-file-browser",
+      "@app-payloads-using-seeddesk-app-file-browser",
+      "@app-checks-exercising-seeddesk-app-file-browser",
+      "clippy-seeddesk-app-file-browser"
+    ]
+  },
+  "inline_rename.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-browser",
+      "@app-test-builds-using-seeddesk-app-file-browser",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "vm-desktop-sshfs",
+      "@app-payloads-using-seeddesk-app-file-browser",
+      "@app-checks-exercising-seeddesk-app-file-browser",
+      "clippy-seeddesk-app-file-browser"
+    ]
+  },
+  "bulk_rename_flow.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-browser",
+      "@app-test-builds-using-seeddesk-app-file-browser",
+      "tests-shared-seeddesk-app-file-browser",
+      "@app-payloads-using-seeddesk-app-file-browser",
+      "@app-checks-exercising-seeddesk-app-file-browser",
+      "clippy-seeddesk-app-file-browser"
+    ]
+  },
+  "look_flow.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-browser",
+      "@app-test-builds-using-seeddesk-app-file-browser",
+      "tests-shared-seeddesk-app-file-browser",
+      "@app-payloads-using-seeddesk-app-file-browser",
+      "@app-checks-exercising-seeddesk-app-file-browser",
+      "clippy-seeddesk-app-file-browser"
+    ]
+  },
+  "tabs_flow.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-browser",
+      "@app-test-builds-using-seeddesk-app-file-browser",
+      "tests-shared-seeddesk-app-file-browser",
+      "@app-payloads-using-seeddesk-app-file-browser",
+      "@app-checks-exercising-seeddesk-app-file-browser",
+      "clippy-seeddesk-app-file-browser"
+    ]
+  },
+  "git_flow.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-browser",
+      "@app-test-builds-using-seeddesk-app-file-browser",
+      "tests-shared-seeddesk-app-file-browser",
+      "@app-payloads-using-seeddesk-app-file-browser",
+      "@app-checks-exercising-seeddesk-app-file-browser",
+      "clippy-seeddesk-app-file-browser"
+    ]
+  },
+  "git_flow_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-browser",
+      "build-rust-shared-seeddesk-app-file-browser",
+      "tests-shared-seeddesk-app-file-browser",
+      "clippy-seeddesk-app-file-browser"
+    ],
+    "flake": true
+  }
+}

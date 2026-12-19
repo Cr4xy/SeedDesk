@@ -1,0 +1,122 @@
+[package]
+name = "seeddesk-desktop"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "seeddesk-desktop"
+path = "src/main.rs"
+
+[[bin]]
+name = "seeddesk-session-bus-holder"
+path = "src/session_bus_holder.rs"
+test = false
+
+[features]
+default = []
+# The fault-injection build is the one a headless session runs, so it also
+# reads the session's mocked clock (`seeddesk_core::clock::harness`).
+fault-injection = ["seeddesk-core/harness-clock", "seeddesk-private-bus/fault-injection", "seeddesk-portal-service/fault-injection", "seeddesk-shell-status/fault-injection", "seeddesk-storage-services/fault-injection"]
+
+[dependencies]
+# Public portal/native resource ownership, separate from generation consent.
+seeddesk-portal-service = { path = "../seeddesk-portal-service" }
+# One decoded-font/raster cache and request measurement accumulator.
+seeddesk-shell-paint = { path = "../seeddesk-shell-paint" }
+# Domain-owned state and finite policy decisions.
+seeddesk-shell-workspace = { path = "../seeddesk-shell-workspace" }
+# Domain-owned state and finite policy decisions.
+seeddesk-window-policy = { path = "../seeddesk-window-policy" }
+# Read-only status and tray observations, separate from app editing services.
+seeddesk-shell-status = { path = "../seeddesk-shell-status" }
+# Domain implementation; resource ownership stays with the calling process.
+seeddesk-session-policy = { path = "../seeddesk-session-policy" }
+# Domain implementation; resource ownership stays with the calling process.
+seeddesk-shell-accessibility = { path = "../seeddesk-shell-accessibility" }
+# Domain implementation; resource ownership stays with the calling process.
+seeddesk-shell-notifications = { path = "../seeddesk-shell-notifications" }
+# Domain owner extracted from the generation; no broker dependency.
+seeddesk-shell-capture = { path = "../seeddesk-shell-capture" }
+# Domain owner extracted from the generation; no broker dependency.
+seeddesk-storage-services = { path = "../seeddesk-storage-services" }
+# Domain owner extracted from the generation; no broker dependency.
+seeddesk-private-bus = { path = "../seeddesk-private-bus" }
+# Catalog, native source verification and source-bound application launch records.
+seeddesk-desktop-applications = { path = "../seeddesk-desktop-applications" }
+# Generation input reducers and accepted-keymap shortcut resolution.
+seeddesk-desktop-input = { path = "../seeddesk-desktop-input" }
+# Shared helper/generation wire descriptions.
+# Consent state machines with explicit caller-owned effects.
+seeddesk-portal-policy = { path = "../seeddesk-portal-policy" }
+seeddesk-atomic-file = { path = "../seeddesk-atomic-file" }
+seeddesk-wait = { path = "../seeddesk-wait" }
+seeddesk-lock-card = { path = "../seeddesk-lock-card" }
+seeddesk-printing = { path = "../seeddesk-printing" }
+# Wallpaper import runs the system media converter on an application's file
+# inside the shared sandbox for untrusted input.
+# The screen-share producer loads libpipewire at run time through the loader
+# and SPA declarations the Camera app shares.
+anyhow = "1.0"
+libc = "0.2"
+# The output shell rings its frame doorbell through rustix's safe write.
+rustix = { version = "=1.1.6" }
+# The frame-stall reporter of the shell's updates (`stalls`).
+seeddesk-stall-client = { path = "../seeddesk-stall-client" }
+# The code every SeedDesk program shares. The root package, which holds the
+# broker's native side, is no dependency of this one in any table:
+# `tests/vm/test_desktop_package.py` proves it.
+seeddesk-core = { path = "../seeddesk-core" }
+# The desktop contract key this build carries.
+seeddesk-desktop-contract = { path = "../seeddesk-desktop-contract" }
+# Hardware-free retained scene graph, binary delta codec, and motion tracks
+# emitted by the desktop generation for `seeddesk-renderer`.
+seeddesk-scene = { path = "../seeddesk-scene" }
+seeddesk-ui = { path = "../seeddesk-ui" }
+seeddesk-locale = { path = "../seeddesk-locale" }
+serde = { version = "1.0", features = ["derive", "rc"] }
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
+tempfile = "3.20"
+uuid = { version = "1.17", features = ["v4"] }
+xkbcommon = "=0.9.0"
+
+[dev-dependencies]
+# Observe the one font/preedit cache from retained surface tests.
+seeddesk-shell-paint = { path = "../seeddesk-shell-paint", features = ["test-support"] }
+# Explicit pure authority fixtures for retained mixed broker tests.
+seeddesk-portal-policy = { path = "../seeddesk-portal-policy", features = ["test-support"] }
+# Explicit portal/camera fixtures; linking this feature never selects native substitutes.
+seeddesk-portal-service = { path = "../seeddesk-portal-service", features = ["test-support"] }
+# Explicit per-thread status observation injection.
+seeddesk-shell-status = { path = "../seeddesk-shell-status", features = ["test-support"] }
+# Explicit domain fixtures, without a process-wide fake backend switch.
+seeddesk-session-policy = { path = "../seeddesk-session-policy", features = ["test-support"] }
+# Explicit domain fixtures, without a process-wide fake backend switch.
+seeddesk-shell-accessibility = { path = "../seeddesk-shell-accessibility", features = ["test-support"] }
+# Explicit domain fixtures, without a process-wide fake backend switch.
+seeddesk-shell-notifications = { path = "../seeddesk-shell-notifications", features = ["test-support"] }
+# Explicit catalog fixtures; the feature does not replace production backends.
+seeddesk-desktop-applications = { path = "../seeddesk-desktop-applications", features = ["test-support"] }
+# Service-peer tests share manual behaviour time and frozen transport watchdogs,
+# and meet the seeded lock contention a test run hands them.
+seeddesk-core = { path = "../seeddesk-core", features = ["harness-clock", "lock-contention"] }
+# A test's hang guards read real time through `seeddesk_test_seal::hang_guard`,
+# the one reading of the machine's clock a test may make.
+seeddesk-test-seal = { path = "../seeddesk-test-seal" }
+# The measurement support of the ignored workload tests (scripts/performance.py).
+seeddesk-performance-support = { path = "../seeddesk-performance-support" }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+
+[package.metadata.seeddesk]
+# Structural checks follow this role rather than a package-name prefix.
+desktop-role = "runtime"

@@ -1,0 +1,10 @@
+if [ "$1" = configure ] && [ -r __APPARMOR_ENABLED_PARAMETER__ ] && grep -Fqx __APPARMOR_ENABLED_VALUE__ __APPARMOR_ENABLED_PARAMETER__; then
+    seeddesk_apparmor_parser=$(command -v apparmor_parser 2>/dev/null || true)
+    if [ -z "$seeddesk_apparmor_parser" ] && [ -x /usr/sbin/apparmor_parser ]; then
+        seeddesk_apparmor_parser=/usr/sbin/apparmor_parser
+    fi
+    if [ -z "$seeddesk_apparmor_parser" ] || ! "$seeddesk_apparmor_parser" --replace --skip-cache /etc/apparmor.d/seeddesk-host-userns; then
+        echo 'SeedDesk namespace permission could not be loaded; repair AppArmor, then run sudo make run-fast.' >&2
+        exit 1
+    fi
+fi

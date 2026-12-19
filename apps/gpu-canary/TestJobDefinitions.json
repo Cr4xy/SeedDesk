@@ -1,0 +1,55 @@
+{
+  "standard_jobs": {
+    "uses": [
+      "seeddesk-app-gpu",
+      "seeddesk-app-ui",
+      "seeddesk-ui",
+      "seeddesk-atomic-file",
+      "seeddesk-wait",
+      "seeddesk-test-seal",
+      "seeddesk-gpu",
+      "seeddesk-locale",
+      "seeddesk-app-drawing",
+      "seeddesk-app-media",
+      "seeddesk-app-services",
+      "seeddesk-app-storage",
+      "seeddesk-app-widgets",
+      "seeddesk-app-window",
+      "seeddesk-appearance",
+      "seeddesk-text",
+      "seeddesk-interaction",
+      "seeddesk-accessibility",
+      "seeddesk-client-input",
+      "seeddesk-filesystem",
+      "seeddesk-host-paths",
+      "seeddesk-private-text",
+      "seeddesk-service-wire",
+      "seeddesk-stall-client",
+      "seeddesk-tool-sandbox"
+    ],
+    "formatted": [
+      {
+        "suffix": "",
+        "package": "gpu-canary"
+      }
+    ],
+    "unit": [
+      "--all-targets",
+      "-p seeddesk-app-gpu",
+      "-p seeddesk-app-window"
+    ],
+    "tests": [
+      {
+        "suffix": "",
+        "package": "gpu-canary",
+        "target": "bin:gpu-canary"
+      }
+    ],
+    "host_needs": [
+      "locale-library",
+      "wayland-development",
+      "keyboard-development",
+      "native-library-discovery"
+    ]
+  }
+}

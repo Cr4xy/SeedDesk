@@ -1,0 +1,54 @@
+[package]
+name = "seeddesk-settings-input"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[features]
+test-support = ["seeddesk-settings-ui/test-support", "seeddesk-app-drawing/test-support", "seeddesk-app-media/test-support", "seeddesk-app-services/test-support", "seeddesk-app-storage/test-support", "seeddesk-app-ui/test-support", "seeddesk-app-widgets/test-support"]
+
+[dependencies]
+# Private Settings contracts, palette adapters and localized page text.
+seeddesk-settings-ui = { path = "../ui" }
+# The shared app crates this app builds on: each one for what it uses
+# (docs/agents/reference/APPS.md, "Build on the shared crates first").
+seeddesk-app-drawing = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-media = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-services = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-storage = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-widgets = { version = "*", registry = "seeddesk-app-api" }
+# Clipboard and inventory value types.
+seeddesk-app-ui = { version = "*", registry = "seeddesk-app-api" }
+# Existing generic settings forms.
+seeddesk-control-ui = { version = "*", registry = "seeddesk-app-api" }
+# Shared input, appearance and accessibility contracts.
+seeddesk-ui = { version = "*", registry = "seeddesk-app-api" }
+# Locale identity for page refreshes.
+seeddesk-locale = { version = "*", registry = "seeddesk-app-api" }
+# Existing keyboard and seat event vocabulary.
+smithay-client-toolkit = { version = "=0.21.1", default-features = false, features = ["xkbcommon"] }
+# Read the compositor-supplied keymap.
+xkbcommon = "=0.9.0"
+# Check the embedded Unicode provider's pinned bytes.
+sha2 = "=0.11.1"
+# Service and inspection value serialization.
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.157"
+
+[dev-dependencies]
+# The shared crates' test support: scratch directories, test windows and
+# fixtures, as every app's tests compile them.
+seeddesk-app-drawing = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-media = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-services = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-storage = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-ui = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-widgets = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-settings-ui = { path = "../ui", features = ["test-support"] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+[lints.clippy]
+all = { level = "deny", priority = -1 }

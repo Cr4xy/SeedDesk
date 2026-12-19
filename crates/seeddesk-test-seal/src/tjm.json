@@ -1,0 +1,237 @@
+{
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-test-seal",
+      "clippy-seeddesk-test-seal",
+      "clippy-seeddesk",
+      "clippy-seeddesk-mutator",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "tests-root-headless-session",
+      "tests-root-bin-recorder",
+      "tests-mutator-frontend",
+      "tests-root-lib-seeddesk-test-seal",
+      "tests-root-lib-seeddesk",
+      "tests-root-nd-lib-seeddesk",
+      "tests-root-actual-clients",
+      "@app-test-builds-using-seeddesk-test-seal",
+      "@app-checks-exercising-seeddesk-test-seal"
+    ]
+  },
+  "lib_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-test-seal",
+      "clippy-seeddesk-test-seal",
+      "build-rust-root-all-features",
+      "tests-root-lib-seeddesk-test-seal"
+    ],
+    "flake": true
+  },
+  "admission.rs": {
+    "jobs": [
+      "fmt-seeddesk-test-seal",
+      "clippy-seeddesk-test-seal",
+      "clippy-seeddesk",
+      "clippy-seeddesk-mutator",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "tests-root-headless-session",
+      "tests-root-bin-recorder",
+      "tests-mutator-frontend",
+      "tests-root-lib-seeddesk-test-seal",
+      "tests-root-lib-seeddesk",
+      "tests-root-nd-lib-seeddesk",
+      "@app-test-builds-using-seeddesk-test-seal",
+      "@app-checks-exercising-seeddesk-test-seal"
+    ]
+  },
+  "repository.rs": {
+    "jobs": [
+      "fmt-seeddesk-test-seal",
+      "clippy-seeddesk-test-seal",
+      "clippy-seeddesk",
+      "clippy-seeddesk-mutator",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "tests-root-headless-session",
+      "tests-root-bin-recorder",
+      "tests-mutator-frontend",
+      "tests-root-lib-seeddesk-test-seal",
+      "tests-root-lib-seeddesk",
+      "tests-root-nd-lib-seeddesk",
+      "@app-test-builds-using-seeddesk-test-seal",
+      "@app-checks-exercising-seeddesk-test-seal"
+    ]
+  },
+  "reaper.rs": {
+    "jobs": [
+      "fmt-seeddesk-test-seal",
+      "clippy-seeddesk-test-seal",
+      "clippy-seeddesk",
+      "clippy-seeddesk-mutator",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "tests-root-headless-session",
+      "tests-root-bin-recorder",
+      "tests-mutator-frontend",
+      "tests-root-lib-seeddesk-test-seal",
+      "tests-root-lib-seeddesk",
+      "tests-root-nd-lib-seeddesk",
+      "@app-test-builds-using-seeddesk-test-seal",
+      "@app-checks-exercising-seeddesk-test-seal"
+    ],
+    "flake": true
+  },
+  "process.rs": {
+    "jobs": [
+      "fmt-seeddesk-test-seal",
+      "clippy-seeddesk-test-seal",
+      "clippy-seeddesk",
+      "clippy-seeddesk-mutator",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "tests-root-headless-session",
+      "tests-root-bin-recorder",
+      "tests-mutator-frontend",
+      "tests-root-lib-seeddesk-test-seal",
+      "tests-root-actual-clients",
+      "tests-root-lib-seeddesk",
+      "tests-root-nd-lib-seeddesk",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-lib-seeddesk-private-bus",
+      "@app-test-builds-using-seeddesk-test-seal",
+      "@app-checks-exercising-seeddesk-test-seal"
+    ]
+  },
+  "process_worker.py": {
+    "jobs": [
+      "clippy-seeddesk-test-seal",
+      "clippy-seeddesk",
+      "clippy-seeddesk-mutator",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "tests-root-headless-session",
+      "tests-root-bin-recorder",
+      "tests-mutator-frontend",
+      "tests-root-lib-seeddesk-test-seal",
+      "tests-root-actual-clients",
+      "tests-root-lib-seeddesk",
+      "tests-root-nd-lib-seeddesk",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-lib-seeddesk-private-bus",
+      "@app-test-builds-using-seeddesk-test-seal",
+      "@app-checks-exercising-seeddesk-test-seal"
+    ]
+  },
+  "process_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-test-seal",
+      "clippy-seeddesk-test-seal",
+      "build-rust-root-all-features",
+      "tests-root-lib-seeddesk-test-seal"
+    ],
+    "flake": true
+  },
+  "media.rs": {
+    "jobs": [
+      "fmt-seeddesk-test-seal",
+      "clippy-seeddesk-test-seal",
+      "clippy-seeddesk",
+      "clippy-seeddesk-mutator",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "tests-root-headless-session",
+      "tests-root-bin-recorder",
+      "@app-test-builds-using-seeddesk-test-seal",
+      "@app-checks-exercising-seeddesk-test-seal",
+      "tests-root-lib-seeddesk-test-seal"
+    ]
+  },
+  "descriptors.rs": {
+    "jobs": [
+      "fmt-seeddesk-test-seal",
+      "clippy-seeddesk-test-seal",
+      "clippy-seeddesk",
+      "clippy-seeddesk-mutator",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "tests-root-lib-seeddesk-test-seal",
+      "@app-test-builds-using-seeddesk-test-seal",
+      "@app-checks-exercising-seeddesk-test-seal"
+    ]
+  },
+  "media_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-test-seal",
+      "clippy-seeddesk-test-seal",
+      "build-rust-root-all-features",
+      "tests-root-lib-seeddesk-test-seal"
+    ],
+    "flake": true
+  },
+  "hang_guard_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-test-seal",
+      "clippy-seeddesk-test-seal",
+      "build-rust-root-all-features",
+      "tests-root-lib-seeddesk-test-seal"
+    ],
+    "flake": true
+  },
+  "persistent.rs": {
+    "jobs": [
+      "fmt-seeddesk-test-seal",
+      "clippy-seeddesk-test-seal",
+      "build-rust-root-all-features",
+      "tests-root-lib-seeddesk-test-seal"
+    ]
+  },
+  "evidence.rs": {
+    "jobs": [
+      "fmt-seeddesk-test-seal",
+      "clippy-seeddesk-test-seal",
+      "clippy-seeddesk",
+      "clippy-seeddesk-mutator",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "tests-root-headless-session",
+      "tests-root-bin-recorder",
+      "tests-mutator-frontend",
+      "tests-root-lib-seeddesk-test-seal",
+      "tests-root-lib-seeddesk",
+      "tests-root-nd-lib-seeddesk",
+      "tests-root-actual-clients",
+      "@app-test-builds-using-seeddesk-test-seal",
+      "@app-checks-exercising-seeddesk-test-seal"
+    ]
+  },
+  "evidence_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-test-seal",
+      "clippy-seeddesk-test-seal",
+      "build-rust-root-all-features",
+      "tests-root-lib-seeddesk-test-seal"
+    ],
+    "flake": true
+  }
+}

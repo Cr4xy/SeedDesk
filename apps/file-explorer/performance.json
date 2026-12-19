@@ -1,0 +1,180 @@
+{
+  "cases": [
+    {
+      "id": "explorer.list",
+      "package": "app:file-explorer",
+      "test": "performance::redraw_a_full_file_list",
+      "component": "app:file-explorer",
+      "units": "buffer pixels in the window",
+      "description": "Paint a full directory as a list, which is what every scroll step repaints",
+      "sources": [],
+      "shared_sources": {
+        "seeddesk-app-file-browser": [
+          "src/paint.rs"
+        ],
+        "seeddesk-app-drawing": [
+          "src/canvas.rs"
+        ]
+      },
+      "tags": [
+        "raster",
+        "paint",
+        "file-explorer",
+        "list",
+        "text",
+        "budget"
+      ]
+    },
+    {
+      "id": "explorer.grid",
+      "package": "app:file-explorer",
+      "test": "performance::redraw_a_grid_of_tiles",
+      "component": "app:file-explorer",
+      "units": "buffer pixels in the window",
+      "description": "Paint the same directory as a grid of tiles, where every entry carries a drawn mark",
+      "sources": [],
+      "shared_sources": {
+        "seeddesk-app-file-browser": [
+          "src/paint.rs"
+        ],
+        "seeddesk-app-drawing": [
+          "src/canvas.rs"
+        ]
+      },
+      "tags": [
+        "raster",
+        "paint",
+        "file-explorer",
+        "grid",
+        "tiles",
+        "marks"
+      ]
+    },
+    {
+      "id": "explorer.hover",
+      "package": "app:file-explorer",
+      "test": "performance::hover_from_row_to_row",
+      "component": "app:file-explorer",
+      "units": "files in the directory",
+      "description": "Move the pointer from one row of a full list to the next through File Explorer's own window and the shared shell while a screen reader asks for the window, and draw the frame that shows it; scale multiplies the files in the directory",
+      "sources": [
+        "src/main.rs"
+      ],
+      "shared_sources": {
+        "seeddesk-app-file-browser": [
+          "src/app.rs",
+          "src/layout.rs",
+          "src/paint.rs",
+          "src/inspect.rs"
+        ],
+        "seeddesk-app-window": [
+          "src/shell.rs",
+          "src/shell/draw.rs",
+          "src/shell/due.rs",
+          "src/shell/accessibility.rs",
+          "src/commands.rs"
+        ],
+        "seeddesk-app-documents": [
+          "src/commands.rs"
+        ],
+        "seeddesk-app-widgets": [
+          "src/commands.rs"
+        ]
+      },
+      "tags": [
+        "pointer",
+        "hover",
+        "file-explorer",
+        "list",
+        "shell",
+        "layout",
+        "accessibility"
+      ]
+    },
+    {
+      "id": "explorer.describe",
+      "package": "app:file-explorer",
+      "test": "performance::describe_the_window_to_a_screen_reader",
+      "component": "app:file-explorer",
+      "units": "controls described",
+      "description": "Describe File Explorer's whole window once, as it is for a screen reader before the frame of every change the reader is told about; scale multiplies the files in the directory",
+      "sources": [],
+      "shared_sources": {
+        "seeddesk-app-file-browser": [
+          "src/inspect.rs",
+          "src/layout.rs",
+          "src/app.rs"
+        ],
+        "seeddesk-app-ui": [
+          "src/inventory.rs"
+        ]
+      },
+      "tags": [
+        "accessibility",
+        "inventory",
+        "file-explorer",
+        "list",
+        "layout"
+      ]
+    },
+    {
+      "id": "explorer.pending-frame",
+      "package": "app:file-explorer",
+      "test": "performance::describe_once_across_pending_frame_wakes",
+      "component": "app:file-explorer",
+      "units": "files in the directory",
+      "description": "Deliver one change to a paced File Explorer window while its previous frame callback is held, run eight intervening loop wakes, then release the frame callback with a screen reader active; scale multiplies the files in the directory",
+      "sources": [
+        "src/main.rs"
+      ],
+      "shared_sources": {
+        "seeddesk-app-file-browser": [
+          "src/inspect.rs",
+          "src/layout.rs",
+          "src/paint.rs"
+        ],
+        "seeddesk-app-window": [
+          "src/shell.rs",
+          "src/shell/accessibility.rs",
+          "src/shell/due.rs",
+          "src/shell/draw.rs"
+        ]
+      },
+      "tags": [
+        "accessibility",
+        "inventory",
+        "file-explorer",
+        "shell",
+        "frame",
+        "pacing"
+      ]
+    },
+    {
+      "id": "explorer.pictures",
+      "package": "app:file-explorer",
+      "test": "performance::redraw_a_grid_of_pictures",
+      "component": "app:file-explorer",
+      "units": "buffer pixels in the window",
+      "description": "Paint the same directory when every tile carries a made thumbnail, which is what a folder of photographs repaints",
+      "sources": [],
+      "shared_sources": {
+        "seeddesk-app-file-browser": [
+          "src/paint.rs",
+          "src/preview.rs"
+        ],
+        "seeddesk-app-drawing": [
+          "src/canvas.rs"
+        ]
+      },
+      "tags": [
+        "raster",
+        "paint",
+        "file-explorer",
+        "grid",
+        "pictures",
+        "thumbnails",
+        "reduction"
+      ]
+    }
+  ]
+}

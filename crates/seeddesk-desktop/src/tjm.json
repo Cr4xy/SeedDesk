@@ -1,0 +1,84 @@
+{
+  "dbus.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "py-gate-records",
+      "theme-ratchet"
+    ]
+  },
+  "main.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-test-protocol-compatibility",
+      "vm-desktop-services",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "tests-root-actual-clients",
+      "theme-ratchet"
+    ]
+  },
+  "stalls.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "py-gate-records",
+      "theme-ratchet"
+    ]
+  },
+  "gpu_scene_fixture.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-all-features",
+      "vm-desktop-gpu-scene",
+      "tests-root-headless-session"
+    ]
+  },
+  "headless_service_relay.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-all-features",
+      "tests-root-headless-session"
+    ]
+  },
+  "low_space.translations.json": {
+    "jobs": []
+  },
+  "printing_attention.translations.json": {
+    "jobs": []
+  },
+  "session_bus_holder.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "tests-desktop-lib-seeddesk-private-bus",
+      "vm-desktop-services",
+      "py-desktop-scenarios",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "theme-ratchet",
+      "vm-desktop-transfer-devices"
+    ]
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "postinst": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-workflow",
+      "vm-desktop-services",
+      "py-root-components"
+    ]
+  },
+  "seeddesk-userns-exec": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-workflow",
+      "vm-desktop-services",
+      "py-root-components"
+    ]
+  },
+  "seeddesk-host-userns": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-workflow",
+      "vm-desktop-services",
+      "py-root-components"
+    ]
+  },
+  "prerm": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-workflow",
+      "vm-desktop-services",
+      "tests-root-lib-seeddesk",
+      "py-root-components"
+    ]
+  }
+}

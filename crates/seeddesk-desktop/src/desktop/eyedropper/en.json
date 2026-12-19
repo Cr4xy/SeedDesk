@@ -1,0 +1,17 @@
+{
+  "title": "Choose a screen color",
+  "begin": "Choose color",
+  "confirm": "Use color",
+  "cancel": "Cancel",
+  "question.intro": "This app wants to read one color from your screen.",
+  "question.freeze": "Choose color freezes the screen. Nothing is shared yet.",
+  "question.confirm": "Confirming a pixel shares only its color. Escape cancels.",
+  "selecting.point": "Move the pointer to select a pixel from the frozen screen.",
+  "selecting.keys": "Arrow keys move one pixel. Tab / Shift+Tab change screens.",
+  "selecting.confirm": "Click a pixel, Use color or Enter to share it. Escape cancels.",
+  "requester.identified": "Requested by",
+  "requester.unidentified": "SeedDesk cannot identify the requesting program.",
+  "target.coordinates": "{output}: {x}, {y}",
+  "target.none": "Point at a screen pixel to select it.",
+  "question.status": "You can cancel without sharing a color."
+}

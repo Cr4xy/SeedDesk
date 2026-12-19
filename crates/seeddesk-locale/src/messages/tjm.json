@@ -1,0 +1,27 @@
+{
+  "report.rs": {
+    "jobs": [
+      "fmt-seeddesk-locale",
+      "build-runtime-desktop",
+      "vm-desktop-services",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "@app-test-builds-using-seeddesk-locale",
+      "clippy-seeddesk-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "@app-tests-of-seeddesk-locale",
+      "@app-payloads-using-seeddesk-locale",
+      "doctests-seeddesk-locale",
+      "py-gate-records",
+      "@app-checks-exercising-seeddesk-locale",
+      "build-rust-shared-seeddesk-locale",
+      "tests-shared-seeddesk-locale",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-locale"
+    ]
+  }
+}

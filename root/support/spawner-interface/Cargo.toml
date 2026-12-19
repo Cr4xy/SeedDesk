@@ -1,0 +1,24 @@
+# What the root controller and the spawner share in the independent privileged
+# `root/` workspace: the framing of their socket messages, its socket UAPI and
+# the launch mode record. It depends on nothing but the standard library, so
+# the spawner still has no runtime dependency outside it.
+[package]
+name = "seeddesk-root-spawner-interface"
+version = "0.1.0"
+# The spawner's fixed build (root/scripts/host_spawner.py) compiles this crate
+# with the spawner's own recipe, which names this edition.
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[lib]
+# Its users' tests cover it; it has none of its own.
+test = false
+doctest = false
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

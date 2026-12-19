@@ -1,0 +1,12 @@
+{
+  "pages": "Seiten:",
+  "all_pages": "Alle (oder 1, 3-5 eingeben)",
+  "range_error": "Seiten wie 1, 3-5 eingeben oder für alle Seiten leer lassen.",
+  "orientation": "Ausrichtung: {orientation}",
+  "landscape": "Querformat",
+  "portrait": "Hochformat",
+  "rendered_orientation": "Ausrichtung: Bereits von der Anwendung gerendert",
+  "rendered_pages": "Seiten: Bereits von der Anwendung gerendert",
+  "page_value": "Seiten: {pages}",
+  "prepare_detail": "Die Anwendung rendert dieses Layout einmal und sendet dann das PDF an CUPS."
+}

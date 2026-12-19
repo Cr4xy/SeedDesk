@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "source": "root/package/dnf/post",
+      "path": "post",
+      "root": true
+    },
+    {
+      "source": "root/package/dnf/preun",
+      "path": "preun",
+      "root": true
+    },
+    {
+      "source": "root/package/dnf/postun",
+      "path": "postun",
+      "root": true
+    }
+  ]
+}

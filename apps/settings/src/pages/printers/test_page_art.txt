@@ -1,0 +1,47 @@
+% All artwork is vector geometry in a 500 x 680 point design space.
+0.10 0.24 0.19 rg
+BT /F2 30 Tf 0 641 Td (SeedDesk) Tj ET
+BT /F1 11 Tf 0 620 Td (A tiny hello from your printer.) Tj ET
+0.38 0.48 0.41 rg
+BT /F1 9 Tf 376 648 Td (PRINTER TEST PAGE) Tj ET
+0.78 0.85 0.79 RG 0.6 w 0 604 m 500 604 l S
+% A pale halo, two little leaves, and a smiling seed.
+0.94 0.97 0.90 rg
+250 589 m 313 589 364 538 364 475 c
+364 412 313 361 250 361 c 187 361 136 412 136 475 c
+136 538 187 589 250 589 c f
+0.18 0.44 0.28 RG 6 w 1 J
+250 447 m 250 491 245 515 269 550 c S
+0.36 0.66 0.32 rg
+251 501 m 210 498 187 521 188 547 c 226 550 252 535 251 501 c f
+0.20 0.52 0.32 rg
+256 519 m 258 549 286 567 315 564 c 312 535 292 514 256 519 c f
+0.74 0.85 0.53 RG 1.4 w
+200 536 m 229 521 242 514 251 504 c S
+265 528 m 281 542 296 551 308 556 c S
+0.73 0.47 0.27 rg
+250 464 m 286 466 306 444 301 418 c
+296 391 269 380 244 389 c 219 398 198 410 201 433 c
+204 454 224 472 250 464 c f
+0.91 0.72 0.46 RG 2 w
+249 460 m 234 439 237 409 255 391 c S
+0.17 0.20 0.16 rg
+222 434 4 7 re f 278 434 4 7 re f
+0.17 0.20 0.16 RG 2.2 w
+243 426 m 249 417 258 417 264 426 c S
+0.94 0.63 0.49 rg
+216 424 10 4 re f 280 424 10 4 re f
+% Small sparkles around the sprout.
+0.75 0.57 0.19 RG 1.5 w
+132 547 m 132 563 l S 124 555 m 140 555 l S
+367 412 m 367 428 l S 359 420 m 375 420 l S
+365 558 m 365 567 l S 360.5 562.5 m 369.5 562.5 l S
+0.10 0.24 0.19 rg
+BT /F2 20 Tf 139 329 Td (Look what just grew!) Tj ET
+0.22 0.28 0.24 rg
+BT /F1 11 Tf 78 307 Td (If this little sprout made it onto paper, say hello.) Tj ET
+BT /F1 10 Tf 0 270 Td (Check that the text is crisp, the lines are continuous,) Tj ET
+BT /F1 10 Tf 0 254 Td (and each shade is distinct. In monochrome, colors become grays.) Tj ET
+0.10 0.24 0.19 rg
+BT /F2 9 Tf 0 233 Td (COLOR PATCHES) Tj ET
+BT /F2 9 Tf 0 151 Td (GRAY STEPS) Tj ET

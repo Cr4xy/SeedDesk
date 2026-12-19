@@ -1,0 +1,20 @@
+{
+  "choose_application": "Scegli un'applicazione di posta elettronica",
+  "opening": "Apertura della bozza dell'email…",
+  "no_capable_handler": "Nessuna applicazione di posta elettronica installata può aprire questa bozza.",
+  "no_capable_attachment_handler": "Nessuna applicazione di posta elettronica installata può aprire questa bozza con tutti i suoi allegati.",
+  "invalid_request": "Questa bozza dell'email contiene un campo che non si può usare.",
+  "transport_limit": "Questa applicazione di posta elettronica non può ricevere l'intera bozza. Scegliere un'altra applicazione di posta elettronica.",
+  "unavailable": "Al momento non è possibile preparare la bozza dell'email. Riprovare tra poco.",
+  "attachment_unreadable": "Impossibile leggere un allegato dell'email.",
+  "attachment_changed": "Un allegato dell'email è cambiato durante la preparazione.",
+  "attachments_unavailable": "Non è stato possibile preparare qui gli allegati dell'email.",
+  "storage_full": "Spazio di archiviazione insufficiente per preparare gli allegati dell'email.",
+  "cancelled": "L'apertura della bozza dell'email è stata annullata.",
+  "handoff_failed": "Impossibile passare la bozza dell'email all'applicazione di posta elettronica.",
+  "handoff_unconfirmed": "L'applicazione di posta elettronica potrebbe aver aperto la bozza, ma non l'ha confermato. Controllare prima di riprovare.",
+  "handoff_requested": "È stato chiesto all'applicazione di posta elettronica di aprire una bozza.",
+  "default_not_saved": "La bozza dell'email è stata passata, ma non è stato possibile salvare l'applicazione predefinita.",
+  "not_opened": "Bozza dell'email non aperta",
+  "draft_too_long": "Questa bozza dell'email è troppo lunga per essere passata alla tua applicazione di posta elettronica."
+}

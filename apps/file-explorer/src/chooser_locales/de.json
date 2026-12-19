@@ -1,0 +1,20 @@
+{
+  "File Explorer could not answer. Confirm again.": "Die Dateiverwaltung konnte nicht antworten. Bestätigen Sie erneut.",
+  "File Explorer could not confirm whether its answer reached the program.": "Die Dateiverwaltung konnte nicht bestätigen, ob ihre Antwort das Programm erreicht hat.",
+  "File Explorer could not prepare its answer to this file request.": "Die Dateiverwaltung konnte die Antwort auf diese Dateianfrage nicht vorbereiten.",
+  "File Explorer could not prepare this selection.": "Die Dateiverwaltung konnte diese Auswahl nicht vorbereiten.",
+  "Scroll the file list and questions": "Dateiliste und Fragen scrollen",
+  "SeedDesk answered something else about this file request.": "SeedDesk hat diese Dateianfrage unerwartet beantwortet.",
+  "SeedDesk answered this file request in a way File Explorer does not understand.": "Die Antwort von SeedDesk auf diese Dateianfrage konnte nicht verstanden werden.",
+  "SeedDesk could not be reached about this file request.": "SeedDesk konnte für diese Dateianfrage nicht erreicht werden.",
+  "SeedDesk did not answer in time; confirm again.": "SeedDesk hat nicht rechtzeitig geantwortet. Bestätigen Sie erneut.",
+  "SeedDesk did not confirm this answer. It may still be working.": "SeedDesk hat diese Antwort nicht bestätigt. Die Verarbeitung läuft möglicherweise noch.",
+  "SeedDesk did not confirm this selection outcome.": "SeedDesk hat das Ergebnis dieser Auswahl nicht bestätigt.",
+  "SeedDesk did not confirm this selection submission.": "SeedDesk hat das Übermitteln dieser Auswahl nicht bestätigt.",
+  "SeedDesk did not return the updated lists.": "SeedDesk hat die aktualisierten Listen nicht zurückgegeben.",
+  "SeedDesk's list update could not be read.": "Die Listenaktualisierung von SeedDesk konnte nicht gelesen werden.",
+  "The list could not be updated.": "Die Liste konnte nicht aktualisiert werden.",
+  "The list watch could not be prepared.": "Die Listenüberwachung konnte nicht vorbereitet werden.",
+  "This SeedDesk answers file requests differently than File Explorer expects.": "Diese SeedDesk-Version beantwortet Dateianfragen anders, als die Dateiverwaltung erwartet.",
+  "This selection is too large to hand to the program in one answer. Choose fewer files and try again.": "Diese Auswahl ist zu groß, um sie in einer Antwort an das Programm zu übergeben. Wählen Sie weniger Dateien und versuchen Sie es erneut."
+}

@@ -1,0 +1,22 @@
+{
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-seeddesk-agent-git",
+      "build-rust-agent-git",
+      "clippy-agent-git",
+      "tests-agent-git",
+      "osv-root",
+      "py-test-job-coverage",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-rust-mutator-backend",
+      "tests-mutator-workspace",
+      "tests-merge-manager-others",
+      "tests-workflow"
+    ]
+  }
+}

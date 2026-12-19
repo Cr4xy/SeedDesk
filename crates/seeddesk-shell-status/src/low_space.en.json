@@ -1,0 +1,5 @@
+{
+  "unavailable": "Storage space could not be checked",
+  "home": "Free space in your home could not be checked. SeedDesk will try again.",
+  "state": "Free space for saved application state could not be checked. SeedDesk will try again."
+}

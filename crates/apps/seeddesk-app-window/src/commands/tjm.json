@@ -1,0 +1,30 @@
+{
+  "window_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-window",
+      "clippy-seeddesk-app-window"
+    ],
+    "flake": true
+  },
+  "inventory.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-window",
+      "@app-test-builds-using-seeddesk-app-window",
+      "py-desktop-scenarios",
+      "@app-tests-of-seeddesk-app-window",
+      "@app-payloads-using-seeddesk-app-window",
+      "doctests-seeddesk-app-window",
+      "py-gate-records",
+      "tests-root-actual-clients",
+      "@app-checks-exercising-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-network",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "@app-tests-of-seeddesk-control-ui",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-app-window"
+    ]
+  }
+}

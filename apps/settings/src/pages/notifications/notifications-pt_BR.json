@@ -1,0 +1,33 @@
+{
+  "title": "Notificações",
+  "dnd-heading": "Não perturbe",
+  "dnd-is-off": "Não perturbe: desligado",
+  "dnd-is-on": "Não perturbe: ligado",
+  "dnd-detail": "Enquanto o Não perturbe estiver ligado, as notificações dos aplicativos não aparecem em janelas pop-up, mesmo as urgentes. A escolha de cada aplicativo abaixo continua decidindo o que fica no histórico.",
+  "modes": "Escolha como as notificações de cada aplicativo chegam até você. Alerta mostra uma janela pop-up e mantém a notificação no histórico. Somente histórico a mantém no histórico sem pop-up. Desligado não mantém nenhuma nova notificação desse aplicativo. As notificações urgentes seguem a mesma escolha, e cada escolha vale assim que você a faz.",
+  "alert": "Alerta",
+  "history-only": "Somente histórico",
+  "off": "Desligado",
+  "app-missing": "O SeedDesk não encontra os detalhes deste aplicativo agora. A escolha dele é mantida e continua valendo.",
+  "loading": "Lendo as escolhas de notificação da área de trabalho…",
+  "unreadable": "Não é possível mostrar as escolhas de notificação da área de trabalho agora.",
+  "empty": "Nenhum aplicativo listado ainda.",
+  "saving": "Salvando suas escolhas…",
+  "page-range": "Aplicativos {first} a {last}",
+  "previous": "Aplicativos anteriores",
+  "next": "Próximos aplicativos",
+  "system-notices": "Avisos do próprio SeedDesk e dos seus dispositivos seguem regras próprias e não são listados aqui.",
+  "unclassified": {
+    "one": "O SeedDesk não conseguiu verificar qual aplicativo enviou uma notificação do seu histórico. Esse programa não pode receber uma escolha própria aqui.",
+    "many": "O SeedDesk não conseguiu verificar quais aplicativos enviaram {count} de notificações do seu histórico. Esses programas não podem receber escolhas próprias aqui.",
+    "other": "O SeedDesk não conseguiu verificar quais aplicativos enviaram {count} notificações do seu histórico. Esses programas não podem receber escolhas próprias aqui."
+  },
+  "retry-saving": "Tentar salvar novamente",
+  "refresh": "Atualizar",
+  "unsaved": "Suas últimas escolhas valem nesta sessão, mas a área de trabalho não conseguiu salvá-las. Elas serão esquecidas quando o SeedDesk reiniciar. Escolha Tentar salvar novamente para mantê-las.",
+  "unavailable": "Não é possível acessar as escolhas de notificação da área de trabalho. Atualize para tentar novamente.",
+  "unconfirmed": "A área de trabalho não respondeu a tempo, então não se sabe se sua última alteração foi feita. Atualize para ver o que vale agora.",
+  "invalid-reply": "Não foi possível ler a resposta da área de trabalho. Atualize para tentar novamente.",
+  "invalid-selection": "Essa escolha não corresponde mais ao que a área de trabalho mostra. Atualize e escolha novamente.",
+  "desktop-problem": "A área de trabalho relatou um problema com as escolhas de notificação:"
+}

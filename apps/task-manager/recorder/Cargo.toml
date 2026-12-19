@@ -1,0 +1,29 @@
+[package]
+name = "task-manager-recorder"
+version = "0.1.0"
+edition = "2021"
+# The window's measuring crate it is built on needs what the window does.
+rust-version = "1.89"
+license = "MIT"
+publish = false
+
+# The headless recorder Task Manager installs on another machine. It is built
+# on the window's own measuring crate (`../metrics`), and carries none of the
+# window's toolkit, so it starts on a server with no desktop libraries at all.
+# Task Manager's build script builds it and the window carries its bytes.
+[[bin]]
+name = "task-manager-recorder"
+path = "src/main.rs"
+# It has no tests of its own: what it runs is the measuring crate's, which
+# its own tests cover.
+test = false
+
+[dependencies]
+# The monitors, the disks and the history format the window keeps too.
+task-manager-metrics = { path = "../metrics" }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

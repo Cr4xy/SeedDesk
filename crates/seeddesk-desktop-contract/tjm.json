@@ -1,0 +1,49 @@
+{
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-seeddesk-desktop-contract",
+      "clippy-seeddesk-desktop-contract",
+      "build-rust-desktop-contract",
+      "tests-desktop-contract",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-rust-desktop-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-mutator-backend",
+      "clippy-seeddesk-mutator-backend",
+      "tests-root-headless-session",
+      "tests-desktop-test-protocol-compatibility",
+      "tests-mutator-gate",
+      "tests-mutator-workspace",
+      "osv-root"
+    ]
+  },
+  "build.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop-contract",
+      "clippy-seeddesk-desktop-contract",
+      "build-rust-desktop-contract",
+      "tests-desktop-contract",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-rust-desktop-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-mutator-backend",
+      "clippy-seeddesk-mutator-backend",
+      "tests-root-headless-session",
+      "tests-desktop-test-protocol-compatibility",
+      "tests-mutator-gate",
+      "tests-mutator-workspace"
+    ]
+  }
+}

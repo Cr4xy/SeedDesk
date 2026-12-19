@@ -1,0 +1,33 @@
+# Running an external program on a file nobody vouches for, for every caller
+# in the repository: the desktop's wallpaper import, the Mutator's picture and
+# video conversions, the apps' shared toolkit, and the one file-type check all
+# of them share. It is its own small crate, rather than part of
+# `seeddesk-core`, because the toolkit reaches core only through optional
+# features and every app would otherwise compile core for a sandbox. At
+# runtime it needs only rustix, at the version the root workspace and every
+# repository app already lock, and `seeddesk-wait`, which needs only rustix.
+[package]
+name = "seeddesk-tool-sandbox"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+publish = false
+
+[dependencies]
+rustix = { version = "=1.1.6", features = ["fs", "process"] }
+# The file-type check waits for its detector's answer within its caller's
+# bound; every crate that reaches this one already builds it.
+seeddesk-wait = { path = "../seeddesk-wait" }
+
+[dev-dependencies]
+# System-call numbers for the real kernel-wall tests.
+libc = "0.2"
+seeddesk-atomic-file = { path = "../seeddesk-atomic-file" }
+tempfile = "3.20"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

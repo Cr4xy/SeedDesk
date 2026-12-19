@@ -1,0 +1,78 @@
+# The unified render engine's tiered renderer library
+# (`docs/agents/reference/RENDER_ENGINE.md`): rendering tiers and their GPU
+# backends, WGSL validation and cross-compilation, the CPU vector pass and the
+# Theme Bundle WebAssembly sandbox. The render daemon, `seeddesk-renderer`,
+# draws every frame through it.
+[package]
+name = "seeddesk-render"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[package.metadata.seeddesk.unused-dependencies]
+vello_common = "switches on libm float functions for vello_cpu, which is built without std"
+
+[dependencies]
+seeddesk-scene = { path = "../seeddesk-scene" }
+# Theme, screen effect, window effect, living background, and deformation specs
+# rendered by WGSL effect shaders and evaluated by headless GPU readability swatches.
+seeddesk-appearance = { path = "../seeddesk-appearance" }
+# The shared GPU adapter selection the renderer builds on.
+seeddesk-gpu = { path = "../seeddesk-gpu" }
+# Contextual errors from shader compilation and sandbox execution.
+anyhow = "1.0"
+# Plain-old-data views of rendered pixel buffers.
+bytemuck = { version = "=1.25.2", features = ["derive"] }
+# The Tier 1 OpenGL ES 3 backend's GL bindings. Driving GL directly rather than
+# through wgpu's GLES backend keeps external-OES textures, DMA-BUF import and
+# native fence sync reachable.
+glow = "=0.18.0"
+# The Tier 1 backend's EGL display and context setup: EGL 1.5 for its context
+# attributes, loaded from libEGL at run time so a machine without it still
+# runs the Vulkan and CPU tiers.
+khronos-egl = { version = "=6.0.0", default-features = false, features = ["1_5", "dynamic"] }
+# Static WGSL IR validation and translation: WGSL in, SPIR-V for Vulkan,
+# GLSL ES 3.00 for the GLES tier, and WGSL out for normalised cache sources.
+naga = { version = "=30.0.2", default-features = false, features = ["wgsl-in", "spv-out", "glsl-out", "wgsl-out"] }
+# Serialisable tier and compiled-shader descriptors.
+serde = { version = "1.0", features = ["derive"] }
+# Pipeline cache and shader digest keys.
+sha2 = "0.11"
+# Diagnostics from tier selection and shader compilation.
+tracing = "0.1"
+# Tier 1/0 vector rasterisation on the CPU with SIMD sparse strips, needing no
+# compute shaders: its 8-bit pipeline only, without its PNG output or its own
+# text stack, since glyphs come from SeedDesk's glyph atlas. Its `std` feature
+# is left off: it names the optional text stack (`glifo?/std`), which Cargo
+# then locks, and that stack needs a skrifa release no SeedDesk lockfile pins.
+vello_cpu = { version = "=0.4.0", default-features = false, features = ["u8_pipeline"] }
+# vello_cpu's geometry core, named only to give it its float functions through
+# `libm`, as vello_cpu without `std` expects of it.
+vello_common = { version = "=0.4.0", default-features = false, features = ["libm"] }
+# Fuel- and memory-bounded WebAssembly sandbox for Theme Bundles 2.0; the
+# interpreter alone, without its WAT text parser or other defaults.
+wasmi = { version = "=1.1.0", default-features = false, features = ["std"] }
+# The Tier 2 GPU backend: Vulkan, with WGSL shaders.
+wgpu = { version = "=30.0.2", default-features = false, features = ["std", "vulkan", "wgsl"] }
+# wgpu's own mapping of device features to naga's capabilities and its
+# validator: a theme preparation child runs wgpu's naga passes on a
+# material's WGSL before the daemon does, and must build naga's
+# capabilities and validator exactly as wgpu does. wgpu-core's own
+# dependency, so nothing new is built.
+wgpu-naga-bridge = "=30.0.2"
+# The headers of the request and answer a theme preparation child reads and
+# writes (`theme_bundle::preparation`).
+serde_json = "1.0"
+
+[dev-dependencies]
+# The shared hang guard, so a theme module runner test that never goes idle
+# fails instead of hanging until its job's bound.
+seeddesk-test-seal = { path = "../seeddesk-test-seal" }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

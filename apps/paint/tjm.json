@@ -1,0 +1,121 @@
+{
+  "Cargo.lock": {
+    "jobs": [
+      "build-rust-app-paint",
+      "osv-app-paint",
+      "clippy-app-paint",
+      "tests-app-paint",
+      "tests-shared-seeddesk-app-ui",
+      "build-app-paint",
+      "check-app-paint",
+      "tests-shared-seeddesk-printing",
+      "tests-shared-seeddesk-printing-spooler",
+      "tests-shared-seeddesk-locale",
+      "tests-app-paint-native",
+      "tests-app-paint-qr-helper",
+      "tests-shared-seeddesk-app-documents",
+      "tests-shared-seeddesk-app-drawing",
+      "tests-shared-seeddesk-app-media",
+      "tests-shared-seeddesk-app-services",
+      "tests-shared-seeddesk-app-storage",
+      "tests-shared-seeddesk-app-widgets",
+      "tests-shared-seeddesk-app-window"
+    ]
+  },
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-app-paint",
+      "build-rust-app-paint",
+      "osv-app-paint",
+      "clippy-app-paint",
+      "tests-app-paint",
+      "tests-shared-seeddesk-app-ui",
+      "build-app-paint",
+      "check-app-paint",
+      "tests-shared-seeddesk-printing",
+      "tests-shared-seeddesk-printing-spooler",
+      "tests-shared-seeddesk-locale",
+      "tests-app-paint-native",
+      "tests-app-paint-qr-helper",
+      "tests-shared-seeddesk-app-documents",
+      "tests-shared-seeddesk-app-drawing",
+      "tests-shared-seeddesk-app-media",
+      "tests-shared-seeddesk-app-services",
+      "tests-shared-seeddesk-app-storage",
+      "tests-shared-seeddesk-app-widgets",
+      "tests-shared-seeddesk-app-window"
+    ]
+  },
+  "Makefile": {
+    "jobs": [
+      "clippy-app-paint",
+      "build-app-paint",
+      "check-app-paint"
+    ]
+  },
+  "icon.png": {
+    "jobs": [
+      "build-app-paint",
+      "check-app-paint",
+      "app-catalog",
+      "build-rust-app-paint",
+      "clippy-app-paint",
+      "tests-app-paint"
+    ]
+  },
+  "performance.json": {
+    "jobs": [
+      "check-app-paint",
+      "build-rust-app-paint",
+      "app-catalog"
+    ]
+  },
+  "seeddesk-app.toml": {
+    "jobs": [
+      "py-vm-harness-runtime",
+      "build-app-paint",
+      "check-app-paint",
+      "app-catalog",
+      "build-rust-app-paint",
+      "clippy-app-paint",
+      "tests-app-paint",
+      "tests-app-paint-native",
+      "tests-app-paint-qr-helper"
+    ]
+  },
+  "theme-ratchet.json": {
+    "jobs": [
+      "check-app-paint"
+    ]
+  },
+  "build.rs": {
+    "jobs": [
+      "fmt-app-paint",
+      "build-rust-app-paint",
+      "clippy-app-paint",
+      "tests-app-paint",
+      "build-app-paint",
+      "check-app-paint",
+      "tests-app-paint-native",
+      "tests-app-paint-qr-helper"
+    ]
+  },
+  "third-party-licenses.json": {
+    "jobs": [
+      "check-app-paint"
+    ]
+  },
+  "native_inputs.rs": {
+    "jobs": [
+      "fmt-app-paint",
+      "build-rust-app-paint",
+      "clippy-app-paint",
+      "tests-app-paint",
+      "build-app-paint",
+      "check-app-paint",
+      "tests-app-paint-native",
+      "tests-app-paint-qr-helper"
+    ],
+    "flake": true
+  }
+}

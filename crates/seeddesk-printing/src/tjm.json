@@ -1,0 +1,172 @@
+{
+  "ipp.rs": {
+    "jobs": [
+      "fmt-seeddesk-printing",
+      "build-runtime-desktop",
+      "vm-desktop-printing",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "@app-test-builds-using-seeddesk-printing",
+      "clippy-seeddesk-desktop",
+      "@app-tests-of-seeddesk-printing",
+      "@app-payloads-using-seeddesk-printing",
+      "doctests-seeddesk-printing",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk",
+      "@app-checks-exercising-seeddesk-printing",
+      "build-calculator-footage",
+      "clippy-seeddesk-printing"
+    ]
+  },
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-printing",
+      "build-runtime-desktop",
+      "vm-desktop-printing",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "@app-test-builds-using-seeddesk-printing",
+      "clippy-seeddesk-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "@app-tests-of-seeddesk-printing",
+      "@app-payloads-using-seeddesk-printing",
+      "doctests-seeddesk-printing",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk",
+      "@app-checks-exercising-seeddesk-printing",
+      "build-calculator-footage",
+      "clippy-seeddesk-printing"
+    ]
+  },
+  "mdns.rs": {
+    "jobs": [
+      "fmt-seeddesk-printing",
+      "build-runtime-desktop",
+      "vm-desktop-printing",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "@app-test-builds-using-seeddesk-printing",
+      "clippy-seeddesk-desktop",
+      "@app-tests-of-seeddesk-printing",
+      "@app-payloads-using-seeddesk-printing",
+      "doctests-seeddesk-printing",
+      "py-gate-records",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk",
+      "@app-checks-exercising-seeddesk-printing",
+      "build-calculator-footage",
+      "clippy-seeddesk-printing"
+    ]
+  },
+  "process.rs": {
+    "jobs": [
+      "fmt-seeddesk-printing",
+      "build-rust-shared-seeddesk-printing",
+      "tests-shared-seeddesk-printing",
+      "build-runtime-desktop",
+      "vm-desktop-printing",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "@app-test-builds-using-seeddesk-printing",
+      "clippy-seeddesk-desktop",
+      "@app-tests-of-seeddesk-printing",
+      "@app-payloads-using-seeddesk-printing",
+      "doctests-seeddesk-printing",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk",
+      "@app-checks-exercising-seeddesk-printing",
+      "build-calculator-footage",
+      "clippy-seeddesk-printing"
+    ]
+  },
+  "presentation_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-printing",
+      "build-rust-shared-seeddesk-printing",
+      "tests-shared-seeddesk-printing",
+      "clippy-seeddesk-printing"
+    ],
+    "flake": true
+  },
+  "attention.rs": {
+    "jobs": [
+      "fmt-seeddesk-printing",
+      "build-rust-shared-seeddesk-printing",
+      "tests-shared-seeddesk-printing",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "clippy-seeddesk-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "clippy-seeddesk-printing"
+    ]
+  },
+  "page_selection.rs": {
+    "jobs": [
+      "fmt-seeddesk-printing",
+      "build-runtime-desktop",
+      "vm-desktop-printing",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "@app-test-builds-using-seeddesk-printing",
+      "clippy-seeddesk-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "@app-tests-of-seeddesk-printing",
+      "@app-payloads-using-seeddesk-printing",
+      "doctests-seeddesk-printing",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk",
+      "@app-checks-exercising-seeddesk-printing",
+      "build-rust-shared-seeddesk-printing",
+      "tests-shared-seeddesk-printing",
+      "build-calculator-footage",
+      "clippy-seeddesk-printing"
+    ]
+  },
+  "administration.rs": {
+    "jobs": [
+      "fmt-seeddesk-printing",
+      "build-runtime-desktop",
+      "vm-desktop-printing",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "@app-test-builds-using-seeddesk-printing",
+      "clippy-seeddesk-desktop",
+      "@app-tests-of-seeddesk-printing",
+      "@app-payloads-using-seeddesk-printing",
+      "doctests-seeddesk-printing",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk",
+      "@app-checks-exercising-seeddesk-printing",
+      "build-rust-shared-seeddesk-printing",
+      "tests-shared-seeddesk-printing",
+      "build-calculator-footage",
+      "clippy-seeddesk-printing"
+    ]
+  },
+  "administration_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-printing",
+      "build-rust-shared-seeddesk-printing",
+      "tests-shared-seeddesk-printing",
+      "clippy-seeddesk-printing"
+    ],
+    "flake": true
+  }
+}

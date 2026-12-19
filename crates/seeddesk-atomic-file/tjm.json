@@ -1,0 +1,32 @@
+{
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-seeddesk-atomic-file",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-atomic-file",
+      "tests-root-lib-seeddesk-atomic-file",
+      "tests-root-nd-lib-seeddesk-atomic-file",
+      "py-test-job-coverage",
+      "osv-root",
+      "osv-shared-seeddesk-app-commons",
+      "osv-shared-seeddesk-app-network",
+      "@app-payloads-using-seeddesk-atomic-file",
+      "@app-test-builds-using-seeddesk-atomic-file",
+      "@app-lockfiles-using-seeddesk-atomic-file",
+      "@app-checks-exercising-seeddesk-atomic-file",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-renderer",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "check-production-root-controller",
+      "clippy-root-controller",
+      "tests-root-controller",
+      "build-rust-root-controller",
+      "osv-shared-seeddesk-app-toolkit",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  }
+}

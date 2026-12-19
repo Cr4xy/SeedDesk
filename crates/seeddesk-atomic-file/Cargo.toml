@@ -1,0 +1,29 @@
+# Publishing a file whole, for every writer in the repository.
+#
+# `std::fs::write` and `File::create` are refused by Clippy everywhere
+# (`clippy.toml`, `apps/clippy.toml`), because a file created before it is
+# filled is read empty or half-written by whoever waits for it. This crate is
+# the one replacement. Only the safe filesystem interface is needed at runtime,
+# so the root workspace and every repository app can reach it.
+[package]
+name = "seeddesk-atomic-file"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+publish = false
+
+[features]
+test-support = []
+
+[dependencies]
+rustix = { version = "=1.1.6", features = ["fs"] }
+
+[dev-dependencies]
+tempfile = "3.20"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

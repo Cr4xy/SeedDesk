@@ -1,0 +1,165 @@
+{
+  "destination.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-obex",
+      "@app-test-builds-using-seeddesk-app-obex",
+      "@app-tests-of-seeddesk-app-obex",
+      "@app-payloads-using-seeddesk-app-obex",
+      "doctests-seeddesk-app-obex",
+      "@app-checks-exercising-seeddesk-app-obex",
+      "clippy-seeddesk-app-obex"
+    ]
+  },
+  "owned_provider.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-obex",
+      "@app-test-builds-using-seeddesk-app-obex",
+      "@app-tests-of-seeddesk-app-obex",
+      "@app-payloads-using-seeddesk-app-obex",
+      "doctests-seeddesk-app-obex",
+      "@app-checks-exercising-seeddesk-app-obex",
+      "clippy-seeddesk-app-obex"
+    ]
+  },
+  "owned_provider_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-obex",
+      "@app-tests-of-seeddesk-app-obex",
+      "clippy-seeddesk-app-obex"
+    ],
+    "flake": true
+  },
+  "destination_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-obex",
+      "@app-tests-of-seeddesk-app-obex",
+      "clippy-seeddesk-app-obex"
+    ],
+    "flake": true
+  },
+  "helper.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-obex",
+      "@app-test-builds-using-seeddesk-app-obex",
+      "@app-tests-of-seeddesk-app-obex",
+      "@app-payloads-using-seeddesk-app-obex",
+      "doctests-seeddesk-app-obex",
+      "@app-checks-exercising-seeddesk-app-obex",
+      "clippy-seeddesk-app-obex"
+    ]
+  },
+  "source.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-obex",
+      "@app-test-builds-using-seeddesk-app-obex",
+      "@app-tests-of-seeddesk-app-obex",
+      "@app-payloads-using-seeddesk-app-obex",
+      "doctests-seeddesk-app-obex",
+      "@app-checks-exercising-seeddesk-app-obex",
+      "clippy-seeddesk-app-obex"
+    ]
+  },
+  "helper_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-obex",
+      "@app-tests-of-seeddesk-app-obex",
+      "clippy-seeddesk-app-obex"
+    ],
+    "flake": true
+  },
+  "worker.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-obex",
+      "@app-test-builds-using-seeddesk-app-obex",
+      "@app-tests-of-seeddesk-app-obex",
+      "@app-payloads-using-seeddesk-app-obex",
+      "doctests-seeddesk-app-obex",
+      "@app-checks-exercising-seeddesk-app-obex",
+      "clippy-seeddesk-app-obex"
+    ]
+  },
+  "worker_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-obex",
+      "@app-tests-of-seeddesk-app-obex",
+      "clippy-seeddesk-app-obex"
+    ],
+    "flake": true
+  },
+  "diagnostic.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-obex",
+      "@app-test-builds-using-seeddesk-app-obex",
+      "@app-tests-of-seeddesk-app-obex",
+      "@app-payloads-using-seeddesk-app-obex",
+      "doctests-seeddesk-app-obex",
+      "@app-checks-exercising-seeddesk-app-obex",
+      "clippy-seeddesk-app-obex"
+    ]
+  },
+  "diagnostic_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-obex",
+      "@app-tests-of-seeddesk-app-obex",
+      "clippy-seeddesk-app-obex"
+    ],
+    "flake": true
+  },
+  "receive.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-obex",
+      "@app-test-builds-using-seeddesk-app-obex",
+      "@app-tests-of-seeddesk-app-obex",
+      "@app-payloads-using-seeddesk-app-obex",
+      "doctests-seeddesk-app-obex",
+      "@app-checks-exercising-seeddesk-app-obex",
+      "clippy-seeddesk-app-obex"
+    ]
+  },
+  "receive_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-obex",
+      "@app-tests-of-seeddesk-app-obex",
+      "clippy-seeddesk-app-obex"
+    ],
+    "flake": true
+  },
+  "recovery.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-obex",
+      "@app-test-builds-using-seeddesk-app-obex",
+      "@app-tests-of-seeddesk-app-obex",
+      "@app-payloads-using-seeddesk-app-obex",
+      "doctests-seeddesk-app-obex",
+      "@app-checks-exercising-seeddesk-app-obex",
+      "clippy-seeddesk-app-obex"
+    ]
+  },
+  "recovery_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-obex",
+      "@app-tests-of-seeddesk-app-obex",
+      "clippy-seeddesk-app-obex"
+    ],
+    "flake": true
+  },
+  "test_harness.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-obex",
+      "@app-tests-of-seeddesk-app-obex",
+      "clippy-seeddesk-app-obex"
+    ],
+    "flake": true
+  },
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-obex",
+      "@app-test-builds-using-seeddesk-app-obex",
+      "@app-tests-of-seeddesk-app-obex",
+      "@app-payloads-using-seeddesk-app-obex",
+      "doctests-seeddesk-app-obex",
+      "@app-checks-exercising-seeddesk-app-obex",
+      "clippy-seeddesk-app-obex"
+    ]
+  }
+}

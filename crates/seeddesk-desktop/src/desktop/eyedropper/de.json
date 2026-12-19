@@ -1,0 +1,17 @@
+{
+  "title": "Bildschirmfarbe wählen",
+  "begin": "Farbe wählen",
+  "confirm": "Farbe verwenden",
+  "cancel": "Abbrechen",
+  "question.intro": "Diese App möchte eine Farbe vom Bildschirm lesen.",
+  "question.freeze": "Farbe wählen hält das Bild an. Es wird noch nichts geteilt.",
+  "question.confirm": "Erst beim Bestätigen wird die Farbe geteilt. Esc bricht ab.",
+  "selecting.point": "Bewegen Sie den Zeiger auf ein Pixel im angehaltenen Bild.",
+  "selecting.keys": "Pfeiltasten: ein Pixel. Tab / Umschalt+Tab: Bildschirm wechseln.",
+  "selecting.confirm": "Klicken Sie ein Pixel an oder teilen Sie es mit Farbe verwenden oder Eingabe. Esc bricht ab.",
+  "requester.identified": "Angefragt von",
+  "requester.unidentified": "SeedDesk kann das anfragende Programm nicht bestimmen.",
+  "target.coordinates": "{output}: {x}, {y}",
+  "target.none": "Zeigen Sie zum Wählen auf ein Bildschirmpixel.",
+  "question.status": "Abbrechen teilt keine Farbe."
+}

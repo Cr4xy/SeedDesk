@@ -1,0 +1,24 @@
+{
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-seeddesk-contract-source",
+      "clippy-seeddesk-contract-source",
+      "build-rust-contract-source",
+      "tests-contract-source",
+      "clippy-seeddesk-mutator-backend",
+      "tests-mutator-workspace",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-rust-root-all-features",
+      "build-rust-desktop-all-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-mutator-backend",
+      "osv-root",
+      "clippy-seeddesk-desktop-contract",
+      "build-rust-desktop-contract",
+      "tests-desktop-contract"
+    ]
+  }
+}

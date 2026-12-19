@@ -1,0 +1,20 @@
+{
+  "File Explorer could not answer. Confirm again.": "Bestandsbeheer kon niet antwoorden. Bevestig opnieuw.",
+  "File Explorer could not confirm whether its answer reached the program.": "Bestandsbeheer kon niet bevestigen of het antwoord het programma heeft bereikt.",
+  "File Explorer could not prepare its answer to this file request.": "Bestandsbeheer kon het antwoord op dit bestandsverzoek niet voorbereiden.",
+  "File Explorer could not prepare this selection.": "Bestandsbeheer kon deze selectie niet voorbereiden.",
+  "Scroll the file list and questions": "Door de bestandslijst en vragen scrollen",
+  "SeedDesk answered something else about this file request.": "SeedDesk gaf een onverwacht antwoord op dit bestandsverzoek.",
+  "SeedDesk answered this file request in a way File Explorer does not understand.": "SeedDesk beantwoordde dit bestandsverzoek op een manier die Bestandsbeheer niet begrijpt.",
+  "SeedDesk could not be reached about this file request.": "SeedDesk was niet bereikbaar voor dit bestandsverzoek.",
+  "SeedDesk did not answer in time; confirm again.": "SeedDesk heeft niet op tijd geantwoord; bevestig opnieuw.",
+  "SeedDesk did not confirm this answer. It may still be working.": "SeedDesk heeft dit antwoord niet bevestigd. Mogelijk is het nog bezig.",
+  "SeedDesk did not confirm this selection outcome.": "SeedDesk heeft het resultaat van deze selectie niet bevestigd.",
+  "SeedDesk did not confirm this selection submission.": "SeedDesk heeft het indienen van deze selectie niet bevestigd.",
+  "SeedDesk did not return the updated lists.": "SeedDesk heeft de bijgewerkte lijsten niet teruggestuurd.",
+  "SeedDesk's list update could not be read.": "De lijstupdate van SeedDesk kon niet worden gelezen.",
+  "The list could not be updated.": "De lijst kon niet worden bijgewerkt.",
+  "The list watch could not be prepared.": "Het bewaken van de lijst kon niet worden voorbereid.",
+  "This SeedDesk answers file requests differently than File Explorer expects.": "Deze versie van SeedDesk beantwoordt bestandsverzoeken anders dan Bestandsbeheer verwacht.",
+  "This selection is too large to hand to the program in one answer. Choose fewer files and try again.": "Deze selectie is te groot om in één antwoord aan het programma door te geven. Kies minder bestanden en probeer het opnieuw."
+}

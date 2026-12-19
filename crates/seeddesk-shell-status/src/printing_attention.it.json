@@ -1,0 +1,22 @@
+{
+  "job": "Lavoro di stampa {id}",
+  "unavailable": "Stato non disponibile; aprire Stampanti in Impostazioni per verificarlo. SeedDesk controllerà di nuovo.",
+  "ready": "Pronto",
+  "queued": "In coda",
+  "held": "Sospeso",
+  "printing": "Stampa in corso",
+  "stopped": "Fermato",
+  "queue_stopped": "Coda arrestata",
+  "cancelled": "Annullato",
+  "failed": "Non riuscito",
+  "completed": "Completato",
+  "with_reason": "{state}. {reason}",
+  "offline": "La stampante è offline o non raggiungibile. Controllarne l'alimentazione e il collegamento.",
+  "authentication": "La stampante richiede l'autenticazione. Chiedere l'accesso all'amministratore della coda.",
+  "paper_empty": "Caricare la carta nella stampante.",
+  "paper_jam": "Eliminare l'inceppamento della carta nella stampante.",
+  "supply_empty": "Sostituire l'inchiostro o il toner esauriti.",
+  "unsupported": "Il formato del documento o le opzioni non sono supportati. Scegliere una coda e impostazioni supportate.",
+  "resume": "Chiedere all'amministratore della coda di riprendere la stampante.",
+  "failure_detail": "Il servizio non ha potuto stampare questo lavoro. Controllare Stampanti in Impostazioni prima di stampare di nuovo."
+}

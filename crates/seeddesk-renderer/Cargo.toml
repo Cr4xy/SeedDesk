@@ -1,0 +1,71 @@
+# The unified render engine's hot-reloadable Render Daemon executable
+# (`docs/agents/reference/RENDER_ENGINE.md` §3). Packaged inside the
+# replaceable generation bundle beside `seeddesk-desktop`, it owns the
+# session's single shared GPU context, serves the Broker <-> Renderer protocol
+# over a pre-connected `SOCK_SEQPACKET` channel + 4 MiB `SceneRing` memfd, and
+# runs without DRM master, libseat, or Wayland client FDs.
+[package]
+name = "seeddesk-renderer"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+# All daemon, CLI, Vulkan DMA-BUF, and protocol tests live in the library target
+# so `cargo test --all-targets` does not build an empty binary test harness.
+[[bin]]
+name = "seeddesk-renderer"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+# Shared Broker <-> Renderer wire protocol, build identity, and clocks.
+seeddesk-core = { path = "../seeddesk-core" }
+# Hardware-free retained scene graph, animations, and binary SceneRing codec.
+seeddesk-scene = { path = "../seeddesk-scene" }
+# Tiered 2D/color/quality/WGSL renderer library (Vulkan, GLES3, CPU).
+seeddesk-render = { path = "../seeddesk-render" }
+# The eventfd the daemon hands the broker to wake its frame loop when a
+# pipeline a frame left out is built, and the descriptors a theme
+# preparation child's wait ends on.
+seeddesk-wait = { path = "../seeddesk-wait" }
+# The kernel limits on a theme preparation child's address space, processor
+# time, file size and core dumps (`limit_command`).
+seeddesk-tool-sandbox = { path = "../seeddesk-tool-sandbox" }
+# Shared Vulkan adapter ranking and device identity.
+seeddesk-gpu = { path = "../seeddesk-gpu" }
+# Contextual errors across daemon lifecycle, Vulkan import, and IPC.
+anyhow = "1.0"
+# Raw Vulkan extension queries, multi-plane DMA-BUF VkImage import, and sync_file FDs.
+ash = "=0.38.0"
+# Low-level POSIX scheduling (`sched_setscheduler`, `setpriority`) and FD flags.
+libc = "0.2"
+# Safe Linux descriptor duplication and close-on-exec helpers.
+rustix = { version = "=1.1.6", features = ["fs", "net"] }
+# Manifest and metadata serialization.
+serde = { version = "1.0", features = ["derive"] }
+# Bounded lossless JSON manifest output.
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
+# Structured diagnostics for daemon startup and rendering.
+tracing = { version = "0.1", features = ["max_level_trace", "release_max_level_debug"] }
+# Structured logging subscriber configured by the daemon binary.
+tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "fmt", "smallvec", "tracing-log", "json"] }
+# Tier 2 Vulkan GPU API.
+wgpu = { version = "=30.0.2", default-features = false, features = ["std", "vulkan", "wgsl"] }
+# Vulkan HAL hooks: open_with_callback, texture_from_raw, as_hal_mut, queue semaphores.
+wgpu-hal = { version = "=30.0.2", default-features = false, features = ["vulkan"] }
+
+[dev-dependencies]
+# The tests' hang guard: a reply the daemon never sends fails its test at
+# once instead of at the job's bound. A dev-dependency only.
+seeddesk-test-seal = { path = "../seeddesk-test-seal" }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"

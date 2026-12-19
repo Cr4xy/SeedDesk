@@ -1,0 +1,28 @@
+{
+  "__init__.py": {
+    "jobs": [
+      "py-vm-harness-runtime"
+    ]
+  },
+  "recipe_data.py": {
+    "jobs": [
+      "py-vm-harness-runtime",
+      "vm-full-media-reload"
+    ]
+  },
+  "resolver.py": {
+    "jobs": [
+      "py-vm-harness-runtime"
+    ]
+  },
+  "store.py": {
+    "jobs": [
+      "py-vm-harness-runtime"
+    ]
+  },
+  "boot.py": {
+    "jobs": [
+      "py-vm-harness-runtime"
+    ]
+  }
+}

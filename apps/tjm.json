@@ -1,0 +1,9 @@
+{
+  "clippy.toml": {
+    "jobs": [
+      "@app-clippy",
+      "@shared-app-clippy",
+      "py-apps-catalog"
+    ]
+  }
+}

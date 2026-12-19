@@ -1,0 +1,87 @@
+schema = 1
+id = "calculator"
+title = "Calculator"
+description = "Works out what you type, and draws it when the answer is a shape rather than a number"
+keywords = [
+    "calculator",
+    "maths",
+    "math",
+    "arithmetic",
+    "plot",
+    "graph",
+    "function",
+    "equation",
+    "solve",
+    "algebra",
+    "curve",
+    "trigonometry",
+]
+binary = "calculator"
+width = 780
+height = 680
+icon = "icon.png"
+
+[locales.de]
+title = "Rechner"
+description = "Berechnet Ihre Eingaben und zeichnet Funktionen, Gleichungen und Formen"
+keywords = ["Rechner", "Taschenrechner", "Mathematik", "Rechnen", "Graph", "Funktion", "Gleichung", "Algebra", "Kurve", "Trigonometrie"]
+
+[locales.fr]
+title = "Calculatrice"
+description = "Calcule ce que vous saisissez et le trace lorsque le résultat est une forme plutôt qu'un nombre"
+keywords = ["calculette", "mathématiques", "maths", "arithmétique", "graphique", "courbe", "fonction", "équation", "résoudre", "algèbre", "trigonométrie", "tracer"]
+
+[locales.es]
+title = "Calculadora"
+description = "Calcula lo que escribe y lo dibuja cuando el resultado es una forma en lugar de un número"
+keywords = ["matemáticas", "aritmética", "gráfica", "gráfico", "función", "ecuación", "resolver", "álgebra", "curva", "trigonometría", "calcular"]
+
+[locales.pt_BR]
+title = "Calculadora"
+description = "Calcula o que você digita e desenha o resultado quando ele é uma forma em vez de um número"
+keywords = ["matemática", "aritmética", "gráfico", "função", "equação", "resolver", "álgebra", "curva", "trigonometria", "calcular"]
+
+[locales.it]
+title = "Calcolatrice"
+description = "Calcola ciò che si digita e lo disegna quando il risultato è una forma e non un numero"
+keywords = ["calcolatore", "matematica", "aritmetica", "grafico", "funzione", "equazione", "risolvere", "algebra", "curva", "trigonometria"]
+
+[locales.nl]
+title = "Rekenmachine"
+description = "Rekent uit wat u typt en tekent het wanneer de uitkomst een vorm is in plaats van een getal"
+keywords = ["calculator", "wiskunde", "rekenen", "grafiek", "functie", "vergelijking", "oplossen", "algebra", "kromme", "goniometrie"]
+
+[locales.pl]
+title = "Kalkulator"
+description = "Oblicza wpisane wyrażenia i rysuje wynik, gdy jest on kształtem, a nie liczbą"
+keywords = ["matematyka", "arytmetyka", "obliczenia", "wykres", "funkcja", "równanie", "rozwiązywanie", "algebra", "krzywa", "trygonometria"]
+
+[locales.ru]
+title = "Калькулятор"
+description = "Вычисляет введённое и рисует результат, если это не число, а фигура"
+keywords = ["математика", "арифметика", "вычисления", "график", "функция", "уравнение", "решить", "алгебра", "кривая", "тригонометрия"]
+
+[locales.uk]
+title = "Калькулятор"
+description = "Обчислює введене й малює результат, якщо це не число, а фігура"
+keywords = ["математика", "арифметика", "обчислення", "графік", "функція", "рівняння", "розв'язати", "алгебра", "крива", "тригонометрія"]
+
+[locales.tr]
+title = "Hesap Makinesi"
+description = "Yazdığınızı hesaplar, sonuç bir sayı değil de bir şekil olduğunda onu çizer"
+keywords = ["hesaplama", "matematik", "aritmetik", "grafik", "fonksiyon", "denklem", "çözme", "cebir", "eğri", "trigonometri"]
+
+[locales.zh_CN]
+title = "计算器"
+description = "计算输入的内容；结果是图形而不是数字时，将其绘制出来"
+keywords = ["数学", "算术", "绘图", "图表", "函数", "方程", "求解", "代数", "曲线", "三角函数"]
+
+[locales.ko]
+title = "계산기"
+description = "입력한 내용을 계산하고, 결과가 숫자가 아닌 도형이면 그려서 보여 줍니다"
+keywords = ["수학", "산수", "연산", "그래프", "함수", "방정식", "풀이", "대수", "곡선", "삼각법"]
+
+[locales.ja]
+title = "電卓"
+description = "入力した式を計算し、答えが数値ではなく図形の場合は描画します"
+keywords = ["計算機", "計算", "数学", "算数", "グラフ", "関数", "方程式", "求解", "代数", "曲線", "三角関数"]

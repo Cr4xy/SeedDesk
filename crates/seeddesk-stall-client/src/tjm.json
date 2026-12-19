@@ -1,0 +1,27 @@
+{
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-stall-client",
+      "clippy-seeddesk-stall-client",
+      "build-rust-stall-client",
+      "tests-stall-client",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "@app-test-builds-using-seeddesk-app-ui",
+      "clippy-seeddesk-desktop",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-others",
+      "tests-desktop-bin-seeddesk-desktop",
+      "@app-tests-of-seeddesk-app-ui",
+      "@app-payloads-using-seeddesk-app-ui",
+      "@app-checks-exercising-seeddesk-app-ui",
+      "py-gate-records",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  }
+}

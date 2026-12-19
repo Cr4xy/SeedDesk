@@ -1,0 +1,26 @@
+{
+  "default-service": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-workflow",
+      "vm-desktop-services",
+      "py-root-components"
+    ]
+  },
+  "fingerprint-service": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-workflow",
+      "vm-desktop-services",
+      "py-root-components"
+    ]
+  },
+  "security-key-service": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-workflow",
+      "vm-desktop-services",
+      "py-root-components"
+    ]
+  }
+}

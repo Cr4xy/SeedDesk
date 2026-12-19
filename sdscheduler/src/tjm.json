@@ -1,0 +1,362 @@
+{
+  "attempts.cpp": {
+    "jobs": [
+      "build-sdscheduler",
+      "tests-sdscheduler",
+      "py-apps-catalog",
+      "py-flake-gate",
+      "py-flake-hunt",
+      "py-gate-lanes",
+      "py-gate-lanes-2",
+      "py-gate-lanes-3",
+      "py-gate-lanes-4",
+      "py-runtime-components",
+      "py-test-job-coverage",
+      "py-test-job-gate",
+      "py-test-jobs",
+      "tests-mutator-frontend",
+      "tests-mutator-gate"
+    ]
+  },
+  "attempts.hpp": {
+    "jobs": [
+      "build-sdscheduler",
+      "tests-sdscheduler",
+      "py-apps-catalog",
+      "py-flake-gate",
+      "py-flake-hunt",
+      "py-gate-lanes",
+      "py-gate-lanes-2",
+      "py-gate-lanes-3",
+      "py-gate-lanes-4",
+      "py-runtime-components",
+      "py-test-job-coverage",
+      "py-test-job-gate",
+      "py-test-jobs",
+      "tests-mutator-frontend",
+      "tests-mutator-gate"
+    ]
+  },
+  "common.cpp": {
+    "jobs": [
+      "build-sdscheduler",
+      "tests-sdscheduler",
+      "py-apps-catalog",
+      "py-flake-gate",
+      "py-flake-hunt",
+      "py-gate-lanes",
+      "py-gate-lanes-2",
+      "py-gate-lanes-3",
+      "py-gate-lanes-4",
+      "py-runtime-components",
+      "py-test-job-coverage",
+      "py-test-job-gate",
+      "py-test-jobs",
+      "tests-mutator-frontend",
+      "tests-mutator-gate"
+    ]
+  },
+  "common.hpp": {
+    "jobs": [
+      "build-sdscheduler",
+      "tests-sdscheduler",
+      "py-apps-catalog",
+      "py-flake-gate",
+      "py-flake-hunt",
+      "py-gate-lanes",
+      "py-gate-lanes-2",
+      "py-gate-lanes-3",
+      "py-gate-lanes-4",
+      "py-runtime-components",
+      "py-test-job-coverage",
+      "py-test-job-gate",
+      "py-test-jobs",
+      "tests-mutator-frontend",
+      "tests-mutator-gate"
+    ]
+  },
+  "config.cpp": {
+    "jobs": [
+      "build-sdscheduler",
+      "tests-sdscheduler",
+      "py-apps-catalog",
+      "py-flake-gate",
+      "py-flake-hunt",
+      "py-gate-lanes",
+      "py-gate-lanes-2",
+      "py-gate-lanes-3",
+      "py-gate-lanes-4",
+      "py-runtime-components",
+      "py-test-job-coverage",
+      "py-test-job-gate",
+      "py-test-jobs",
+      "tests-mutator-frontend",
+      "tests-mutator-gate"
+    ]
+  },
+  "config.hpp": {
+    "jobs": [
+      "build-sdscheduler",
+      "tests-sdscheduler",
+      "py-apps-catalog",
+      "py-flake-gate",
+      "py-flake-hunt",
+      "py-gate-lanes",
+      "py-gate-lanes-2",
+      "py-gate-lanes-3",
+      "py-gate-lanes-4",
+      "py-runtime-components",
+      "py-test-job-coverage",
+      "py-test-job-gate",
+      "py-test-jobs",
+      "tests-mutator-frontend",
+      "tests-mutator-gate"
+    ]
+  },
+  "host.cpp": {
+    "jobs": [
+      "build-sdscheduler",
+      "tests-sdscheduler",
+      "py-apps-catalog",
+      "py-flake-gate",
+      "py-flake-hunt",
+      "py-gate-lanes",
+      "py-gate-lanes-2",
+      "py-gate-lanes-3",
+      "py-gate-lanes-4",
+      "py-runtime-components",
+      "py-test-job-coverage",
+      "py-test-job-gate",
+      "py-test-jobs",
+      "tests-mutator-frontend",
+      "tests-mutator-gate"
+    ]
+  },
+  "host.hpp": {
+    "jobs": [
+      "build-sdscheduler",
+      "tests-sdscheduler",
+      "py-apps-catalog",
+      "py-flake-gate",
+      "py-flake-hunt",
+      "py-gate-lanes",
+      "py-gate-lanes-2",
+      "py-gate-lanes-3",
+      "py-gate-lanes-4",
+      "py-runtime-components",
+      "py-test-job-coverage",
+      "py-test-job-gate",
+      "py-test-jobs",
+      "tests-mutator-frontend",
+      "tests-mutator-gate"
+    ]
+  },
+  "main.cpp": {
+    "jobs": [
+      "build-sdscheduler",
+      "py-apps-catalog",
+      "py-flake-gate",
+      "py-flake-hunt",
+      "py-gate-lanes",
+      "py-gate-lanes-2",
+      "py-gate-lanes-3",
+      "py-gate-lanes-4",
+      "py-runtime-components",
+      "py-test-job-coverage",
+      "py-test-job-gate",
+      "py-test-jobs",
+      "tests-mutator-frontend",
+      "tests-mutator-gate"
+    ]
+  },
+  "planner.cpp": {
+    "jobs": [
+      "build-sdscheduler",
+      "tests-sdscheduler",
+      "py-apps-catalog",
+      "py-flake-gate",
+      "py-flake-hunt",
+      "py-gate-lanes",
+      "py-gate-lanes-2",
+      "py-gate-lanes-3",
+      "py-gate-lanes-4",
+      "py-runtime-components",
+      "py-test-job-coverage",
+      "py-test-job-gate",
+      "py-test-jobs",
+      "tests-mutator-frontend",
+      "tests-mutator-gate"
+    ]
+  },
+  "planner.hpp": {
+    "jobs": [
+      "build-sdscheduler",
+      "tests-sdscheduler",
+      "py-apps-catalog",
+      "py-flake-gate",
+      "py-flake-hunt",
+      "py-gate-lanes",
+      "py-gate-lanes-2",
+      "py-gate-lanes-3",
+      "py-gate-lanes-4",
+      "py-runtime-components",
+      "py-test-job-coverage",
+      "py-test-job-gate",
+      "py-test-jobs",
+      "tests-mutator-frontend",
+      "tests-mutator-gate"
+    ]
+  },
+  "proof_store.cpp": {
+    "jobs": [
+      "build-sdscheduler",
+      "tests-sdscheduler",
+      "py-apps-catalog",
+      "py-flake-gate",
+      "py-flake-hunt",
+      "py-gate-lanes",
+      "py-gate-lanes-2",
+      "py-gate-lanes-3",
+      "py-gate-lanes-4",
+      "py-runtime-components",
+      "py-test-job-coverage",
+      "py-test-job-gate",
+      "py-test-jobs",
+      "tests-mutator-frontend",
+      "tests-mutator-gate"
+    ]
+  },
+  "proof_store.hpp": {
+    "jobs": [
+      "build-sdscheduler",
+      "tests-sdscheduler",
+      "py-apps-catalog",
+      "py-flake-gate",
+      "py-flake-hunt",
+      "py-gate-lanes",
+      "py-gate-lanes-2",
+      "py-gate-lanes-3",
+      "py-gate-lanes-4",
+      "py-runtime-components",
+      "py-test-job-coverage",
+      "py-test-job-gate",
+      "py-test-jobs",
+      "tests-mutator-frontend",
+      "tests-mutator-gate"
+    ]
+  },
+  "selection.cpp": {
+    "jobs": [
+      "build-sdscheduler",
+      "tests-sdscheduler",
+      "py-apps-catalog",
+      "py-flake-gate",
+      "py-flake-hunt",
+      "py-gate-lanes",
+      "py-gate-lanes-2",
+      "py-gate-lanes-3",
+      "py-gate-lanes-4",
+      "py-runtime-components",
+      "py-test-job-coverage",
+      "py-test-job-gate",
+      "py-test-jobs",
+      "tests-mutator-frontend",
+      "tests-mutator-gate"
+    ]
+  },
+  "selection.hpp": {
+    "jobs": [
+      "build-sdscheduler",
+      "tests-sdscheduler",
+      "py-apps-catalog",
+      "py-flake-gate",
+      "py-flake-hunt",
+      "py-gate-lanes",
+      "py-gate-lanes-2",
+      "py-gate-lanes-3",
+      "py-gate-lanes-4",
+      "py-runtime-components",
+      "py-test-job-coverage",
+      "py-test-job-gate",
+      "py-test-jobs",
+      "tests-mutator-frontend",
+      "tests-mutator-gate"
+    ]
+  },
+  "service.cpp": {
+    "jobs": [
+      "build-sdscheduler",
+      "tests-sdscheduler",
+      "py-apps-catalog",
+      "py-flake-gate",
+      "py-flake-hunt",
+      "py-gate-lanes",
+      "py-gate-lanes-2",
+      "py-gate-lanes-3",
+      "py-gate-lanes-4",
+      "py-runtime-components",
+      "py-test-job-coverage",
+      "py-test-job-gate",
+      "py-test-jobs",
+      "tests-mutator-frontend",
+      "tests-mutator-gate"
+    ]
+  },
+  "service.hpp": {
+    "jobs": [
+      "build-sdscheduler",
+      "tests-sdscheduler",
+      "py-apps-catalog",
+      "py-flake-gate",
+      "py-flake-hunt",
+      "py-gate-lanes",
+      "py-gate-lanes-2",
+      "py-gate-lanes-3",
+      "py-gate-lanes-4",
+      "py-runtime-components",
+      "py-test-job-coverage",
+      "py-test-job-gate",
+      "py-test-jobs",
+      "tests-mutator-frontend",
+      "tests-mutator-gate"
+    ]
+  },
+  "storage.cpp": {
+    "jobs": [
+      "build-sdscheduler",
+      "tests-sdscheduler",
+      "py-apps-catalog",
+      "py-flake-gate",
+      "py-flake-hunt",
+      "py-gate-lanes",
+      "py-gate-lanes-2",
+      "py-gate-lanes-3",
+      "py-gate-lanes-4",
+      "py-runtime-components",
+      "py-test-job-coverage",
+      "py-test-job-gate",
+      "py-test-jobs",
+      "tests-mutator-frontend",
+      "tests-mutator-gate"
+    ]
+  },
+  "storage.hpp": {
+    "jobs": [
+      "build-sdscheduler",
+      "tests-sdscheduler",
+      "py-apps-catalog",
+      "py-flake-gate",
+      "py-flake-hunt",
+      "py-gate-lanes",
+      "py-gate-lanes-2",
+      "py-gate-lanes-3",
+      "py-gate-lanes-4",
+      "py-runtime-components",
+      "py-test-job-coverage",
+      "py-test-job-gate",
+      "py-test-jobs",
+      "tests-mutator-frontend",
+      "tests-mutator-gate"
+    ]
+  }
+}

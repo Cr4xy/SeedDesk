@@ -1,0 +1,28 @@
+# Opt-in measurement support for the ignored workload tests of every package,
+# which scripts/performance.py runs. A dev-dependency only: no program SeedDesk
+# runs reaches it.
+[package]
+name = "seeddesk-performance-support"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[lib]
+# The workload tests that use it are what it is measured by; it has no tests
+# of its own.
+test = false
+doctest = false
+
+[dependencies]
+# Measurement and process CPU time, on the clock the measured code reads.
+seeddesk-core = { path = "../seeddesk-core" }
+# Each workload prints its samples as one JSON record scripts/performance.py reads.
+serde_json = "1.0"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

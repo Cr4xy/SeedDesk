@@ -1,0 +1,50 @@
+{
+  "destroy_object.rs": {
+    "jobs": [
+      "py-apps-catalog",
+      "py-gate-records"
+    ]
+  },
+  "destructors.rs": {
+    "jobs": [
+      "py-apps-catalog",
+      "py-gate-records"
+    ]
+  },
+  "many_args.rs": {
+    "jobs": [
+      "py-apps-catalog",
+      "py-gate-records"
+    ]
+  },
+  "mod.rs": {
+    "jobs": [
+      "py-apps-catalog",
+      "py-gate-records"
+    ]
+  },
+  "object_args.rs": {
+    "jobs": [
+      "py-apps-catalog",
+      "py-gate-records"
+    ]
+  },
+  "protocol_error.rs": {
+    "jobs": [
+      "py-apps-catalog",
+      "py-gate-records"
+    ]
+  },
+  "server_created_objects.rs": {
+    "jobs": [
+      "py-apps-catalog",
+      "py-gate-records"
+    ]
+  },
+  "sync.rs": {
+    "jobs": [
+      "py-apps-catalog",
+      "py-gate-records"
+    ]
+  }
+}

@@ -1,0 +1,44 @@
+# Common Wayland clients, including the text-input-v3 transaction adapter.
+# The client halves of SeedDesk's own Wayland extensions are generated from the
+# descriptions in `protocols/` at compile time. The compositor halves are
+# generated from the same files in the root package's native side
+# (`src/protocol_servers.rs`), so both ends of an extension come out of one
+# description and can never disagree about its wire form.
+#
+# Only clients use it: the Mutator, the root package's VM probes (behind its
+# `native` feature), repository applications and headless-session tests.
+# The broker links none of it, but because the root package
+# declares it for the probes, the stable-boundary walk counts it as something a
+# standing binary is built from, as it counted these bindings when they were
+# generated inside the root library.
+# The text-input adapter shares its byte/target contract with seeddesk-text.
+[package]
+name = "seeddesk-protocol-clients"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+build = "build.rs"
+
+[features]
+# The scripted footage recorder's clock (`protocols/seeddesk-footage-clock-v1.xml`),
+# only for application builds made for footage, never for production.
+footage = []
+
+[dependencies]
+seeddesk-text = { path = "../seeddesk-text" }
+wayland-client = "=0.31.15"
+wayland-protocols = { version = "=0.32.13", features = ["client", "unstable"] }
+wayland-scanner = "=0.31.11"
+
+[dev-dependencies]
+wayland-server = "=0.31.14"
+wayland-protocols = { version = "=0.32.13", features = ["server", "unstable"] }
+rustix = { version = "=1.1.6", features = ["fs"] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

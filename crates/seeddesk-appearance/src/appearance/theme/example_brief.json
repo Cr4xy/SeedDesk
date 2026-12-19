@@ -1,0 +1,272 @@
+{
+  "name": "example-brief",
+  "label": "The guide's example brief",
+  "living_background": null,
+  "effect": [
+    {
+      "name": "scanlines",
+      "parameters": {
+        "period": 3,
+        "speed": 0,
+        "strength": 0.08
+      }
+    },
+    {
+      "name": "vignette",
+      "parameters": {
+        "colour": "#000000",
+        "radius": 0.6,
+        "softness": 0.5,
+        "strength": 0.12
+      }
+    }
+  ],
+  "palette": {
+    "mutator": {
+      "dialogs": {
+        "field_edge": "#3e809a",
+        "field_focus_edge": "#7c6bc0",
+        "new_app_checkbox_edge": "#3e809a",
+        "new_app_interactive_note": "#5fa4b7",
+        "new_app_label": "#5fa4b7",
+        "new_app_location_kind": "#9acbd7",
+        "picker_description": "#a2cfda",
+        "picker_hint": "#61a3b7",
+        "picker_row_heading": "#5fa4b7",
+        "picker_tile_highlight": "#24426c",
+        "template_hint": "#60a4b6"
+      },
+      "header": {
+        "cancel_merge": "#9e4d57",
+        "candidate_advisory_label": "#fff0cf",
+        "changes_open": "#2b6d81",
+        "manager_offline": "#cc868c",
+        "merge": "#2f7153",
+        "merge_repair": "#9e4d57",
+        "merge_untested": "#915900",
+        "point": "#2c6d83",
+        "restart": "#af3f49",
+        "status_quiet": "#53a5ba",
+        "stop": "#9e4d57",
+        "vm_ready": "#317155",
+        "workspace": "#53a5ba",
+        "worktree_path": "#9eced9"
+      },
+      "manager": {
+        "accept_unreviewed": "#a64750",
+        "event_tail": "#54a2b7",
+        "hint": "#5e9fb2",
+        "no_outcome": "#7898c5"
+      },
+      "models": {
+        "claude": "#f2af96",
+        "codex": "#85cdb2",
+        "cursor": "#99c0ff",
+        "gemini": "#ebd06b",
+        "mixed": "#d6b0ff"
+      },
+      "overlays": {
+        "chat_settings_chosen_detail": "#f7fdfe",
+        "chat_settings_detail": "#a1ced9",
+        "coordinator_heading": "#4d9eb3",
+        "diagnostic_share": "#895d09",
+        "flake_gate_detail": "#a4d0dc",
+        "flake_gate_row_hover": "#22426c",
+        "soak_start": "#965620"
+      },
+      "plan": {
+        "dim": "#5aacc0",
+        "faint": "#66aabe"
+      },
+      "questions": {
+        "choice_picked": "#224954",
+        "radio": "#4a8ea4",
+        "sheet_faint": "#a8d2dd",
+        "sheet_muted": "#a8d2dd",
+        "sheet_text": "#fcfdfe"
+      },
+      "review": {
+        "binary": "#a2d0da",
+        "changed_files_row_highlight": "#2b4362",
+        "changed_files_subtitle": "#9eced9",
+        "changed_files_untrusted_writers": "#f0c183",
+        "changed_files_writers": "#a2d0da",
+        "detail": "#52a3b8",
+        "diff_meta": "#9eced9",
+        "file_added": "#a4d4af",
+        "file_deleted": "#f4babc",
+        "file_modified": "#e0c694",
+        "hunk": "#bdc3ef",
+        "line_number": "#7cb9c9",
+        "lines_added": "#65d7f2",
+        "lines_removed": "#f4babc",
+        "removed": "#f4b7b8",
+        "target_line": "#243e64",
+        "view_toggle_hover": "#2b6d81"
+      },
+      "search": {
+        "field_edge": "#417b92",
+        "label": "#aad2dd",
+        "quote_highlight": "#2d4666",
+        "quote_marker": "#ac94ff"
+      },
+      "settings": {
+        "caption": "#5e9fb2",
+        "checkbox_edge": "#417b92",
+        "error": "#de7979",
+        "server_disabled": "#63a4b7",
+        "server_note_line": "#63a4b7",
+        "server_problem": "#df8080",
+        "server_target_caption": "#63a4b7",
+        "servers_note": "#5e9fb2",
+        "storage_problem": "#df8080",
+        "storage_status": "#63a4b7"
+      },
+      "sidebar": {
+        "archive_count": "#93c6d4",
+        "archive_filter_fill_on": "#be1939",
+        "archive_filter_label_on": "#f3f8fa",
+        "archived_workspace_warning": "#ee7178",
+        "chat_figures": "#92c7d3",
+        "conflict": "#e27a80",
+        "manager_row_decision": "#ee7178",
+        "manager_row_status": "#93c6d4",
+        "merge_manager_offline": "#cc848c",
+        "new_app_label": "#f9fbfc",
+        "rename_hint": "#93c6d4",
+        "usage_ample_text": "#5aa07b",
+        "usage_detail": "#599cb0",
+        "usage_failure": "#bf8388",
+        "usage_hover_heading": "#4c9eb3",
+        "usage_low_text": "#af8d52",
+        "usage_spent": "#cf7b81"
+      },
+      "status": {
+        "attention": "#f1c175",
+        "landed": "#91d6af"
+      },
+      "test_jobs": {
+        "cell_elsewhere_text": "#7998c5",
+        "failed": "#e67d7d",
+        "first_place": "#2b6c80",
+        "kind_vm": "#ba88ee",
+        "link": "#5fd3f6",
+        "meter": "#4a8da4",
+        "muted": "#6db2c4"
+      },
+      "transcript": {
+        "answer_field_ring": "#27b1d5",
+        "code_copy_text": "#e2f0f3",
+        "failure_accent": "#f0bbbb",
+        "find_counter": "#5babbf",
+        "find_no_match": "#d18f94",
+        "jump_text": "#e2f0f3",
+        "link": "#7de8ff",
+        "mark": "#5275a7",
+        "message_time": "#8fc4d3",
+        "provider_activity_command": "#9eced9",
+        "status_idle": "#53a5ba"
+      },
+      "window": {
+        "empty_hint": "#54a1b6",
+        "empty_note": "#7897c4",
+        "scrollbar_thumb": "#557aad"
+      },
+      "wishlist": {
+        "heading": "#5dd5f6",
+        "objecting_subdued": "#ddbec2",
+        "objecting_text": "#efb7be",
+        "subdued": "#a0ceda"
+      }
+    },
+    "settings": {
+      "app_settings_accent": "#35b1cf",
+      "app_settings_field_edge": "#407f98",
+      "app_settings_surface_edge": "#407a91",
+      "app_settings_text_error": "#ffb4ac",
+      "app_settings_text_muted": "#a9d3dd",
+      "page_bluetooth_accent": "#6dd4f8",
+      "page_bluetooth_battery_empty": "#ffb5ad",
+      "page_bluetooth_battery_low": "#e7c28e",
+      "page_bluetooth_mark_remembered": "#61abbd",
+      "page_bluetooth_row_selected": "#24426c",
+      "page_keyboard_accent": "#62daff",
+      "page_keyboard_row_selected": "#2e4666",
+      "page_keyrings_accent": "#e9c18f",
+      "page_keyrings_row_selected": "#24426a",
+      "page_mouse_accent": "#36adca",
+      "page_mouse_device_selected": "#254268",
+      "page_network_connecting": "#37aeca",
+      "page_network_failed": "#ff7569",
+      "page_network_idle": "#5eaabf",
+      "page_network_row_focused": "#56abbd",
+      "page_network_row_selected": "#204651",
+      "page_network_unmanaged": "#5faabd",
+      "page_sound_card_default": "#244064"
+    },
+    "shell": {
+      "calendar_heading": "#a5d1dc",
+      "forecast_fog": "#61adc1",
+      "lock_dim_text": "#94c7d5",
+      "notification_detail": "#95c7d4",
+      "panel_disabled": "#599daf",
+      "panel_edge": "#43778e",
+      "prompt_choice": "#266983",
+      "start_detail": "#62adc2",
+      "start_thumb": "#437c8e",
+      "status": {
+        "attention": "#f0902c",
+        "critical": "#c75548",
+        "error": "#e28888",
+        "on_attention": "#09121d",
+        "recording": "#e8786e",
+        "warning": "#e6b86b"
+      },
+      "status_active": "#54cfe8",
+      "status_dim": "#55a4b8",
+      "volume_muted": "#55a4b8",
+      "window_button_focus_edge": "#39a7be"
+    },
+    "widgets": {
+      "app_calculator_text_faint": "#61a3b6",
+      "app_file_explorer_tray_busy": "#2365b8",
+      "app_notepad_view_faint_text": "#7998c5",
+      "app_notepad_view_word_match": "#244064",
+      "app_paint_view_chosen_color": "#458297",
+      "app_stopwatch_closing": "#e9be88",
+      "app_stopwatch_pending": "#a4c7fd",
+      "app_stopwatch_pending_deep": "#b8c7da",
+      "app_stopwatch_rung": "#ffb2aa",
+      "app_stopwatch_stopped": "#9ecdd8",
+      "app_stopwatch_tile_picked": "#274069",
+      "app_stopwatch_tray_running": "#2365b8",
+      "app_task_manager_tab_accent": "#5bc1d7",
+      "chart_guide": "#467b8d",
+      "chart_label": "#7898c5",
+      "find_bar_match": "#244065",
+      "shared_button_idle": "#2d3c57",
+      "shared_button_primary": "#326879",
+      "shared_chrome": "#050d1a",
+      "shared_dialog": "#06101d",
+      "shared_drop_target": "#204a56",
+      "shared_field_edge": "#4486a0",
+      "shared_field_edge_focused": "#9fe4f5",
+      "shared_field_selection": "#244d5a",
+      "shared_link": "#60daff",
+      "shared_progress": "#63b5c7",
+      "shared_row_focused": "#9fe4f5",
+      "shared_row_selected": "#244d5a",
+      "shared_scroll_thumb": "#567fb6",
+      "shared_text": "#fcfefe",
+      "shared_text_disabled": "#5477a9",
+      "shared_text_error": "#ffcbc5",
+      "shared_text_muted": "#b3d7e1",
+      "shared_text_strong": "#fcfefe",
+      "shared_text_success": "#a3deb6",
+      "tabs_accent": "#5fa9bc",
+      "tray_badge": "#2265b8",
+      "tray_badge_attention": "#b53d25",
+      "shared_locked": "#f2d6a6"
+    }
+  }
+}

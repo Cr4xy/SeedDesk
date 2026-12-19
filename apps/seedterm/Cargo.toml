@@ -1,0 +1,76 @@
+[package]
+name = "seedterm"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.86"
+license = "MIT"
+publish = false
+
+# Repository-native apps own their lockfiles and acceptance gates independently
+# of SeedDesk's root Cargo workspace.
+[workspace]
+
+[[bin]]
+name = "seedterm"
+path = "src/main.rs"
+
+[features]
+# The build the scripted footage recorder records, never a production one
+# (`docs/agents/reference/FOOTAGE.md`, "SeedTerm and its sealed shell"): every
+# tab's terminal is the recording's sealed shell, which starts no program and
+# prints what the script gives each command on the recorder's clock.
+footage = []
+
+[dependencies]
+seeddesk-atomic-file = { version = "*", registry = "seeddesk-app-api" }
+# The shared app crates this app builds on: each one for what it uses
+# (docs/agents/reference/APPS.md, "Build on the shared crates first").
+seeddesk-app-drawing = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-media = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-services = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-storage = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-widgets = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-window = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-wait = { version = "*", registry = "seeddesk-app-api" }
+# The renderer-independent meaning of a button press, shared with the desktop
+# itself, and its frontend half: the standard palette and the pointing hand.
+seeddesk-ui = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-ui = { version = "*", registry = "seeddesk-app-api" }
+# Point at... responses use SeedDesk's bounded JSON schema.
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.157"
+# The pseudoterminal itself: `pty` opens the pair, `process` makes the child a
+# session leader holding the slave as its controlling terminal, and `termios`
+# tells the line discipline how large the window is, and `fs` supports it.
+# The credential-bearing desktop service is reached through
+# `seeddesk-app-services`, which carries that half itself.
+rustix = { version = "=1.1.6", features = ["fs", "process", "pty", "termios"] }
+
+[dev-dependencies]
+# The shared crates' test support: scratch directories, test windows and
+# fixtures, as every app's tests compile them.
+seeddesk-app-drawing = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-media = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-services = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-storage = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-ui = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-widgets = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-window = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-atomic-file = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-test-seal = { version = "*", registry = "seeddesk-app-api" }
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 16
+
+[lints.rust]
+# A pseudoterminal's child has to become a session leader between the fork and
+# the exec, and `Command::pre_exec` is the only hook there is for it. That one
+# call is the whole of this package's unsafe code, and `pty.rs` carries it
+# behind an `expect` naming why it is sound.
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

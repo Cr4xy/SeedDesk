@@ -1,0 +1,409 @@
+{
+  "Cabin.ttf": {
+    "jobs": [
+      "build-rust-root-all-features",
+      "tests-root-lib-seeddesk-text",
+      "tests-root-nd-lib-seeddesk-text",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-runtime-mutator",
+      "tests-mutator-ui",
+      "@app-test-builds-using-seeddesk-text",
+      "@app-payloads-using-seeddesk-text",
+      "@app-tests-of-seeddesk-app-commons",
+      "py-apps-catalog",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-network",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "DejaVuSans.ttf": {
+    "jobs": [
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "@app-test-builds-using-seeddesk-text",
+      "py-apps-catalog",
+      "@app-payloads-using-seeddesk-text",
+      "tests-root-actual-clients",
+      "@app-checks-exercising-seeddesk-text",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "DejaVuSansMono-Bold.ttf": {
+    "jobs": [
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "@app-test-builds-using-seeddesk-text",
+      "py-apps-catalog",
+      "@app-payloads-using-seeddesk-text",
+      "tests-root-actual-clients",
+      "@app-checks-exercising-seeddesk-text",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "DejaVuSansMono.ttf": {
+    "jobs": [
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "@app-test-builds-using-seeddesk-text",
+      "py-apps-catalog",
+      "@app-payloads-using-seeddesk-text",
+      "tests-root-actual-clients",
+      "@app-checks-exercising-seeddesk-text",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "DejaVuSerif.ttf": {
+    "jobs": [
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "@app-test-builds-using-seeddesk-text",
+      "py-apps-catalog",
+      "@app-payloads-using-seeddesk-text",
+      "tests-root-actual-clients",
+      "@app-checks-exercising-seeddesk-text",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "JetBrainsMono.ttf": {
+    "jobs": [
+      "tests-root-lib-seeddesk-text",
+      "tests-root-nd-lib-seeddesk-text",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-runtime-mutator",
+      "tests-mutator-ui",
+      "@app-test-builds-using-seeddesk-text",
+      "@app-payloads-using-seeddesk-text",
+      "@app-tests-of-seeddesk-app-commons",
+      "py-apps-catalog",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-network",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "LICENSE": {
+    "jobs": [
+      "py-apps-catalog",
+      "build-runtime-merge-manager"
+    ]
+  },
+  "LICENSE-Cabin.txt": {
+    "jobs": [
+      "tests-root-lib-seeddesk-text",
+      "tests-root-nd-lib-seeddesk-text",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "py-apps-catalog"
+    ]
+  },
+  "LICENSE-JetBrainsMono.txt": {
+    "jobs": [
+      "tests-root-lib-seeddesk-text",
+      "tests-root-nd-lib-seeddesk-text",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "py-apps-catalog"
+    ]
+  },
+  "LICENSE-NotoColorEmoji.txt": {
+    "jobs": [
+      "tests-root-lib-seeddesk-text",
+      "tests-root-nd-lib-seeddesk-text",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-runtime-mutator",
+      "tests-mutator-ui",
+      "@app-test-builds-using-seeddesk-text",
+      "@app-payloads-using-seeddesk-text",
+      "@app-tests-of-seeddesk-app-commons",
+      "py-apps-catalog",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-network",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "LICENSE-NotoSansCJK.txt": {
+    "jobs": [
+      "tests-root-lib-seeddesk-text",
+      "tests-root-nd-lib-seeddesk-text",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-runtime-mutator",
+      "tests-mutator-ui",
+      "@app-test-builds-using-seeddesk-text",
+      "@app-payloads-using-seeddesk-text",
+      "@app-tests-of-seeddesk-app-commons",
+      "py-apps-catalog",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-network",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "LICENSE-NotoSansDevanagari.txt": {
+    "jobs": [
+      "tests-root-lib-seeddesk-text",
+      "tests-root-nd-lib-seeddesk-text",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-runtime-mutator",
+      "tests-mutator-ui",
+      "@app-test-builds-using-seeddesk-text",
+      "@app-payloads-using-seeddesk-text",
+      "@app-tests-of-seeddesk-app-commons",
+      "py-apps-catalog",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-network",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "LICENSE-NotoSansMath.txt": {
+    "jobs": [
+      "tests-root-lib-seeddesk-text",
+      "tests-root-nd-lib-seeddesk-text",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-runtime-mutator",
+      "tests-mutator-ui",
+      "@app-test-builds-using-seeddesk-text",
+      "@app-payloads-using-seeddesk-text",
+      "@app-tests-of-seeddesk-app-commons",
+      "py-apps-catalog",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-network",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "LICENSE-Orbitron.txt": {
+    "jobs": [
+      "tests-root-lib-seeddesk-text",
+      "tests-root-nd-lib-seeddesk-text",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "py-apps-catalog"
+    ]
+  },
+  "LICENSE-SpaceGrotesk.txt": {
+    "jobs": [
+      "tests-root-lib-seeddesk-text",
+      "tests-root-nd-lib-seeddesk-text",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "py-apps-catalog"
+    ]
+  },
+  "NotoColorEmoji-COLRv1.ttf": {
+    "jobs": [
+      "tests-root-lib-seeddesk-text",
+      "tests-root-nd-lib-seeddesk-text",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-runtime-mutator",
+      "tests-mutator-ui",
+      "@app-test-builds-using-seeddesk-text",
+      "@app-payloads-using-seeddesk-text",
+      "@app-tests-of-seeddesk-app-commons",
+      "py-apps-catalog",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-network",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "NotoSansCJKsc-Regular.otf": {
+    "jobs": [
+      "tests-root-lib-seeddesk-text",
+      "tests-root-nd-lib-seeddesk-text",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-runtime-mutator",
+      "tests-mutator-ui",
+      "@app-test-builds-using-seeddesk-text",
+      "@app-payloads-using-seeddesk-text",
+      "@app-tests-of-seeddesk-app-commons",
+      "py-apps-catalog",
+      "build-runtime",
+      "py-runtime-components",
+      "tests-root-actual-clients",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-network",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "NotoSansDevanagari.ttf": {
+    "jobs": [
+      "tests-root-lib-seeddesk-text",
+      "tests-root-nd-lib-seeddesk-text",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-runtime-mutator",
+      "tests-mutator-ui",
+      "@app-test-builds-using-seeddesk-text",
+      "@app-payloads-using-seeddesk-text",
+      "@app-tests-of-seeddesk-app-commons",
+      "py-apps-catalog",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-network",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "NotoSansMath-Regular.ttf": {
+    "jobs": [
+      "tests-root-lib-seeddesk-text",
+      "tests-root-nd-lib-seeddesk-text",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-runtime-mutator",
+      "tests-mutator-ui",
+      "@app-test-builds-using-seeddesk-text",
+      "@app-payloads-using-seeddesk-text",
+      "@app-tests-of-seeddesk-app-commons",
+      "py-apps-catalog",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-network",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "Orbitron.ttf": {
+    "jobs": [
+      "tests-root-lib-seeddesk-text",
+      "tests-root-nd-lib-seeddesk-text",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-runtime-mutator",
+      "tests-mutator-ui",
+      "@app-test-builds-using-seeddesk-text",
+      "@app-payloads-using-seeddesk-text",
+      "@app-tests-of-seeddesk-app-commons",
+      "py-apps-catalog",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-network",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "README.md": {
+    "jobs": [
+      "py-apps-catalog"
+    ]
+  },
+  "SpaceGrotesk-Regular.ttf": {
+    "jobs": [
+      "tests-root-lib-seeddesk-text",
+      "tests-root-nd-lib-seeddesk-text",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-runtime-mutator",
+      "tests-mutator-ui",
+      "@app-test-builds-using-seeddesk-text",
+      "@app-payloads-using-seeddesk-text",
+      "@app-tests-of-seeddesk-app-commons",
+      "py-apps-catalog",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-network",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  }
+}

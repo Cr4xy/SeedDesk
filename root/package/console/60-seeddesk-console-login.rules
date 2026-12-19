@@ -1,0 +1,18 @@
+polkit.addRule(function(action, subject) {
+    if (action.id !== "org.freedesktop.systemd1.manage-units" ||
+        !subject.local || !subject.active || subject.user !== __DESKTOP_ACCOUNT__ ||
+        !/^[A-Za-z0-9_.@-]+$/.test(subject.user))
+        return polkit.Result.NOT_HANDLED;
+    var instance = subject.user.replace(/-/g, "\\x2d").replace(/@/g, "\\x40");
+    if (instance.charAt(0) === ".")
+        instance = "\\x2e" + instance.substring(1);
+    if (action.lookup("unit") === "seeddesk-login@" + instance + ".service" &&
+        (action.lookup("verb") === "start" || action.lookup("verb") === "stop"))
+        return polkit.Result.YES;
+    // A display manager's login ends its background work itself: no root
+    // process of SeedDesk stays with that login to do it.
+    if (action.lookup("unit") === "seeddesk-background-work.service" &&
+        action.lookup("verb") === "stop")
+        return polkit.Result.YES;
+    return polkit.Result.NOT_HANDLED;
+});

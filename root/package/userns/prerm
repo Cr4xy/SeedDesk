@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+case "$1" in
+    remove|deconfigure)
+        if [ -r /sys/kernel/security/apparmor/profiles ] && grep -q '^seeddesk-host-userns (' /sys/kernel/security/apparmor/profiles; then
+            if ! command -v apparmor_parser >/dev/null 2>&1 || ! apparmor_parser --remove --skip-cache /etc/apparmor.d/seeddesk-host-userns; then
+                echo "SeedDesk user namespace warning: the loaded AppArmor profile could not be removed; package removal continues." >&2
+            fi
+        fi
+        ;;
+esac

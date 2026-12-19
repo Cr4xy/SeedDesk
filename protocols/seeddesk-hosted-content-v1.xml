@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="seeddesk_hosted_content_v1">
+  <copyright>
+    Copyright (c) 2026 Brotcrunsher and SeedDesk contributors
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+  </copyright>
+
+  <description summary="one launch's content shown in another launch's window">
+    A program the desktop launched normally draws its own windows, and the
+    programs it starts belong to the same launch: whatever the person does in
+    one of those windows, they do in that launch. A terminal tab moved to a
+    window of another terminal breaks that. The shell in the tab still belongs
+    to the launch that started it, while the window showing it belongs to
+    another one, so the compositor would treat the shell's programs as ones
+    the person is not working in.
+
+    This is how the two launches say so together. A client of the launch the
+    content belongs to lends it, and is given a token it passes to the other
+    launch itself. A client of that launch names the token on the surface that
+    shows the content. While that surface's window holds the keyboard, the
+    launch the content belongs to is the one the person is working in, in
+    place of the window's own launch: its programs use the clipboard as if the
+    window were theirs.
+
+    Neither side can do this alone. A token lent and never shown is worth
+    nothing, and a client cannot show the content of a launch that gave it no
+    token. A program gains no more than the window's own launch has, and only
+    for as long as both sides keep saying so. It has no effect on a window
+    under window control, whose private clipboard also extends to the launch
+    whose content it shows.
+  </description>
+
+  <interface name="seeddesk_hosted_content_manager_v1" version="1">
+    <description summary="lends content, and names the content a surface shows">
+      A global for both sides: the client lending content, and the client
+      showing it.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="stop using the manager">
+        Destroying the manager changes neither what it lent nor what any
+        surface shows.
+      </description>
+    </request>
+
+    <request name="lend">
+      <description summary="let another launch show content of this one">
+        Lends content belonging to the calling client's launch. The compositor
+        answers with one `token` event, or with none when it cannot lend it:
+        for a client that belongs to no launch, or one that has lent too much
+        already.
+      </description>
+      <arg name="id" type="new_id" interface="seeddesk_hosted_content_v1"/>
+    </request>
+
+    <request name="show">
+      <description summary="name the content a surface shows now">
+        Says that `surface`, a toplevel of the calling client, now shows the
+        content lent under `token`, with immediate effect, in place of
+        whatever it showed before. A null token says it shows only content of
+        its own again.
+
+        Content is shown by one surface at a time: naming it on a surface
+        takes it from the one that named it before. A token that names nothing
+        lent now, because it has ended or never existed, is treated as null.
+      </description>
+      <arg name="surface" type="object" interface="wl_surface"/>
+      <arg name="token" type="string" allow-null="true"/>
+    </request>
+  </interface>
+
+  <interface name="seeddesk_hosted_content_v1" version="1">
+    <description summary="content lent to another launch">
+      Lasts until the client destroys it or disconnects. Its token names
+      nothing from then on, wherever it is shown.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="end the loan"/>
+    </request>
+
+    <event name="token">
+      <description summary="what names the content">
+        An opaque name nobody can guess, for the client to pass to the client
+        that shows the content. Whoever holds it may show the content or pass
+        the token on.
+      </description>
+      <arg name="token" type="string"/>
+    </event>
+  </interface>
+</protocol>

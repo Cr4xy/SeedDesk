@@ -1,0 +1,70 @@
+{
+  "gate_runners.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-test-jobs",
+      "clippy-seeddesk-mutator-test-jobs",
+      "build-rust-mutator-libraries",
+      "tests-mutator-lib-seeddesk-mutator-test-jobs",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-ui",
+      "tests-mutator-frontend",
+      "theme-ratchet",
+      "build-rust-mutator-backend",
+      "clippy-seeddesk-mutator-backend"
+    ]
+  },
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-test-jobs",
+      "clippy-seeddesk-mutator-test-jobs",
+      "build-rust-mutator-libraries",
+      "tests-mutator-lib-seeddesk-mutator-test-jobs",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-ui",
+      "tests-mutator-frontend",
+      "theme-ratchet",
+      "build-rust-mutator-backend",
+      "clippy-seeddesk-mutator-backend"
+    ]
+  },
+  "test_jobs.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-test-jobs",
+      "clippy-seeddesk-mutator-test-jobs",
+      "build-rust-mutator-libraries",
+      "tests-mutator-lib-seeddesk-mutator-test-jobs",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-ui",
+      "tests-mutator-frontend",
+      "theme-ratchet",
+      "build-rust-mutator-backend",
+      "clippy-seeddesk-mutator-backend"
+    ]
+  },
+  "view.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-test-jobs",
+      "clippy-seeddesk-mutator-test-jobs",
+      "build-rust-mutator-libraries",
+      "tests-mutator-lib-seeddesk-mutator-test-jobs",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-ui",
+      "tests-mutator-frontend",
+      "theme-ratchet",
+      "build-rust-mutator-backend",
+      "clippy-seeddesk-mutator-backend"
+    ]
+  }
+}

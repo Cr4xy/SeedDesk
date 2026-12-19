@@ -1,0 +1,46 @@
+{
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-seeddesk-locale",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "@app-test-builds-using-seeddesk-locale",
+      "app-catalog",
+      "clippy-seeddesk-desktop",
+      "py-apps-catalog",
+      "py-gate-lanes",
+      "py-test-job-coverage",
+      "@app-tests-of-seeddesk-locale",
+      "@app-payloads-using-seeddesk-locale",
+      "doctests-seeddesk-locale",
+      "@app-lockfiles-using-seeddesk-locale",
+      "osv-root",
+      "@app-checks-exercising-seeddesk-locale",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "osv-shared-seeddesk-app-toolkit",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-locale"
+    ]
+  },
+  "build.rs": {
+    "jobs": [
+      "fmt-seeddesk-locale",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "@app-test-builds-using-seeddesk-locale",
+      "@app-payloads-using-seeddesk-locale",
+      "py-gate-records",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-locale"
+    ]
+  }
+}

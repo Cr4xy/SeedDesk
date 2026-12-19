@@ -1,0 +1,10 @@
+{
+  "retirement_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-ops",
+      "@app-tests-of-seeddesk-app-file-ops",
+      "clippy-seeddesk-app-file-ops"
+    ],
+    "flake": true
+  }
+}

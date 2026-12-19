@@ -1,0 +1,32 @@
+{
+  "3AB285232C46AE43D8E192F4DAB0F78EA6E7E2D2.asc": {
+    "jobs": [
+      "py-dependency-updates",
+      "py-vm-harness-runtime"
+    ]
+  },
+  "3C2C43D9447D5938EF4551EBE23B7E70B467F0BF.asc": {
+    "jobs": [
+      "py-dependency-updates",
+      "py-vm-harness-runtime"
+    ]
+  },
+  "4A193C06D35E7C670FA4EF0BA2FB9E081F2D130E.asc": {
+    "jobs": [
+      "py-dependency-updates",
+      "py-vm-harness-runtime"
+    ]
+  },
+  "57551DE15B968F6341C248F68D8E31AFC32428A6.asc": {
+    "jobs": [
+      "py-dependency-updates",
+      "py-vm-harness-runtime"
+    ]
+  },
+  "67DC86F2623FC5FD4BB5225D14706DBE1E4B4540.asc": {
+    "jobs": [
+      "py-dependency-updates",
+      "py-vm-harness-runtime"
+    ]
+  }
+}

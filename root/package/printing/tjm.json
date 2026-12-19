@@ -1,0 +1,7 @@
+{
+  "org.seeddesk.printing-admin-v1.policy": {
+    "jobs": [
+      "py-root-components"
+    ]
+  }
+}

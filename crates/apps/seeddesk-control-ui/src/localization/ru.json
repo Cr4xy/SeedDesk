@@ -1,0 +1,7 @@
+{
+  "Cancel": "Отмена",
+  "Choose {label}": "Выбрать: {label}",
+  "Save changes?": "Сохранить изменения?",
+  "The About data belongs to a different app.": "Сведения «О программе» относятся к другому приложению.",
+  "The settings worker stopped before confirming your changes. Your input remains in this window.": "Обработчик настроек остановился, не подтвердив ваши изменения. Введённые данные остаются в этом окне."
+}

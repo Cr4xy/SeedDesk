@@ -1,0 +1,591 @@
+{
+  "app.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "vm-desktop-sshfs",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "chooser.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "vm-desktop-sshfs",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "commands.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "vm-desktop-sshfs",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "dialog.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "diff.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "document.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "vm-desktop-sshfs",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "field.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "font.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "grammar.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "highlight.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "image_diff.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "image_gpu.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "inspect.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "vm-desktop-sshfs",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "main.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "vm-desktop-sshfs",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "markdown.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "performance.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "persistence.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "vm-desktop-sshfs",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "pictures.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "printing.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "vm-desktop-sshfs",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "reel.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "remote.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "vm-desktop-sshfs",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "store.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "vm-desktop-sshfs",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "view.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "vm-desktop-sshfs",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "wrap.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "recovery_tests.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad"
+    ],
+    "flake": true
+  },
+  "store_recovery_tests.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad"
+    ],
+    "flake": true
+  },
+  "open_tests.rs": {
+    "flake": true,
+    "jobs": [
+      "fmt-app-notepad",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad"
+    ]
+  },
+  "saves.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "vm-desktop-sshfs",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "disk.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "vm-desktop-sshfs",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "style_gallery.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad"
+    ],
+    "flake": true
+  },
+  "messages.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "vm-desktop-sshfs",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "localization_tests.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad"
+    ],
+    "flake": true
+  },
+  "composition.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "composition_tests.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad"
+    ],
+    "flake": true
+  },
+  "editor.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "paint_layout.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "representation.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "vm-desktop-sshfs",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "authoring.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "vm-desktop-sshfs",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "tools.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "vm-desktop-sshfs",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "text_tools.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "disposal.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "vm-desktop-sshfs",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "local_deletion.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "vm-desktop-sshfs",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "spelling.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "spelling_review.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "spelling_panel.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "existing_controls.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "existing_controls_tests.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad"
+    ],
+    "flake": true
+  },
+  "text_journal.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "semantic_text.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "semantic_text_tests.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ],
+    "flake": true
+  },
+  "print_close_tests.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad"
+    ],
+    "flake": true
+  },
+  "activation.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "owner.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "snapshot.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "test_support.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "check-app-notepad"
+    ],
+    "flake": true
+  },
+  "context.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "startup_state.rs": {
+    "jobs": [
+      "fmt-app-notepad",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "startup_state_tests.rs": {
+    "flake": true,
+    "jobs": [
+      "fmt-app-notepad",
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad"
+    ]
+  }
+}

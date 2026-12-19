@@ -1,0 +1,11 @@
+{
+  "__init__.py": {
+    "jobs": [
+      "py-gate-lanes",
+      "tests-root-lib-seeddesk",
+      "tests-root-census",
+      "vm-full-session-chain",
+      "py-root-components"
+    ]
+  }
+}

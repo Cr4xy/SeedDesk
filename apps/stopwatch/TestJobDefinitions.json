@@ -1,0 +1,49 @@
+{
+  "standard_jobs": {
+    "uses": [
+      "seeddesk-atomic-file",
+      "seeddesk-wait",
+      "seeddesk-lock-card",
+      "seeddesk-app-ui",
+      "seeddesk-ui",
+      "seeddesk-test-seal",
+      "seeddesk-locale",
+      "seeddesk-app-documents",
+      "seeddesk-app-drawing",
+      "seeddesk-app-layout",
+      "seeddesk-app-media",
+      "seeddesk-app-services",
+      "seeddesk-app-storage",
+      "seeddesk-app-widgets",
+      "seeddesk-app-window",
+      "seeddesk-appearance",
+      "seeddesk-text",
+      "seeddesk-interaction",
+      "seeddesk-accessibility"
+    ],
+    "formatted": [
+      {
+        "suffix": "",
+        "package": "stopwatch"
+      }
+    ],
+    "unit": [
+      "--all-targets",
+      "-p seeddesk-app-ui",
+      "-p seeddesk-app-layout"
+    ],
+    "tests": [
+      {
+        "suffix": "",
+        "package": "stopwatch",
+        "target": "bin:stopwatch"
+      }
+    ],
+    "host_needs": [
+      "locale-library",
+      "wayland-development",
+      "keyboard-development",
+      "native-library-discovery"
+    ]
+  }
+}

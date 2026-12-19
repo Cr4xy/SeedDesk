@@ -1,0 +1,927 @@
+{
+  "schema": 1,
+  "rust_ignored": [
+    {
+      "path": "apps/calculator/src/performance.rs",
+      "function": "redraw_the_keypad",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/calculator/src/performance.rs",
+      "function": "redraw_a_plotted_curve",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/calculator/src/performance.rs",
+      "function": "turn_a_curve_through_space",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/calculator/src/performance.rs",
+      "function": "fill_a_keypads_worth_of_rounded_boxes",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/calculator/src/performance.rs",
+      "function": "redraw_a_dense_point_cloud",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/calculator/src/performance.rs",
+      "function": "work_out_an_escape_picture",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/calculator/src/performance.rs",
+      "function": "work_out_an_escape_picture_on_the_card",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/calculator/src/performance.rs",
+      "function": "evaluate_complex_hypot",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/calculator/src/performance.rs",
+      "function": "evaluate_cancelling_complex_hypot",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/calculator/src/performance.rs",
+      "function": "evaluate_zero_operand_complex_hypot",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/calculator/src/performance.rs",
+      "function": "evaluate_zeta_on_the_negative_real_axis",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/calculator/src/performance.rs",
+      "function": "evaluate_zeta_reflection_sweep",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/calculator/src/performance.rs",
+      "function": "sum_simple_complex_terms",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/calculator/src/performance.rs",
+      "function": "sum_cancelling_complex_terms",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/calculator/src/performance.rs",
+      "function": "capture_a_long_session",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/calculator/src/performance.rs",
+      "function": "enter_a_line_while_a_copy_is_held",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/calculator/src/performance.rs",
+      "function": "encode_a_long_session",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/calculator/src/performance.rs",
+      "function": "read_back_a_long_session",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/calculator/src/performance.rs",
+      "function": "paint_a_long_history",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/calculator/src/performance.rs",
+      "function": "bessel_of_tiny_arguments",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/calculator/src/performance.rs",
+      "function": "lcm_past_every_whole_number_type",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/calculator/src/performance.rs",
+      "function": "lcm_within_128_bits",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/calculator/src/performance.rs",
+      "function": "classify_a_nested_real_expression",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/calculator/src/performance.rs",
+      "function": "solve_and_certify_a_polynomial",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/calculator/src/performance.rs",
+      "function": "materialize_a_product_derivative",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/calculator/src/performance.rs",
+      "function": "integrate_an_ordinary_polynomial",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/calculator/src/performance.rs",
+      "function": "integrate_a_large_value_over_a_tiny_interval",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/calculator/src/performance.rs",
+      "function": "evaluate_generated_derivatives",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/calculator/src/performance.rs",
+      "function": "evaluate_generated_derivatives_at_range_limits",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/calculator/src/performance.rs",
+      "function": "substitute_a_bounded_expression",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/calculator/src/performance.rs",
+      "function": "evaluate_real_gamma_and_reflection",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/file-explorer/src/performance.rs",
+      "function": "redraw_a_full_file_list",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/file-explorer/src/performance.rs",
+      "function": "redraw_a_grid_of_tiles",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/file-explorer/src/performance.rs",
+      "function": "redraw_a_grid_of_pictures",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/file-explorer/src/performance.rs",
+      "function": "hover_from_row_to_row",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/file-explorer/src/performance.rs",
+      "function": "describe_the_window_to_a_screen_reader",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/file-explorer/src/performance.rs",
+      "function": "describe_once_across_pending_frame_wakes",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/hardware-inspector/src/performance.rs",
+      "function": "compact_frame",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/hardware-inspector/src/performance.rs",
+      "function": "large_frame",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/hardware-inspector/src/performance.rs",
+      "function": "fill",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/notepad/src/performance.rs",
+      "function": "redraw_a_page_of_text",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/notepad/src/performance.rs",
+      "function": "fill_the_rounded_chrome_around_the_text",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/notepad/src/performance.rs",
+      "function": "find_in_an_ordinary_large_log",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/notepad/src/performance.rs",
+      "function": "type_into_an_ordinary_large_wrapped_document",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/notepad/src/performance.rs",
+      "function": "display_an_ordinary_large_minified_json_line_after_an_edit",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/notepad/src/performance.rs",
+      "function": "highlight_the_end_of_an_ordinary_large_source_file_after_an_edit",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/notepad/src/view.rs",
+      "function": "snapshots_for_a_person_to_look_at",
+      "reason": "paints pictures for a person to look at"
+    },
+    {
+      "path": "apps/paint/src/performance.rs",
+      "function": "redraw_the_picture_and_its_chrome",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/paint/src/performance.rs",
+      "function": "fill_the_wall_of_buttons",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/paint/src/performance.rs",
+      "function": "fill_a_large_connected_region",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/seedterm/src/performance.rs",
+      "function": "feed_program_output",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/seedterm/src/performance.rs",
+      "function": "resize_a_full_scrollback",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/seedterm/src/performance.rs",
+      "function": "scroll_through_retained_output",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/seedterm/src/performance.rs",
+      "function": "paint_a_full_window",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/seedterm/src/performance.rs",
+      "function": "find_sparse_active_output",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/seedterm/src/performance.rs",
+      "function": "find_dense_active_output",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/seedterm/src/performance.rs",
+      "function": "find_sparse_background_output",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/seedterm/src/performance.rs",
+      "function": "find_dense_background_output",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/settings/src/main.rs",
+      "function": "full_frame",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/settings/src/main.rs",
+      "function": "pointer_motion",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/stopwatch/src/performance.rs",
+      "function": "redraw_a_whole_window",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/stopwatch/src/performance.rs",
+      "function": "redraw_a_ticking_face",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/stopwatch/src/performance.rs",
+      "function": "redraw_a_grid_of_countdowns",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/stopwatch/src/performance.rs",
+      "function": "draw_the_dial_alone",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/stopwatch/src/performance.rs",
+      "function": "fill_a_windowful_of_pixels",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/stopwatch/src/performance.rs",
+      "function": "fill_a_windowful_of_scrim",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/task-manager/src/performance.rs",
+      "function": "refresh_cycle_with_screen_reader",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/task-manager/src/record.rs",
+      "function": "history_reader_memory_peak",
+      "reason": "opt-in history memory workload; subprocess entry invoked by its parent measurement"
+    },
+    {
+      "path": "apps/text-from-picture/src/tests.rs",
+      "function": "read_a_rendered_line",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/text-from-picture/src/tests.rs",
+      "function": "read_a_desktop_picture",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/apps/seeddesk-app-file-ops/src/copy_security_tests.rs",
+      "function": "measure_small_local_copy",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/apps/seeddesk-app-file-ops/src/vm_probe.rs",
+      "function": "run_one_file_operation",
+      "reason": "test-owned entry the removable-media VM case runs on a real FAT32 USB stick"
+    },
+    {
+      "path": "crates/seeddesk-appearance/src/appearance/theme/readability_tests.rs",
+      "function": "write_shortfalls",
+      "reason": "manual diagnostic run by hand to list the shipped themes' readability shortfalls"
+    },
+    {
+      "path": "crates/seeddesk-appearance/src/appearance/theme/readability_tests.rs",
+      "function": "write_pairs",
+      "reason": "manual diagnostic run by hand to write every theme file's readability report"
+    },
+    {
+      "path": "crates/seeddesk-appearance/src/appearance/theme/tests.rs",
+      "function": "write_original_theme_file",
+      "reason": "manual diagnostic run by hand to write Original's theme file after a deliberate edit"
+    },
+    {
+      "path": "crates/seeddesk-appearance/src/appearance/theme/tests.rs",
+      "function": "write_original_theme_for_the_vm_harness",
+      "reason": "manual diagnostic run by hand to write the VM harness's copy of Original after a deliberate edit"
+    },
+    {
+      "path": "crates/seeddesk-core/src/authentication/native.rs",
+      "function": "helper_entry",
+      "reason": "test-owned PAM subprocess entry"
+    },
+    {
+      "path": "crates/seeddesk-core/src/authentication/native.rs",
+      "function": "wire_retirement_entry",
+      "reason": "test-owned PAM descriptor retirement entry"
+    },
+    {
+      "path": "crates/seeddesk-core/src/authentication/native.rs",
+      "function": "owner_entry",
+      "reason": "test-owned abrupt PAM parent entry"
+    },
+    {
+      "path": "crates/seeddesk-core/tests/performance.rs",
+      "function": "scene_hash",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-core/tests/performance.rs",
+      "function": "protocol_roundtrip",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-core/tests/performance.rs",
+      "function": "pointer_routing",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-core/tests/performance.rs",
+      "function": "recorder_contention",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-core/tests/performance.rs",
+      "function": "ipc_roundtrip",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-core/tests/performance.rs",
+      "function": "capture_encode",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-core/tests/performance.rs",
+      "function": "process_accounting",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-core/tests/performance.rs",
+      "function": "lock_contention",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-desktop/src/tests/cursor_and_scene.rs",
+      "function": "cursor_gallery",
+      "reason": "prints the cursor gallery for a person to look at"
+    },
+    {
+      "path": "crates/seeddesk-desktop/src/tests/performance.rs",
+      "function": "performance_shell_refresh",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-desktop/src/tests/performance.rs",
+      "function": "performance_menu_compose",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-desktop/src/tests/performance.rs",
+      "function": "performance_menu_hover_hd",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-desktop/src/tests/performance.rs",
+      "function": "performance_menu_hover_4k",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-desktop/src/tests/performance.rs",
+      "function": "performance_menu_scroll_hd",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-desktop/src/tests/performance.rs",
+      "function": "performance_menu_scroll_4k",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-desktop/src/tests/performance.rs",
+      "function": "performance_warnings_scroll_hd",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-desktop/src/tests/performance.rs",
+      "function": "performance_warnings_scroll_4k",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-desktop/src/tests/performance.rs",
+      "function": "performance_state_migration",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-desktop/src/tests/performance.rs",
+      "function": "performance_background_prepare",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-desktop/src/tests/performance.rs",
+      "function": "performance_background_roundtrip",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-desktop/src/tests/performance.rs",
+      "function": "performance_key_request",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-desktop/src/tests/performance.rs",
+      "function": "performance_window_move_request",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-desktop/src/tests/performance.rs",
+      "function": "performance_menu_transition",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-desktop/src/tests/performance.rs",
+      "function": "performance_window_transition",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-desktop/src/tests/performance.rs",
+      "function": "performance_window_drag",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-desktop/src/tests/performance.rs",
+      "function": "performance_text_edit",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-desktop/src/tests/performance.rs",
+      "function": "performance_text_wrap",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-desktop/src/tests/performance.rs",
+      "function": "performance_viewport_seek",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-desktop/src/tests/performance.rs",
+      "function": "performance_viewport_rebuild",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-desktop/src/tests/performance.rs",
+      "function": "performance_frame_coalescing",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-desktop/src/tests/performance.rs",
+      "function": "performance_reader_describe",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-desktop/src/tests/theme_sounds.rs",
+      "function": "performance_theme_sound_synthesis",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-desktop/src/tests/theme_sounds.rs",
+      "function": "performance_theme_ambient_generation",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-desktop/src/tests/themed_shell.rs",
+      "function": "export_themed_shell_scenes",
+      "reason": "opt-in composed-shell performance workload"
+    },
+    {
+      "path": "crates/seeddesk-mutator-backend/src/chat_search/tests.rs",
+      "function": "matcher_ascii_comparison",
+      "reason": "manual diagnostic comparing bounded and previous ASCII matching"
+    },
+    {
+      "path": "crates/seeddesk-mutator-backend/src/gate/artifacts/canonical.rs",
+      "function": "benchmark_link_baseline_runtime",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-mutator-backend/src/gate/artifacts/canonical.rs",
+      "function": "benchmark_stamp_baseline_runtime",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-mutator-backend/src/vm_controller/worker/integration_tests.rs",
+      "function": "a_granted_full_profile_guest_answers_every_bounded_operation",
+      "reason": "boots a real guest; run by hand after make check"
+    },
+    {
+      "path": "crates/seeddesk-mutator/src/frontend/headless/footage.rs",
+      "function": "recorded_window",
+      "reason": "subprocess entry: the Mutator window a footage recording starts"
+    },
+    {
+      "path": "crates/seeddesk-mutator/src/frontend/questions.rs",
+      "function": "export_question_preview",
+      "reason": "manual question rendering diagnostic"
+    },
+    {
+      "path": "crates/seeddesk-mutator/src/frontend/tests/change_authors.rs",
+      "function": "benchmark_coordinator_changes_list",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-mutator/src/frontend/tests/change_authors.rs",
+      "function": "benchmark_coordinator_changes_authors",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-mutator/src/frontend/tests/gpu.rs",
+      "function": "benchmark_gpu_scene",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-mutator/src/frontend/tests/render_performance.rs",
+      "function": "benchmark_transcript_selection_hit",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-mutator/src/frontend/tests/render_performance.rs",
+      "function": "benchmark_sidebar_drag_scroll",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-mutator/src/frontend/tests/render_performance.rs",
+      "function": "benchmark_mutator_redraw",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-mutator/src/frontend/tests/render_performance.rs",
+      "function": "benchmark_mutator_panes",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-mutator/src/frontend/tests/render_performance.rs",
+      "function": "benchmark_mutator_caret_frame",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-mutator/src/frontend/tests/render_performance.rs",
+      "function": "benchmark_chat_attention_states",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-mutator/src/frontend/tests/render_performance.rs",
+      "function": "benchmark_turn_chat_polls",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-mutator/src/frontend/tests/render_performance.rs",
+      "function": "benchmark_ui_turn_polls",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-mutator/src/frontend/tests/render_performance.rs",
+      "function": "benchmark_catalog_load",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-mutator/src/frontend/tests/render_performance.rs",
+      "function": "benchmark_mutator_typing",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-mutator/src/frontend/tests/render_performance.rs",
+      "function": "benchmark_coordinator_plan_hit_test",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-mutator/src/frontend/tests/render_performance.rs",
+      "function": "benchmark_long_running_coordinator",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-mutator/src/frontend/tests/render_performance.rs",
+      "function": "benchmark_wishlist_create_chat",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-mutator/src/frontend/tests/render_performance.rs",
+      "function": "benchmark_test_jobs_running_page",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-mutator/src/frontend/tests/render_performance.rs",
+      "function": "benchmark_test_jobs_fleet_page",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-mutator/src/performance.rs",
+      "function": "markdown_layout",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-mutator/src/performance.rs",
+      "function": "markdown_unmatched",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-mutator/src/performance.rs",
+      "function": "transcript_inlays",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-mutator/src/performance.rs",
+      "function": "contained_spawn_beside_a_frame_fenced",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-mutator/src/performance.rs",
+      "function": "contained_spawn_beside_a_frame_forking",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-mutator/src/ui/view/settings.rs",
+      "function": "benchmark_codex_accounts_layout",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-mutator/src/ui/view/test_jobs/tests.rs",
+      "function": "export_test_jobs_preview",
+      "reason": "manual Test Jobs rendering diagnostic"
+    },
+    {
+      "path": "crates/seeddesk-mutator/src/ui/view/wishlist/tests.rs",
+      "function": "export_wishlist_preview",
+      "reason": "manual wishlist rendering diagnostic"
+    },
+    {
+      "path": "crates/seeddesk-mutator/src/ui/view/wishlist/tests.rs",
+      "function": "benchmark_wishlist_scroll",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-mutator/src/ui/view/wishlist/tests.rs",
+      "function": "benchmark_wishlist_open",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "crates/seeddesk-private-bus/src/app_sandbox_bus.rs",
+      "function": "network_rules_helper",
+      "reason": "owned subprocess entry: the network rules helper of a test sandbox"
+    },
+    {
+      "path": "crates/seeddesk-private-bus/src/app_sandbox_bus.rs",
+      "function": "network_rules_helper_beside_a_test_link",
+      "reason": "owned subprocess entry: the network rules helper of a test sandbox with a dummy link"
+    },
+    {
+      "path": "crates/seeddesk-private-bus/src/app_sandbox_bus.rs",
+      "function": "network_probes",
+      "reason": "owned subprocess entry: the network probes of a test sandbox's program"
+    },
+    {
+      "path": "crates/seeddesk-private-bus/src/autostart_launch_tests.rs",
+      "function": "launch_helper",
+      "reason": "owned subprocess entry for autostart component tests"
+    },
+    {
+      "path": "crates/seeddesk-private-bus/src/dbus_activation_payload_tests.rs",
+      "function": "activation_helper",
+      "reason": "owned subprocess entry for activation payload component tests"
+    },
+    {
+      "path": "crates/seeddesk-private-bus/src/lib.rs",
+      "function": "session_bus_lifetime_helper",
+      "reason": "invoked as the bounded session-bus lifetime child by its parent tests"
+    },
+    {
+      "path": "crates/seeddesk-private-bus/src/lib.rs",
+      "function": "protected_bus_client_helper",
+      "reason": "invoked as the protected D-Bus client by its parent test"
+    },
+    {
+      "path": "crates/seeddesk-private-bus/src/session_bus_lifetime_tests.rs",
+      "function": "lifetime_helper",
+      "reason": "invoked only within the owned lifetime-test namespace"
+    },
+    {
+      "path": "crates/seeddesk-workflow/tests/performance.rs",
+      "function": "app_only_cold_classification_walk",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "src/bin/seeddesk-recorder/native_tests.rs",
+      "function": "recorder_process",
+      "reason": "owned subprocess entry; the native scenarios invoke it explicitly"
+    },
+    {
+      "path": "src/bin/seeddesk-recorder/native_tests.rs",
+      "function": "measure_large_recording_finalization",
+      "reason": "opt-in workload measuring 1 GiB finalization; no timing threshold"
+    },
+    {
+      "path": "src/compositor/footage/mod.rs",
+      "function": "check_script",
+      "reason": "opt-in footage script validation: a manual diagnostic that make footage runs"
+    },
+    {
+      "path": "src/compositor/footage/mod.rs",
+      "function": "record_script",
+      "reason": "opt-in footage recording workload: a manual diagnostic that make footage runs"
+    },
+    {
+      "path": "src/compositor/footage/tests.rs",
+      "function": "recorded_desktop_helper",
+      "reason": "subprocess entry for the footage determinism test"
+    },
+    {
+      "path": "src/compositor/footage_client_tests.rs",
+      "function": "recorded_calculator_helper",
+      "reason": "subprocess entry for the footage application test"
+    },
+    {
+      "path": "src/compositor/footage_mutator_tests.rs",
+      "function": "recorded_mutator_helper",
+      "reason": "subprocess entry for the footage Mutator test"
+    },
+    {
+      "path": "src/compositor/headless/bend_tests.rs",
+      "function": "render_bent_windows",
+      "reason": "opt-in bent-window rendering workload"
+    },
+    {
+      "path": "src/compositor/headless/private_bus.rs",
+      "function": "held_service_helper",
+      "reason": "subprocess entry for the private bus custody regressions"
+    },
+    {
+      "path": "src/compositor/headless/themed_shell.rs",
+      "function": "render_themed_shell_scenes",
+      "reason": "opt-in composed-shell performance workload"
+    },
+    {
+      "path": "src/compositor/rendering/daemon_upload.rs",
+      "function": "measure_daemon_frame_upload_at_4k",
+      "reason": "opt-in workload measuring the 4K MemfdShm frame copy; no timing threshold"
+    },
+    {
+      "path": "src/x_drag_bridge.rs",
+      "function": "a_drag_reaches_an_x_window_that_speaks_the_protocol",
+      "reason": "manual X11 drag diagnostic; run by hand with the private X server described above"
+    }
+  ],
+  "rust_helpers": [
+    {
+      "path": "crates/apps/seeddesk-app-services/src/open_file_tests.rs",
+      "function": "opener_helper",
+      "reason": "parent-launched helper for opener lifecycle tests; the parent controls exit through a pipe and verifies the reaped verdict"
+    },
+    {
+      "path": "crates/seeddesk-desktop/src/main.rs",
+      "function": "decoder_child",
+      "reason": "parent-launched helper for retained appearance import integration tests"
+    },
+    {
+      "path": "crates/seeddesk-mutator/src/frontend/headless/guardian.rs",
+      "function": "guardian_role",
+      "reason": "parent-launched helper for the hosted frontend guardian tests"
+    },
+    {
+      "path": "crates/seeddesk-mutator/src/frontend/headless/guardian.rs",
+      "function": "window_role",
+      "reason": "parent-launched helper for the hosted frontend window tests"
+    },
+    {
+      "path": "crates/seeddesk-appearance/src/appearance/store.rs",
+      "function": "appearance_store_child",
+      "reason": "parent-launched helper for the appearance-store process tests"
+    },
+    {
+      "path": "src/compositor/headless/converters.rs",
+      "function": "converter_process",
+      "reason": "parent-launched helper for the sealed compositor conversion tests"
+    },
+    {
+      "path": "crates/seeddesk-mutator/src/frontend/headless/hosted.rs",
+      "function": "chat_host_role",
+      "reason": "parent-launched helper for the hosted frontend; the guardian verifies the child verdict"
+    },
+    {
+      "path": "crates/seeddesk-mutator/src/frontend/headless/hosted.rs",
+      "function": "portal_client_role",
+      "reason": "parent-launched helper for the hosted frontend; the guardian verifies the child verdict"
+    },
+    {
+      "path": "crates/seeddesk-mutator/src/frontend/headless/hosted.rs",
+      "function": "vm_bridge_role",
+      "reason": "parent-launched helper for the hosted frontend; the guardian verifies the child verdict"
+    },
+    {
+      "path": "crates/seeddesk-portal-service/src/appearance_import.rs",
+      "function": "decoder_child",
+      "reason": "parent-launched helper for appearance import tests"
+    },
+    {
+      "path": "crates/seeddesk-portal-service/src/portal_media.rs",
+      "function": "producer_child",
+      "reason": "parent-launched helper for portal media tests"
+    },
+    {
+      "path": "crates/seeddesk-storage-services/src/network_locations_harness.rs",
+      "function": "owned_helper_process",
+      "reason": "parent-launched helper for the network-location supervisor tests"
+    },
+    {
+      "path": "crates/seeddesk-storage-services/src/sshfs_helper.rs",
+      "function": "isolated_supervisor_child",
+      "reason": "parent-launched helper for the SSHFS supervisor lifetime tests"
+    },
+    {
+      "path": "crates/seeddesk-workflow/src/worktree_storage/journal_fold_tests.rs",
+      "function": "second_process_writer",
+      "reason": "parent-launched helper for the journal fold lock tests; the parent waits for it and reads its verdict"
+    },
+    {
+      "path": "src/compositor/headless/converters.rs",
+      "function": "converter_process",
+      "reason": "parent-launched helper for the sealed compositor conversion tests"
+    },
+    {
+      "path": "src/compositor/headless/host.rs",
+      "function": "a_sealed_copy_that_waits_to_be_killed",
+      "reason": "parent-launched helper whose owned child is killed by the lifetime test"
+    }
+  ]
+}

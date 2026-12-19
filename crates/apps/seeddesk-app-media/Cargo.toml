@@ -1,0 +1,30 @@
+[package]
+name = "seeddesk-app-media"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+# Shared application code; never a member or dependency of the root workspace.
+[workspace]
+
+[patch.crates-io]
+smithay-client-toolkit = { path = "../../../third-party/smithay-client-toolkit" }
+
+[features]
+test-support = ["seeddesk-app-storage/test-support"]
+
+[dependencies]
+seeddesk-app-storage = { path = "../seeddesk-app-storage" }
+seeddesk-atomic-file = { path = "../../seeddesk-atomic-file" }
+rustix = { version = "=1.1.6", features = ["fs", "net", "process", "thread", "mount", "pty", "termios", "time"] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+
+[dev-dependencies]
+seeddesk-app-storage = { path = "../seeddesk-app-storage", features = ["test-support"] }

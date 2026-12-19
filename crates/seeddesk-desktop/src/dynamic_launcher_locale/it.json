@@ -1,0 +1,11 @@
+{
+  "title": "Aggiungere un'icona di avvio dell'applicazione?",
+  "requester": "Richiesto da",
+  "explanation": "Aggiunge una voce di menu che avvia il comando predefinito di questa applicazione.",
+  "name": "Nome dell'icona di avvio",
+  "cancel": "Annulla",
+  "create": "Aggiungi icona di avvio",
+  "up": "Scorri verso l'alto",
+  "down": "Scorri verso il basso",
+  "overlay": "Richiesta di un'icona di avvio dell'applicazione"
+}

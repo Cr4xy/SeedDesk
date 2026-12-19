@@ -1,0 +1,271 @@
+{
+  "en.json": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-services",
+      "@app-test-builds-using-seeddesk-app-services",
+      "@app-payloads-using-seeddesk-app-services",
+      "@app-checks-exercising-seeddesk-app-services",
+      "doctests-seeddesk-app-services",
+      "@app-tests-of-seeddesk-app-widgets",
+      "@app-tests-of-seeddesk-app-file-listing",
+      "@app-tests-of-seeddesk-app-file-ops",
+      "@app-tests-of-seeddesk-app-documents",
+      "@app-tests-of-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-app-services"
+    ]
+  },
+  "ko.json": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-services",
+      "@app-test-builds-using-seeddesk-app-services",
+      "@app-payloads-using-seeddesk-app-services",
+      "@app-checks-exercising-seeddesk-app-services",
+      "doctests-seeddesk-app-services",
+      "@app-tests-of-seeddesk-app-widgets",
+      "@app-tests-of-seeddesk-app-file-listing",
+      "@app-tests-of-seeddesk-app-file-ops",
+      "@app-tests-of-seeddesk-app-documents",
+      "@app-tests-of-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-app-services"
+    ]
+  },
+  "tr.json": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-services",
+      "@app-test-builds-using-seeddesk-app-services",
+      "@app-payloads-using-seeddesk-app-services",
+      "@app-checks-exercising-seeddesk-app-services",
+      "doctests-seeddesk-app-services",
+      "@app-tests-of-seeddesk-app-widgets",
+      "@app-tests-of-seeddesk-app-file-listing",
+      "@app-tests-of-seeddesk-app-file-ops",
+      "@app-tests-of-seeddesk-app-documents",
+      "@app-tests-of-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-app-services"
+    ]
+  },
+  "fr.json": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-services",
+      "@app-test-builds-using-seeddesk-app-services",
+      "@app-payloads-using-seeddesk-app-services",
+      "@app-checks-exercising-seeddesk-app-services",
+      "doctests-seeddesk-app-services",
+      "@app-tests-of-seeddesk-app-widgets",
+      "@app-tests-of-seeddesk-app-file-listing",
+      "@app-tests-of-seeddesk-app-file-ops",
+      "@app-tests-of-seeddesk-app-documents",
+      "@app-tests-of-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-app-services"
+    ]
+  },
+  "it.json": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-services",
+      "@app-test-builds-using-seeddesk-app-services",
+      "@app-payloads-using-seeddesk-app-services",
+      "@app-checks-exercising-seeddesk-app-services",
+      "doctests-seeddesk-app-services",
+      "@app-tests-of-seeddesk-app-widgets",
+      "@app-tests-of-seeddesk-app-file-listing",
+      "@app-tests-of-seeddesk-app-file-ops",
+      "@app-tests-of-seeddesk-app-documents",
+      "@app-tests-of-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-app-services"
+    ]
+  },
+  "translations.json": {
+    "jobs": []
+  },
+  "de.json": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-services",
+      "@app-test-builds-using-seeddesk-app-services",
+      "@app-payloads-using-seeddesk-app-services",
+      "@app-checks-exercising-seeddesk-app-services",
+      "doctests-seeddesk-app-services",
+      "@app-tests-of-seeddesk-app-widgets",
+      "@app-tests-of-seeddesk-app-file-listing",
+      "@app-tests-of-seeddesk-app-file-ops",
+      "@app-tests-of-seeddesk-app-documents",
+      "@app-tests-of-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-app-services"
+    ]
+  },
+  "ja.json": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-services",
+      "@app-test-builds-using-seeddesk-app-services",
+      "@app-payloads-using-seeddesk-app-services",
+      "@app-checks-exercising-seeddesk-app-services",
+      "doctests-seeddesk-app-services",
+      "@app-tests-of-seeddesk-app-widgets",
+      "@app-tests-of-seeddesk-app-file-listing",
+      "@app-tests-of-seeddesk-app-file-ops",
+      "@app-tests-of-seeddesk-app-documents",
+      "@app-tests-of-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-app-services"
+    ]
+  },
+  "ru.json": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-services",
+      "@app-test-builds-using-seeddesk-app-services",
+      "@app-payloads-using-seeddesk-app-services",
+      "@app-checks-exercising-seeddesk-app-services",
+      "doctests-seeddesk-app-services",
+      "@app-tests-of-seeddesk-app-widgets",
+      "@app-tests-of-seeddesk-app-file-listing",
+      "@app-tests-of-seeddesk-app-file-ops",
+      "@app-tests-of-seeddesk-app-documents",
+      "@app-tests-of-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-app-services"
+    ]
+  },
+  "uk.json": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-services",
+      "@app-test-builds-using-seeddesk-app-services",
+      "@app-payloads-using-seeddesk-app-services",
+      "@app-checks-exercising-seeddesk-app-services",
+      "doctests-seeddesk-app-services",
+      "@app-tests-of-seeddesk-app-widgets",
+      "@app-tests-of-seeddesk-app-file-listing",
+      "@app-tests-of-seeddesk-app-file-ops",
+      "@app-tests-of-seeddesk-app-documents",
+      "@app-tests-of-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-app-services"
+    ]
+  },
+  "pt_BR.json": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-services",
+      "@app-test-builds-using-seeddesk-app-services",
+      "@app-payloads-using-seeddesk-app-services",
+      "@app-checks-exercising-seeddesk-app-services",
+      "doctests-seeddesk-app-services",
+      "@app-tests-of-seeddesk-app-widgets",
+      "@app-tests-of-seeddesk-app-file-listing",
+      "@app-tests-of-seeddesk-app-file-ops",
+      "@app-tests-of-seeddesk-app-documents",
+      "@app-tests-of-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-app-services"
+    ]
+  },
+  "nl.json": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-services",
+      "@app-test-builds-using-seeddesk-app-services",
+      "@app-payloads-using-seeddesk-app-services",
+      "@app-checks-exercising-seeddesk-app-services",
+      "doctests-seeddesk-app-services",
+      "@app-tests-of-seeddesk-app-widgets",
+      "@app-tests-of-seeddesk-app-file-listing",
+      "@app-tests-of-seeddesk-app-file-ops",
+      "@app-tests-of-seeddesk-app-documents",
+      "@app-tests-of-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-app-services"
+    ]
+  },
+  "pl.json": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-services",
+      "@app-test-builds-using-seeddesk-app-services",
+      "@app-payloads-using-seeddesk-app-services",
+      "@app-checks-exercising-seeddesk-app-services",
+      "doctests-seeddesk-app-services",
+      "@app-tests-of-seeddesk-app-widgets",
+      "@app-tests-of-seeddesk-app-file-listing",
+      "@app-tests-of-seeddesk-app-file-ops",
+      "@app-tests-of-seeddesk-app-documents",
+      "@app-tests-of-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-app-services"
+    ]
+  },
+  "es.json": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-services",
+      "@app-test-builds-using-seeddesk-app-services",
+      "@app-payloads-using-seeddesk-app-services",
+      "@app-checks-exercising-seeddesk-app-services",
+      "doctests-seeddesk-app-services",
+      "@app-tests-of-seeddesk-app-widgets",
+      "@app-tests-of-seeddesk-app-file-listing",
+      "@app-tests-of-seeddesk-app-file-ops",
+      "@app-tests-of-seeddesk-app-documents",
+      "@app-tests-of-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-app-services"
+    ]
+  },
+  "zh_CN.json": {
+    "jobs": [
+      "@app-tests-of-seeddesk-app-services",
+      "@app-test-builds-using-seeddesk-app-services",
+      "@app-payloads-using-seeddesk-app-services",
+      "@app-checks-exercising-seeddesk-app-services",
+      "doctests-seeddesk-app-services",
+      "@app-tests-of-seeddesk-app-widgets",
+      "@app-tests-of-seeddesk-app-file-listing",
+      "@app-tests-of-seeddesk-app-file-ops",
+      "@app-tests-of-seeddesk-app-documents",
+      "@app-tests-of-seeddesk-app-window",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "clippy-seeddesk-app-services"
+    ]
+  }
+}

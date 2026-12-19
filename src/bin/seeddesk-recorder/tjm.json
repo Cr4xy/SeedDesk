@@ -1,0 +1,94 @@
+{
+  "encoder_observation.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-bin-recorder",
+      "tests-root-headless-session",
+      "vm-full-media-reload"
+    ]
+  },
+  "encoder_observation_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-bin-recorder"
+    ],
+    "flake": true
+  },
+  "encoder_start.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "tests-root-bin-recorder",
+      "tests-root-headless-session",
+      "tests-root-nd-bin-recorder",
+      "vm-full-media-reload"
+    ]
+  },
+  "h264.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "tests-root-bin-recorder",
+      "tests-root-headless-session",
+      "tests-root-nd-bin-recorder",
+      "vm-full-media-reload"
+    ]
+  },
+  "monotonic_video.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "tests-root-bin-recorder",
+      "tests-root-headless-session",
+      "tests-root-nd-bin-recorder",
+      "vm-full-media-reload",
+      "py-gate-records"
+    ]
+  },
+  "native_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-bin-recorder",
+      "tests-root-headless-session"
+    ],
+    "flake": true
+  },
+  "native_audio.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "tests-root-bin-recorder",
+      "tests-root-nd-bin-recorder",
+      "tests-root-headless-session",
+      "vm-full-media-reload"
+    ]
+  },
+  "timing_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-bin-recorder"
+    ],
+    "flake": true
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "source": "root/package/power/host-power-access.json",
+      "path": "usr/lib/seeddesk/host-power-access.json",
+      "root": true
+    },
+    {
+      "source": "root/package/power/60-seeddesk-power.rules",
+      "path": "usr/share/polkit-1/rules.d/60-seeddesk-power.rules",
+      "root": true
+    },
+    {
+      "source": "root/package/power/atomic_file.py",
+      "path": "usr/lib/seeddesk/atomic_file.py",
+      "root": true
+    },
+    {
+      "source": "root/package/power/lock_context.py",
+      "path": "usr/lib/seeddesk/lock_context.py",
+      "root": true
+    }
+  ]
+}

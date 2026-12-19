@@ -1,0 +1,30 @@
+[package]
+name = "seeddesk-window-policy"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[dependencies]
+# Shared desktop protocol, session locations and authenticated transport.
+seeddesk-core = { path = "../seeddesk-core" }
+# Preserve existing serialized domain records.
+serde = { version = "1.0", features = ["derive", "rc"] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+
+[package.metadata.seeddesk]
+# Structural checks follow this role rather than a package-name prefix.
+desktop-role = "domain"
+
+[dev-dependencies]
+# Existing serialized desktop-count migration fixture.
+serde_json = { version = "1.0", features = ["float_roundtrip"] }

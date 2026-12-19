@@ -1,0 +1,72 @@
+{
+  "Cargo.lock": {
+    "jobs": [
+      "build-rust-app-text-from-picture",
+      "osv-app-text-from-picture",
+      "clippy-app-text-from-picture",
+      "tests-app-text-from-picture",
+      "build-app-text-from-picture",
+      "check-app-text-from-picture",
+      "tests-shared-seeddesk-locale",
+      "tests-shared-seeddesk-app-media",
+      "tests-shared-seeddesk-app-services",
+      "tests-shared-seeddesk-app-storage",
+      "py-apps-catalog"
+    ]
+  },
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-app-text-from-picture",
+      "build-rust-app-text-from-picture",
+      "osv-app-text-from-picture",
+      "clippy-app-text-from-picture",
+      "tests-app-text-from-picture",
+      "build-app-text-from-picture",
+      "check-app-text-from-picture",
+      "tests-shared-seeddesk-locale",
+      "tests-shared-seeddesk-app-media",
+      "tests-shared-seeddesk-app-services",
+      "tests-shared-seeddesk-app-storage",
+      "py-apps-catalog"
+    ]
+  },
+  "Makefile": {
+    "jobs": [
+      "clippy-app-text-from-picture",
+      "build-app-text-from-picture",
+      "check-app-text-from-picture"
+    ]
+  },
+  "icon.png": {
+    "jobs": [
+      "build-app-text-from-picture",
+      "check-app-text-from-picture",
+      "app-catalog"
+    ]
+  },
+  "seeddesk-app.toml": {
+    "jobs": [
+      "py-vm-harness-runtime",
+      "build-app-text-from-picture",
+      "check-app-text-from-picture",
+      "app-catalog"
+    ]
+  },
+  "third-party-licenses.json": {
+    "jobs": [
+      "check-app-text-from-picture"
+    ]
+  },
+  "performance.json": {
+    "jobs": [
+      "check-app-text-from-picture",
+      "build-rust-app-text-from-picture",
+      "app-catalog"
+    ]
+  },
+  "theme-ratchet.json": {
+    "jobs": [
+      "check-app-text-from-picture"
+    ]
+  }
+}

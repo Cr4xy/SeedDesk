@@ -1,0 +1,40 @@
+[package]
+name = "seeddesk-app-speech"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+# Shared application code; never a member or dependency of the root workspace.
+# It draws nothing and opens no window: Dictation's background helper and the
+# Video Editor both hear speech through it.
+[workspace]
+
+[dependencies]
+# The base directories a model is kept in and the lock that keeps one copy
+# of it while it is downloaded.
+seeddesk-app-storage = { path = "../seeddesk-app-storage" }
+# The one HTTP client every app shares, alone (`http-client`): it downloads a
+# model once.
+seeddesk-app-network = { path = "../seeddesk-app-network", features = ["http-client"] }
+# The speech model runs on RTen, the inference runtime Text from Picture
+# already uses, so SeedDesk carries no second one. `onnx_format` alone: the
+# published Whisper models are ONNX files, read through RTen's own ONNX
+# parser (rten-onnx). Nothing here needs the `.rten` format or RTen's
+# Microsoft-specific operators.
+rten = { version = "=0.26.0", default-features = false, features = ["onnx_format"] }
+# The tensors the spectrogram and the token ids are handed to the model in.
+rten-tensor = "=0.26.0"
+# Why a model could not be made ready, and the model's tokenizer file.
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.157"
+# Every downloaded file is checked against its published SHA-256 before it is
+# used, so a damaged or substituted download is never run.
+sha2 = "=0.11.1"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

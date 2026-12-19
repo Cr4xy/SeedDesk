@@ -1,0 +1,14 @@
+{
+  "session.sandbox-start.json": {
+    "jobs": [
+      "py-build-caches",
+      "app-catalog"
+    ]
+  },
+  "shell.themed-scenes.json": {
+    "jobs": [
+      "py-build-caches",
+      "app-catalog"
+    ]
+  }
+}

@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "enabled_parameter": "/sys/module/apparmor/parameters/enabled",
+  "enabled_value": "Y"
+}

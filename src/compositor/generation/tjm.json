@@ -1,0 +1,54 @@
+{
+  "control.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk",
+      "vm-desktop-reload",
+      "vm-full-media-reload",
+      "vm-mutator-window-control",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "tests-root-actual-clients"
+    ]
+  },
+  "stream.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk",
+      "vm-desktop-reload",
+      "vm-full-media-reload",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "tests-root-actual-clients"
+    ]
+  },
+  "worker.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk",
+      "vm-desktop-reload",
+      "vm-full-media-reload",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "tests-root-actual-clients"
+    ]
+  },
+  "recovery.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-headless-session"
+    ]
+  }
+}

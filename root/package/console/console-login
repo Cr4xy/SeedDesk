@@ -1,0 +1,175 @@
+#!/usr/bin/python3 -I
+"""Package-owned VT9 login entry; user programs are selected and run as that user."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import pwd
+import stat
+import subprocess
+import sys
+import tempfile
+
+MISSING_RECORD_GUIDANCE = 'On a new installation, run sudo make run-fast to finish fixed host setup and account launch.'
+
+ENTRY_PATH = "usr/lib/seeddesk/console-login"
+PROGRAM_RECORD = ".local/state/seeddesk/session-program"
+DISPATCH_ENV = "SEEDDESK_ACCOUNT_SESSION_DISPATCHED"
+
+# Root's test clock, which test machines run with: the kernel command line's
+# word allows it and root's own file switches it on. The console's one line
+# reads the word and an admitted file (root's, readable by everyone, writable
+# by nobody else, no link) with a 'hold' line; SeedDesk's own two readers
+# decide what is held. The environment is never read.
+TEST_CLOCK_WORD = "seeddesk.test_clock=allowed"
+TEST_CLOCK_DIRECTORY = "seeddesk-test-clock"
+TEST_CLOCK_FILE = "clock"
+TEST_CLOCK_NOTICE = ("Test clock on: SeedDesk will not end a login or desktop that hangs. "
+                     "Root deletes /run/seeddesk-test-clock/clock, or the machine restarts, to switch it off.")
+
+
+def _root_owned(descriptor: int, directory: bool, owner: int) -> bool:
+    """Root's, writable by nobody else, readable by everyone, as SeedDesk's readers require."""
+    metadata = os.fstat(descriptor)
+    kind = stat.S_ISDIR if directory else stat.S_ISREG
+    readable = 0o005 if directory else 0o004
+    return (kind(metadata.st_mode) and metadata.st_uid == owner and not metadata.st_mode & 0o022
+            and metadata.st_mode & readable == readable)
+
+
+def test_clock_holds(text: bytes) -> bool:
+    """Whether an admitted clock file has a 'hold' line. A notice may err towards "on": SeedDesk's
+    own readers, not this line, decide what is held."""
+    return any(line.split(b" ", 1)[0] == b"hold" for line in text.split(b"\n"))
+
+
+def test_clock_notice(command_line: Path = Path("/proc/cmdline"), run: Path = Path("/run"), owner: int = 0) -> str | None:
+    """The console's line while root's test clock holds a login limit; None while it is off."""
+    try:
+        if TEST_CLOCK_WORD.encode() not in command_line.read_bytes().split():
+            return None
+    except OSError:
+        return None
+    descriptors = []
+    try:
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
+        descriptors.append(os.open(run, flags | os.O_DIRECTORY))
+        descriptors.append(os.open(TEST_CLOCK_DIRECTORY, flags | os.O_DIRECTORY, dir_fd=descriptors[-1]))
+        descriptors.append(os.open(TEST_CLOCK_FILE, flags | os.O_NONBLOCK, dir_fd=descriptors[-1]))
+        if not all(_root_owned(descriptor, index < 2, owner) for index, descriptor in enumerate(descriptors)):
+            return None
+        text = os.read(descriptors[-1], 64 * 1024 + 1)
+    except OSError:
+        return None
+    finally:
+        for descriptor in descriptors:
+            os.close(descriptor)
+    if len(text) > 64 * 1024:
+        return None
+    return TEST_CLOCK_NOTICE if test_clock_holds(text) else None
+
+
+def select_program(home: Path, program: Path) -> None:
+    """Publish one account-owned pointer, after privilege drop, without shell code."""
+    if not program.is_absolute() or "\n" in os.fspath(program):
+        raise ValueError("The SeedDesk session program must have an absolute path.")
+    record = home / PROGRAM_RECORD
+    record.parent.mkdir(parents=True, exist_ok=True)
+    # Renaming a sibling file preserves the old selection until the new one is
+    # complete. Every operation here has only the desktop account's authority.
+    descriptor, temporary = tempfile.mkstemp(prefix=".session-program-", dir=record.parent)
+    staged = Path(temporary)
+    try:
+        with os.fdopen(descriptor, "w") as output:
+            output.write(os.fspath(program) + "\n")
+        staged.replace(record)
+    finally:
+        staged.unlink(missing_ok=True)
+
+
+def execute_program(home: Path, program: Path) -> None:
+    repair = (f"This account's SeedDesk session-program selection ({home / PROGRAM_RECORD}) "
+              "must name an account-owned executable. Run make run-fast "
+              "from your SeedDesk checkout to repair the selection.")
+    try:
+        descriptor = os.open(program, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+    except OSError as error:
+        raise ValueError(repair) from error
+    try:
+        metadata = os.fstat(descriptor)
+        if not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != os.geteuid():
+            raise ValueError(repair)
+        # A script interpreter needs this exact opened inode after exec too.
+        # Root never opens this account selection; this process is the account.
+        os.set_inheritable(descriptor, os.pread(descriptor, 2, 0) == b"#!")
+        os.execve(descriptor, [os.fspath(program)], os.environ)
+    finally:
+        os.close(descriptor)
+
+
+def account_mode() -> None:
+    """Refuse unless the protected launch record selects account mode."""
+    try:
+        result = subprocess.run(["/usr/lib/seeddesk/spawner/seeddesk-spawner", "--broker-launch-mode"],
+            env={"PATH": "/usr/bin:/bin"}, cwd="/", stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5, check=False)
+    except subprocess.TimeoutExpired as error:
+        raise ValueError("SeedDesk's protected launch-mode query timed out; retry login after repairing the host package.") from error
+    if result.returncode or result.stdout not in (b"account-v1\n", b"missing\n"):
+        raise ValueError("SeedDesk's protected launch mode could not be verified.")
+    if result.stdout == b"missing\n":
+        raise ValueError(MISSING_RECORD_GUIDANCE)
+
+
+def hold_login(stream) -> None:
+    """Wait, reading nothing that matters, until the opener ends the login."""
+    while stream.read(4096):
+        pass
+
+
+def main(arguments: list[str] | None = None) -> int:
+    if arguments is None:
+        arguments = sys.argv[1:]
+    if os.geteuid() == 0:
+        raise ValueError("SeedDesk's console login entry runs as the desktop account, never as root.")
+    # NSS, rather than inherited HOME or XDG variables, chooses the account.
+    home = Path(pwd.getpwuid(os.geteuid()).pw_dir)
+    if len(arguments) == 2 and arguments[0] == "--select":
+        select_program(home, Path(arguments[1]))
+        return 0
+    if arguments == ["-c", "account-v1"]:
+        # The fixed root opener's PAM login: it starts the login's session
+        # supervisor itself. This process only keeps the login open, until
+        # the opener closes its end of the login's standard input.
+        hold_login(sys.stdin.buffer)
+        return 0
+    if arguments:
+        raise ValueError("SeedDesk's console login entry accepts no login arguments.")
+    notice = test_clock_notice()
+    if notice is not None:
+        print(notice, file=sys.stderr)
+    account_mode()
+    os.environ[DISPATCH_ENV] = "1"
+    try:
+        with (home / PROGRAM_RECORD).open() as selection:
+            text = selection.read(4097)
+    except FileNotFoundError:
+        print("SeedDesk is disabled for this account. Run make run-fast from your SeedDesk checkout to enable it.", file=sys.stderr)
+        return 1
+    if len(text) > 4096 or not text.endswith("\n") or "\n" in text[:-1]:
+        raise ValueError("This account's SeedDesk session program record is damaged.")
+    program = Path(text[:-1])
+    if not program.is_absolute():
+        raise ValueError("This account's SeedDesk session program must have an absolute path.")
+    execute_program(home, program)
+    return 1
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except (OSError, ValueError) as error:
+        print(f"SeedDesk could not open its console login: {error}. "
+              "Repair the named host or account state, then retry login.", file=sys.stderr)
+        raise SystemExit(1)

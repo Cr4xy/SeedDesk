@@ -1,0 +1,29 @@
+{
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-seeddesk-printing",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "@app-test-builds-using-seeddesk-printing",
+      "app-catalog",
+      "clippy-seeddesk-desktop",
+      "py-apps-catalog",
+      "py-gate-lanes",
+      "py-test-job-coverage",
+      "@app-tests-of-seeddesk-printing",
+      "@app-payloads-using-seeddesk-printing",
+      "doctests-seeddesk-printing",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk",
+      "tests-root-headless-session",
+      "@app-lockfiles-using-seeddesk-printing",
+      "osv-root",
+      "@app-checks-exercising-seeddesk-printing",
+      "osv-shared-seeddesk-app-toolkit",
+      "build-calculator-footage",
+      "clippy-seeddesk-printing"
+    ]
+  }
+}

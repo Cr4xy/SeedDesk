@@ -1,0 +1,12 @@
+{
+  "pages": "Páginas:",
+  "all_pages": "Todas (o escriba 1, 3-5)",
+  "range_error": "Escriba páginas como 1, 3-5, o déjelo en blanco para todas las páginas.",
+  "orientation": "Orientación: {orientation}",
+  "landscape": "Horizontal",
+  "portrait": "Vertical",
+  "rendered_orientation": "Orientación: ya representada por la aplicación",
+  "rendered_pages": "Páginas: ya representadas por la aplicación",
+  "page_value": "Páginas: {pages}",
+  "prepare_detail": "La aplicación representa este diseño una vez antes de enviar el PDF a CUPS."
+}

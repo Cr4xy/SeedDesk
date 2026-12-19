@@ -1,0 +1,17 @@
+{
+  "title": "画面の色を選択",
+  "begin": "色を選択",
+  "confirm": "この色を使用",
+  "cancel": "キャンセル",
+  "question.intro": "このアプリは画面から色を1つ読み取ろうとしています。",
+  "question.freeze": "「色を選択」を押すと画面が静止します。まだ何も共有されません。",
+  "question.confirm": "ピクセルを確定すると、その色だけが共有されます。Esc でキャンセルします。",
+  "selecting.point": "ポインターを動かして、静止した画面からピクセルを選択してください。",
+  "selecting.keys": "矢印キーで1ピクセル移動します。Tab / Shift+Tab で画面を切り替えます。",
+  "selecting.confirm": "ピクセルをクリックするか、「この色を使用」または Enter で共有します。Esc でキャンセルします。",
+  "requester.identified": "要求元",
+  "requester.unidentified": "SeedDesk は要求元のプログラムを特定できません。",
+  "target.coordinates": "{output}: {x}, {y}",
+  "target.none": "画面上のピクセルをポイントして選択してください。",
+  "question.status": "色を共有せずにキャンセルできます。"
+}

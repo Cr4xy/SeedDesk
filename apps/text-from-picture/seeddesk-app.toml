@@ -1,0 +1,23 @@
+schema = 1
+id = "text-from-picture"
+title = "Text from Picture"
+description = "Read the writing in a picture. SeedDesk runs it for you: copy a picture, paste it into a text field of a SeedDesk app, and the writing arrives instead. Other programs receive the picture"
+keywords = [
+    "ocr",
+    "text",
+    "picture",
+    "image",
+    "screenshot",
+    "recognition",
+    "read",
+    "scan",
+    "clipboard",
+    "paste",
+]
+binary = "text-from-picture"
+width = 640
+height = 400
+icon = "icon.png"
+# Reads an image on stdin and writes OCR text to stdout for the desktop's declared clipboard conversion.
+# Marked noninteractive to stay out of user menus since opening it directly does nothing.
+noninteractive = true

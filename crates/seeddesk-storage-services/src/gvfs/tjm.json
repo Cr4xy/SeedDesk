@@ -1,0 +1,645 @@
+{
+  "changes.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "vm-desktop-transfer-devices",
+      "vm-desktop-network-shares"
+    ]
+  },
+  "daemon_owner.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "vm-desktop-transfer-devices",
+      "vm-desktop-network-shares"
+    ]
+  },
+  "discovery.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "vm-desktop-transfer-devices"
+    ]
+  },
+  "endpoint.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "vm-desktop-transfer-devices",
+      "vm-desktop-network-shares"
+    ]
+  },
+  "events.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "vm-desktop-transfer-devices",
+      "vm-desktop-network-shares"
+    ]
+  },
+  "exit_receipt.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "vm-desktop-transfer-devices",
+      "vm-desktop-network-shares"
+    ]
+  },
+  "imports.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "vm-desktop-transfer-devices",
+      "vm-desktop-network-shares"
+    ]
+  },
+  "lease_registry.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "vm-desktop-transfer-devices",
+      "vm-desktop-network-shares"
+    ]
+  },
+  "lifecycle.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "vm-desktop-transfer-devices",
+      "vm-desktop-network-shares"
+    ]
+  },
+  "local_pull.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "vm-desktop-transfer-devices",
+      "vm-desktop-network-shares"
+    ]
+  },
+  "mod.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "vm-desktop-transfer-devices",
+      "vm-desktop-network-shares"
+    ]
+  },
+  "model.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "vm-desktop-transfer-devices",
+      "vm-desktop-network-shares"
+    ]
+  },
+  "monitor_support.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "vm-desktop-transfer-devices"
+    ]
+  },
+  "mounts.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "vm-desktop-transfer-devices",
+      "vm-desktop-network-shares"
+    ]
+  },
+  "native.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "vm-desktop-transfer-devices",
+      "vm-desktop-network-shares"
+    ]
+  },
+  "native_api.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "vm-desktop-transfer-devices",
+      "vm-desktop-network-shares"
+    ]
+  },
+  "native_change.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "vm-desktop-transfer-devices",
+      "vm-desktop-network-shares"
+    ]
+  },
+  "native_info.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "vm-desktop-transfer-devices",
+      "vm-desktop-network-shares"
+    ]
+  },
+  "native_pull.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "vm-desktop-transfer-devices",
+      "vm-desktop-network-shares"
+    ]
+  },
+  "native_stream.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "vm-desktop-transfer-devices",
+      "vm-desktop-network-shares"
+    ]
+  },
+  "projection.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "vm-desktop-transfer-devices",
+      "vm-desktop-network-shares"
+    ]
+  },
+  "requests.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "vm-desktop-transfer-devices",
+      "vm-desktop-network-shares"
+    ]
+  },
+  "runtime.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "vm-desktop-transfer-devices",
+      "vm-desktop-network-shares"
+    ]
+  },
+  "staging.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "vm-desktop-transfer-devices",
+      "vm-desktop-network-shares"
+    ]
+  },
+  "startup.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "vm-desktop-transfer-devices",
+      "vm-desktop-network-shares"
+    ]
+  },
+  "stream_probe.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "vm-desktop-transfer-devices",
+      "vm-desktop-network-shares"
+    ]
+  },
+  "test_custody.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "build-runtime-desktop"
+    ],
+    "flake": true
+  },
+  "test_daemon_owner.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "build-runtime-desktop"
+    ],
+    "flake": true
+  },
+  "test_endpoint.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "build-runtime-desktop"
+    ],
+    "flake": true
+  },
+  "test_exit_receipt.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "build-runtime-desktop"
+    ],
+    "flake": true
+  },
+  "test_lifecycle.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "build-runtime-desktop"
+    ],
+    "flake": true
+  },
+  "test_local_pull.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "build-runtime-desktop"
+    ],
+    "flake": true
+  },
+  "test_native_binding.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "build-runtime-desktop"
+    ],
+    "flake": true
+  },
+  "test_native_change.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "build-runtime-desktop"
+    ],
+    "flake": true
+  },
+  "test_native_stream.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "build-runtime-desktop"
+    ],
+    "flake": true
+  },
+  "test_startup.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "build-runtime-desktop"
+    ],
+    "flake": true
+  },
+  "test_stream_probe.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "build-runtime-desktop"
+    ],
+    "flake": true
+  },
+  "test_tracker.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "build-runtime-desktop"
+    ],
+    "flake": true
+  },
+  "test_transfers.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "build-runtime-desktop"
+    ],
+    "flake": true
+  },
+  "test_unmount_receipt.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "build-runtime-desktop"
+    ],
+    "flake": true
+  },
+  "tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "build-runtime-desktop"
+    ],
+    "flake": true
+  },
+  "tracker.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "vm-desktop-transfer-devices",
+      "vm-desktop-network-shares"
+    ]
+  },
+  "tracker_protocol.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "vm-desktop-transfer-devices",
+      "vm-desktop-network-shares"
+    ]
+  },
+  "transfer.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "vm-desktop-transfer-devices",
+      "vm-desktop-network-shares"
+    ]
+  },
+  "unmount_receipt.rs": {
+    "jobs": [
+      "fmt-seeddesk-storage-services",
+      "clippy-seeddesk-storage-services",
+      "build-rust-desktop-libraries-no-default-features",
+      "build-rust-desktop-libraries-all-features",
+      "check-production-desktop",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-storage-services",
+      "vm-desktop-transfer-devices",
+      "vm-desktop-network-shares"
+    ]
+  }
+}

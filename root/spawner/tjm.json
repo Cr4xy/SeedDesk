@@ -1,0 +1,238 @@
+{
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "tests-root-controller",
+      "tests-root-spawner",
+      "tests-root-maintenance"
+    ]
+  },
+  "background.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "tests-root-spawner"
+    ]
+  },
+  "background_holder.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "tests-root-spawner"
+    ]
+  },
+  "background_holder_tests.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "tests-root-spawner"
+    ],
+    "flake": true
+  },
+  "background_policy.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "tests-root-spawner"
+    ]
+  },
+  "capability.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "tests-root-spawner"
+    ]
+  },
+  "cleanup.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "tests-root-spawner"
+    ]
+  },
+  "console.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "tests-root-spawner"
+    ]
+  },
+  "display_manager.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "tests-root-spawner"
+    ]
+  },
+  "guard.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "tests-root-spawner"
+    ]
+  },
+  "guard_tests.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "tests-root-spawner"
+    ],
+    "flake": true
+  },
+  "login.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "tests-root-spawner"
+    ]
+  },
+  "main.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "tests-root-spawner"
+    ]
+  },
+  "memory_protection.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "tests-root-spawner",
+      "vm-desktop-account-session"
+    ]
+  },
+  "mounts.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "tests-root-spawner"
+    ]
+  },
+  "policy.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "tests-root-spawner"
+    ]
+  },
+  "runtime.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "tests-root-spawner"
+    ],
+    "flake": true
+  },
+  "selinux.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "tests-root-spawner"
+    ]
+  },
+  "session.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "tests-root-spawner",
+      "vm-desktop-account-session"
+    ]
+  },
+  "spawn.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "tests-root-spawner"
+    ]
+  },
+  "sys.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "tests-root-spawner"
+    ]
+  },
+  "unlock_policy.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "tests-root-spawner"
+    ]
+  },
+  "wire.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "tests-root-spawner"
+    ]
+  },
+  "free_time.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "tests-root-spawner"
+    ]
+  },
+  "held_clock.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "tests-root-spawner",
+      "vm-desktop-account-session"
+    ]
+  },
+  "held_clock_tests.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "tests-root-spawner"
+    ],
+    "flake": true
+  },
+  "held_clock_vectors.json": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "tests-root-spawner",
+      "py-root-components",
+      "py-test-jobs"
+    ],
+    "flake": true
+  },
+  "pam_policy.rs": {
+    "jobs": [
+      "fmt-root-controller",
+      "clippy-root-controller",
+      "build-rust-root-controller",
+      "check-production-root-controller",
+      "tests-root-controller",
+      "tests-root-maintenance",
+      "tests-root-spawner"
+    ]
+  }
+}

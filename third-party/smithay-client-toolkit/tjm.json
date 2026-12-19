@@ -1,0 +1,54 @@
+{
+  "Cargo.toml": {
+    "jobs": [
+      "build-runtime-root",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-root-all-features",
+      "@app-test-builds-using-seeddesk-app-ui",
+      "@app-payloads-using-seeddesk-app-ui",
+      "py-apps-catalog",
+      "@app-checks-exercising-seeddesk-app-ui",
+      "@app-lockfiles-using-seeddesk-app-ui",
+      "osv-root",
+      "osv-shared-seeddesk-app-ui",
+      "osv-shared-seeddesk-app-commons",
+      "osv-shared-seeddesk-app-network",
+      "osv-shared-seeddesk-app-toolkit",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "LICENSE.txt": {
+    "jobs": [
+      "py-apps-catalog"
+    ]
+  },
+  "README.md": {
+    "jobs": [
+      "py-apps-catalog"
+    ]
+  },
+  "build.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-root-all-features",
+      "@app-test-builds-using-seeddesk-app-ui",
+      "@app-payloads-using-seeddesk-app-ui",
+      "py-apps-catalog",
+      "py-gate-records",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "upstream-base.json": {
+    "jobs": [
+      "py-apps-catalog",
+      "py-dependency-updates"
+    ]
+  }
+}

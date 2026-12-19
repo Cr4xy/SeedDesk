@@ -1,0 +1,16 @@
+{
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-app-settings-ui",
+      "build-rust-app-settings",
+      "tests-app-settings-ui",
+      "clippy-app-settings",
+      "build-app-settings",
+      "check-app-settings",
+      "osv-app-settings",
+      "tests-app-settings",
+      "tests-app-settings-input",
+      "tests-app-settings-connections"
+    ]
+  }
+}

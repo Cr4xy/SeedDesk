@@ -1,0 +1,133 @@
+{
+  "cases": [
+    {
+      "id": "notepad.page",
+      "package": "app:notepad",
+      "test": "performance::redraw_a_page_of_text",
+      "component": "app:notepad",
+      "units": "buffer pixels in the window",
+      "description": "Paint a screenful of text, which is what a keystroke, a scroll or a caret blink costs",
+      "sources": [
+        "src/view.rs",
+        "src/font.rs"
+      ],
+      "shared_sources": {
+        "seeddesk-app-drawing": [
+          "src/canvas.rs"
+        ]
+      },
+      "tags": [
+        "raster",
+        "paint",
+        "notepad",
+        "text",
+        "glyphs",
+        "budget"
+      ]
+    },
+    {
+      "id": "notepad.chrome",
+      "package": "app:notepad",
+      "test": "performance::fill_the_rounded_chrome_around_the_text",
+      "component": "app:notepad",
+      "units": "buffer pixels of chrome",
+      "description": "Fill a crowded tab strip's worth of rounded controls",
+      "sources": [],
+      "shared_sources": {
+        "seeddesk-app-drawing": [
+          "src/canvas.rs"
+        ]
+      },
+      "tags": [
+        "raster",
+        "rounded",
+        "notepad",
+        "tabs",
+        "controls",
+        "anti-aliasing"
+      ]
+    },
+    {
+      "id": "notepad.find-large-log",
+      "package": "app:notepad",
+      "test": "performance::find_in_an_ordinary_large_log",
+      "component": "app:notepad",
+      "units": "source bytes",
+      "description": "Search an ordinary large log without difficult character sequences",
+      "sources": [
+        "src/app.rs"
+      ],
+      "tags": [
+        "find",
+        "large-file",
+        "notepad",
+        "log"
+      ],
+      "shared_sources": {
+        "seeddesk-app-widgets": [
+          "src/find_bar.rs",
+          "src/find_bar/occurrences.rs"
+        ]
+      }
+    },
+    {
+      "id": "notepad.wrap-large-file",
+      "package": "app:notepad",
+      "test": "performance::type_into_an_ordinary_large_wrapped_document",
+      "component": "app:notepad",
+      "units": "source bytes",
+      "description": "Type near the start and rebuild wrapped rows of ordinary prose",
+      "sources": [
+        "src/wrap.rs",
+        "src/editor.rs",
+        "src/document.rs",
+        "src/font.rs"
+      ],
+      "tags": [
+        "wrap",
+        "large-file",
+        "notepad",
+        "typing"
+      ]
+    },
+    {
+      "id": "notepad.long-json-line",
+      "package": "app:notepad",
+      "test": "performance::display_an_ordinary_large_minified_json_line_after_an_edit",
+      "component": "app:notepad",
+      "units": "source bytes",
+      "description": "Rebuild and paint the visible part of ordinary minified JSON after an edit",
+      "sources": [
+        "src/editor.rs",
+        "src/view.rs",
+        "src/font.rs",
+        "src/document.rs"
+      ],
+      "tags": [
+        "long-line",
+        "json",
+        "large-file",
+        "notepad",
+        "display"
+      ]
+    },
+    {
+      "id": "notepad.highlight-large-source",
+      "package": "app:notepad",
+      "test": "performance::highlight_the_end_of_an_ordinary_large_source_file_after_an_edit",
+      "component": "app:notepad",
+      "units": "source bytes",
+      "description": "Request syntax state near the end after editing ordinary Rust source",
+      "sources": [
+        "src/highlight.rs",
+        "src/document.rs"
+      ],
+      "tags": [
+        "highlight",
+        "source",
+        "large-file",
+        "notepad"
+      ]
+    }
+  ]
+}

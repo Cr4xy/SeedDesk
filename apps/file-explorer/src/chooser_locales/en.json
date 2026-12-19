@@ -1,0 +1,20 @@
+{
+  "File Explorer could not answer. Confirm again.": "File Explorer could not answer. Confirm again.",
+  "File Explorer could not confirm whether its answer reached the program.": "File Explorer could not confirm whether its answer reached the program.",
+  "File Explorer could not prepare its answer to this file request.": "File Explorer could not prepare its answer to this file request.",
+  "File Explorer could not prepare this selection.": "File Explorer could not prepare this selection.",
+  "Scroll the file list and questions": "Scroll the file list and questions",
+  "SeedDesk answered something else about this file request.": "SeedDesk answered something else about this file request.",
+  "SeedDesk answered this file request in a way File Explorer does not understand.": "SeedDesk answered this file request in a way File Explorer does not understand.",
+  "SeedDesk could not be reached about this file request.": "SeedDesk could not be reached about this file request.",
+  "SeedDesk did not answer in time; confirm again.": "SeedDesk did not answer in time; confirm again.",
+  "SeedDesk did not confirm this answer. It may still be working.": "SeedDesk did not confirm this answer. It may still be working.",
+  "SeedDesk did not confirm this selection outcome.": "SeedDesk did not confirm this selection outcome.",
+  "SeedDesk did not confirm this selection submission.": "SeedDesk did not confirm this selection submission.",
+  "SeedDesk did not return the updated lists.": "SeedDesk did not return the updated lists.",
+  "SeedDesk's list update could not be read.": "SeedDesk's list update could not be read.",
+  "The list could not be updated.": "The list could not be updated.",
+  "The list watch could not be prepared.": "The list watch could not be prepared.",
+  "This SeedDesk answers file requests differently than File Explorer expects.": "This SeedDesk answers file requests differently than File Explorer expects.",
+  "This selection is too large to hand to the program in one answer. Choose fewer files and try again.": "This selection is too large to hand to the program in one answer. Choose fewer files and try again."
+}

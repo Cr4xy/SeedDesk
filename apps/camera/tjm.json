@@ -1,0 +1,78 @@
+{
+  "Cargo.lock": {
+    "jobs": [
+      "build-rust-app-camera",
+      "osv-app-camera",
+      "clippy-app-camera",
+      "tests-app-camera",
+      "tests-shared-seeddesk-app-gpu",
+      "build-app-camera",
+      "doctests-seeddesk-app-gpu",
+      "doctests-seeddesk-app-ui",
+      "tests-shared-seeddesk-app-ui",
+      "check-app-camera",
+      "tests-shared-seeddesk-locale",
+      "tests-shared-seeddesk-app-drawing",
+      "tests-shared-seeddesk-app-media",
+      "tests-shared-seeddesk-app-services",
+      "tests-shared-seeddesk-app-storage",
+      "tests-shared-seeddesk-app-widgets",
+      "tests-shared-seeddesk-app-window"
+    ]
+  },
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-app-camera",
+      "build-rust-app-camera",
+      "osv-app-camera",
+      "clippy-app-camera",
+      "tests-app-camera",
+      "tests-shared-seeddesk-app-gpu",
+      "build-app-camera",
+      "doctests-seeddesk-app-gpu",
+      "doctests-seeddesk-app-ui",
+      "tests-shared-seeddesk-app-ui",
+      "check-app-camera",
+      "tests-shared-seeddesk-locale",
+      "tests-shared-seeddesk-app-drawing",
+      "tests-shared-seeddesk-app-media",
+      "tests-shared-seeddesk-app-services",
+      "tests-shared-seeddesk-app-storage",
+      "tests-shared-seeddesk-app-widgets",
+      "tests-shared-seeddesk-app-window"
+    ]
+  },
+  "Makefile": {
+    "jobs": [
+      "clippy-app-camera",
+      "build-app-camera",
+      "check-app-camera"
+    ]
+  },
+  "icon.png": {
+    "jobs": [
+      "build-app-camera",
+      "check-app-camera",
+      "app-catalog",
+      "build-rust-app-camera",
+      "clippy-app-camera",
+      "tests-app-camera"
+    ]
+  },
+  "seeddesk-app.toml": {
+    "jobs": [
+      "py-vm-harness-runtime",
+      "build-app-camera",
+      "check-app-camera",
+      "app-catalog",
+      "build-rust-app-camera",
+      "clippy-app-camera",
+      "tests-app-camera"
+    ]
+  },
+  "theme-ratchet.json": {
+    "jobs": [
+      "check-app-camera"
+    ]
+  }
+}

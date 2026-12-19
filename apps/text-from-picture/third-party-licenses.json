@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "files": {
+    "third-party/DejaVuSansMono.ttf": "Bitstream-Vera AND LicenseRef-Arev-Fonts",
+    "third-party/ocrs-models/text-detection.rten": "CC-BY-SA-4.0",
+    "third-party/ocrs-models/text-recognition.rten": "CC-BY-SA-4.0"
+  }
+}

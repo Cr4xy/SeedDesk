@@ -1,0 +1,20 @@
+{
+  "File Explorer could not answer. Confirm again.": "文件管理器无法应答。请再次确认。",
+  "File Explorer could not confirm whether its answer reached the program.": "文件管理器无法确认其应答是否已送达程序。",
+  "File Explorer could not prepare its answer to this file request.": "文件管理器无法准备对此文件请求的应答。",
+  "File Explorer could not prepare this selection.": "文件管理器无法准备此选择。",
+  "Scroll the file list and questions": "滚动文件列表和问题",
+  "SeedDesk answered something else about this file request.": "SeedDesk 对此文件请求给出了意外的应答。",
+  "SeedDesk answered this file request in a way File Explorer does not understand.": "SeedDesk 对此文件请求的应答方式文件管理器无法理解。",
+  "SeedDesk could not be reached about this file request.": "无法就此文件请求联系 SeedDesk。",
+  "SeedDesk did not answer in time; confirm again.": "SeedDesk 未及时应答，请再次确认。",
+  "SeedDesk did not confirm this answer. It may still be working.": "SeedDesk 未确认此应答。它可能仍在处理中。",
+  "SeedDesk did not confirm this selection outcome.": "SeedDesk 未确认此选择的结果。",
+  "SeedDesk did not confirm this selection submission.": "SeedDesk 未确认此选择已提交。",
+  "SeedDesk did not return the updated lists.": "SeedDesk 未返回更新后的列表。",
+  "SeedDesk's list update could not be read.": "无法读取 SeedDesk 的列表更新。",
+  "The list could not be updated.": "无法更新列表。",
+  "The list watch could not be prepared.": "无法准备列表监视。",
+  "This SeedDesk answers file requests differently than File Explorer expects.": "此 SeedDesk 版本应答文件请求的方式与文件管理器预期的不同。",
+  "This selection is too large to hand to the program in one answer. Choose fewer files and try again.": "此选择太大，无法在一次应答中交给程序。请选择较少的文件后重试。"
+}

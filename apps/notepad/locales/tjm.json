@@ -1,0 +1,131 @@
+{
+  "en.json": {
+    "jobs": [
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "de.json": {
+    "jobs": [
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "fr.json": {
+    "jobs": [
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "es.json": {
+    "jobs": [
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "pt_BR.json": {
+    "jobs": [
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "it.json": {
+    "jobs": [
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "nl.json": {
+    "jobs": [
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "pl.json": {
+    "jobs": [
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "ru.json": {
+    "jobs": [
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "uk.json": {
+    "jobs": [
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "tr.json": {
+    "jobs": [
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "zh_CN.json": {
+    "jobs": [
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "ko.json": {
+    "jobs": [
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "ja.json": {
+    "jobs": [
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "translations.json": {
+    "jobs": []
+  }
+}

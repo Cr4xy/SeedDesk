@@ -1,0 +1,57 @@
+[package]
+name = "seeddesk-private-bus"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[features]
+default = []
+# The holder carries the same explicit test build as its executable.
+fault-injection = ["seeddesk-core/harness-clock"]
+
+[dependencies]
+# Preserve existing fresh instance/request/file identities.
+uuid = { version = "1.17", features = ["v4"] }
+# Shared bounded service-name grammar; no native status dependency.
+seeddesk-portal-contract = { path = "../seeddesk-portal-contract" }
+# Existing sandboxed resource file-type inspection.
+seeddesk-tool-sandbox = { path = "../seeddesk-tool-sandbox" }
+# Shared desktop protocol, session locations and authenticated transport.
+seeddesk-core = { path = "../seeddesk-core" }
+# Preserve existing serialized domain records.
+serde = { version = "1.0", features = ["derive", "rc"] }
+# Preserve bounded JSON messages and reload records.
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
+# Existing structured error propagation and context.
+anyhow = "1.0"
+# Owned cancellable process and socket waits.
+seeddesk-wait = { path = "../seeddesk-wait" }
+# Atomic helper/configuration publication.
+seeddesk-atomic-file = { path = "../seeddesk-atomic-file" }
+# Existing Unix descriptor, process and filesystem mechanisms.
+libc = "0.2"
+# Owned temporary socket/configuration and staging directories.
+tempfile = "3.20"
+# Shared native application payload and validated launch descriptions.
+seeddesk-desktop-applications = { path = "../seeddesk-desktop-applications" }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+
+[dev-dependencies]
+# Owned deterministic service fixtures.
+seeddesk-test-seal = { path = "../seeddesk-test-seal" }
+# Manual clocks and lock contention are test-only.
+seeddesk-core = { path = "../seeddesk-core", features = ["harness-clock", "lock-contention"] }
+
+[package.metadata.seeddesk]
+# Structural checks follow this role rather than a package-name prefix.
+desktop-role = "domain"

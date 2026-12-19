@@ -1,0 +1,20 @@
+{
+  "tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-protocol-clients",
+      "clippy-seeddesk-protocol-clients",
+      "build-rust-protocol-clients",
+      "tests-protocol-clients"
+    ],
+    "flake": true
+  },
+  "wire_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-protocol-clients",
+      "clippy-seeddesk-protocol-clients",
+      "build-rust-protocol-clients",
+      "tests-protocol-clients"
+    ],
+    "flake": true
+  }
+}

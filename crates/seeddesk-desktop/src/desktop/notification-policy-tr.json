@@ -1,0 +1,9 @@
+{
+  "read": "Bildirim seçimleri bu oturumda geçerli. Kayıtlı ayarlar okunamadı. Kaydetmeden önce okumak için yeniden deneyin.",
+  "save": "Bildirim seçimleri bu oturumda geçerli, ancak kaydedilemedi. Kaydetmek için yeniden deneyin.",
+  "capacity": "Bu bildirim seçimini kaydedecek yer yok. Önce kullanılmayan bir seçimi sıfırlayın.",
+  "invalid-request": "Ayarlar geçersiz bir bildirim isteği gönderdi. Ayarlar'ı kapatıp yeniden açın.",
+  "edits-blocked": "Bildirim seçimlerini değiştirmeden önce açık masaüstü sorusunu tamamlayın veya masaüstünün kilidini açın.",
+  "missing-source": "Bu bildirim kaynağı kullanılamıyor. Listeyi yenileyip kaynağı yeniden seçin.",
+  "settings-only": "Bildirim seçimlerini yalnızca Ayarlar okuyabilir veya değiştirebilir."
+}

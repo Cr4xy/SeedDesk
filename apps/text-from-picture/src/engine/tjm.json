@@ -1,0 +1,42 @@
+{
+  "geometry.rs": {
+    "jobs": [
+      "fmt-app-text-from-picture",
+      "build-rust-app-text-from-picture",
+      "clippy-app-text-from-picture",
+      "tests-app-text-from-picture",
+      "build-app-text-from-picture",
+      "check-app-text-from-picture"
+    ]
+  },
+  "sampling.rs": {
+    "jobs": [
+      "fmt-app-text-from-picture",
+      "build-rust-app-text-from-picture",
+      "clippy-app-text-from-picture",
+      "tests-app-text-from-picture",
+      "build-app-text-from-picture",
+      "check-app-text-from-picture"
+    ]
+  },
+  "staged.rs": {
+    "jobs": [
+      "fmt-app-text-from-picture",
+      "build-rust-app-text-from-picture",
+      "clippy-app-text-from-picture",
+      "tests-app-text-from-picture",
+      "build-app-text-from-picture",
+      "check-app-text-from-picture"
+    ]
+  },
+  "layout.rs": {
+    "jobs": [
+      "fmt-app-text-from-picture",
+      "build-rust-app-text-from-picture",
+      "clippy-app-text-from-picture",
+      "tests-app-text-from-picture",
+      "build-app-text-from-picture",
+      "check-app-text-from-picture"
+    ]
+  }
+}

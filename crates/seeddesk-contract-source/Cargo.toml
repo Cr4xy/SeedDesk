@@ -1,0 +1,29 @@
+# The production-source provenance of the desktop contract: which sources and
+# locked dependencies the desktop protocol's meaning rests on, hashed into one
+# key. The build script of seeddesk-desktop-contract derives the key it
+# compiles in from the checkout; the Mutator derives the same key from a
+# committed revision without building it. No program SeedDesk keeps running
+# links this parser.
+[package]
+name = "seeddesk-contract-source"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[dependencies]
+# Rust sources are parsed, projected onto their production items and hashed
+# as tokens, so comments, documentation and test-only code never change the key.
+proc-macro2 = "1.0.107"
+syn = { version = "3.0.6", features = ["full", "visit-mut"] }
+quote = "1.0.47"
+# The core's production default features are read as a JSON list.
+serde_json = "1.0"
+sha2 = "0.11"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

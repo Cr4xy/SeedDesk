@@ -1,0 +1,5 @@
+{
+  "unavailable": "Speicherplatz konnte nicht geprüft werden",
+  "home": "Der freie Speicherplatz in Ihrem persönlichen Ordner konnte nicht geprüft werden. SeedDesk versucht es erneut.",
+  "state": "Der freie Speicherplatz für gespeicherte Anwendungsdaten konnte nicht geprüft werden. SeedDesk versucht es erneut."
+}

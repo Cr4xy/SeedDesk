@@ -1,0 +1,66 @@
+[package]
+name = "stopwatch"
+version = "0.1.0"
+edition = "2021"
+# The kernel file lock that keeps one background half standing, and that tells
+# the half whether a window is open, is `File::try_lock`, which is std's own
+# since 1.89.
+rust-version = "1.89"
+license = "MIT"
+publish = false
+
+# Repository-native apps own their lockfiles and acceptance gates independently
+# of SeedDesk's root Cargo workspace.
+[workspace]
+
+[[bin]]
+name = "stopwatch"
+path = "src/main.rs"
+
+[dependencies]
+rustix = { version = "=1.1.6", features = ["net", "process"] }
+seeddesk-atomic-file = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-lock-card = { version = "*", registry = "seeddesk-app-api" }
+# The shared app crates this app builds on: each one for what it uses
+# (docs/agents/reference/APPS.md, "Build on the shared crates first").
+seeddesk-app-documents = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-drawing = { version = "*", registry = "seeddesk-app-api" }
+# The countdown's settings are described once on the optional layout layer.
+seeddesk-app-layout = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-services = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-storage = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-widgets = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-window = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-sound = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-wait = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-app-ui = { version = "*", registry = "seeddesk-app-api" }
+seeddesk-ui = { version = "*", registry = "seeddesk-app-api" }
+# The clock, its laps and a pending countdown are kept as JSON between one
+# window and the next — and between the window and the background half — and
+# Point at... responses use SeedDesk's bounded JSON schema.
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.157"
+
+[dev-dependencies]
+# The shared crates' test support: scratch directories, test windows and
+# fixtures, as every app's tests compile them.
+seeddesk-app-documents = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-drawing = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-services = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-storage = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-ui = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-widgets = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-app-window = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-atomic-file = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+seeddesk-sound = { version = "*", registry = "seeddesk-app-api", features = ["test-support"] }
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 16
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

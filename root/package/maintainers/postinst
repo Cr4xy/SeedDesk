@@ -1,0 +1,22 @@
+if [ "$1" = configure ]; then
+    /usr/bin/python3 -I -B /usr/lib/seeddesk/ddc/access.py configure || echo 'SeedDesk warning: monitor brightness access needs repair; run sudo make run-fast.' >&2
+fi
+if [ "$1" = configure ]; then
+    systemctl try-restart seeddesk-privileged.service || true
+    systemctl try-restart seeddesk-network.service || true
+    systemctl start seeddesk-network.socket || echo 'SeedDesk warning: fixed network counters need sudo make run-fast.' >&2
+    systemctl start seeddesk-privileged.socket || echo 'SeedDesk warning: fixed privileged operations need sudo make run-fast.' >&2
+fi
+if [ "$1" = configure ]; then
+    systemd-sysusers /usr/lib/sysusers.d/seeddesk-x11-guard.conf || echo 'SeedDesk warning: the session X11 guard account needs repair; run sudo make run-fast.' >&2
+    # Under SELinux the login's programs take the account's own context; see
+    # the rule's comments. Hosts without SELinux load nothing.
+    if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled && command -v semodule >/dev/null 2>&1; then
+        semodule -i /usr/share/seeddesk/selinux/seeddesk-login.cil || echo 'SeedDesk warning: the SELinux rule for SeedDesk logins could not be loaded; its programs keep the service label.' >&2
+    fi
+    systemctl start seeddesk-host-runtime.service || echo 'SeedDesk warning: root runtime directories need repair.' >&2
+    systemctl start seeddesk-login-preparer.socket || echo 'SeedDesk warning: display-manager logins need sudo make run-fast.' >&2
+    # A running console login keeps its opener for its whole life. The one
+    # that recorded it can is asked to carry on as the opener just installed.
+    /usr/lib/seeddesk/spawner/seeddesk-spawner --hand-over-console-openers || echo 'SeedDesk warning: the running SeedDesk login keeps its earlier launch component until it ends.' >&2
+fi

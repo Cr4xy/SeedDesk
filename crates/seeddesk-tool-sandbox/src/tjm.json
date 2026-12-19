@@ -1,0 +1,130 @@
+{
+  "file_type.rs": {
+    "jobs": [
+      "fmt-seeddesk-tool-sandbox",
+      "build-rust-tool-sandbox",
+      "clippy-tool-sandbox",
+      "tests-tool-sandbox",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-desktop-lib-seeddesk-private-bus",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "@app-test-builds-using-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-payloads-using-seeddesk-app-toolkit",
+      "@app-checks-exercising-seeddesk-app-toolkit",
+      "build-calculator-footage"
+    ]
+  },
+  "file_type_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-tool-sandbox",
+      "build-rust-tool-sandbox",
+      "clippy-tool-sandbox",
+      "tests-tool-sandbox"
+    ],
+    "flake": true
+  },
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-tool-sandbox",
+      "build-rust-tool-sandbox",
+      "clippy-tool-sandbox",
+      "tests-tool-sandbox",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "tests-mutator-ui",
+      "tests-mutator-frontend",
+      "@app-test-builds-using-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-payloads-using-seeddesk-app-toolkit",
+      "@app-checks-exercising-seeddesk-app-toolkit",
+      "py-desktop-scenarios",
+      "build-calculator-footage",
+      "tests-mutator-workspace",
+      "build-runtime-renderer"
+    ]
+  },
+  "tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-tool-sandbox",
+      "build-rust-tool-sandbox",
+      "clippy-tool-sandbox",
+      "tests-tool-sandbox"
+    ],
+    "flake": true
+  },
+  "descriptor_limit.rs": {
+    "jobs": [
+      "fmt-seeddesk-tool-sandbox",
+      "build-rust-tool-sandbox",
+      "clippy-tool-sandbox",
+      "tests-tool-sandbox",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "tests-mutator-ui",
+      "tests-mutator-frontend",
+      "@app-test-builds-using-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-payloads-using-seeddesk-app-toolkit",
+      "@app-checks-exercising-seeddesk-app-toolkit",
+      "py-desktop-scenarios",
+      "build-calculator-footage"
+    ]
+  },
+  "held_places_check.sh": {
+    "jobs": [
+      "fmt-seeddesk-tool-sandbox",
+      "build-rust-tool-sandbox",
+      "clippy-tool-sandbox",
+      "tests-tool-sandbox",
+      "build-runtime-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "tests-mutator-ui",
+      "tests-mutator-frontend",
+      "@app-test-builds-using-seeddesk-app-toolkit",
+      "@app-tests-of-seeddesk-app-toolkit",
+      "@app-payloads-using-seeddesk-app-toolkit",
+      "@app-checks-exercising-seeddesk-app-toolkit",
+      "py-desktop-scenarios",
+      "build-calculator-footage",
+      "tests-mutator-workspace",
+      "build-runtime-merge-manager",
+      "build-runtime-renderer",
+      "build-sdscheduler",
+      "tests-sdscheduler",
+      "py-apps-catalog",
+      "py-flake-gate",
+      "py-flake-hunt",
+      "py-gate-lanes",
+      "py-gate-lanes-2",
+      "py-gate-lanes-3",
+      "py-gate-lanes-4",
+      "py-runtime-components",
+      "py-test-job-coverage",
+      "py-test-job-gate",
+      "py-test-jobs",
+      "tests-mutator-gate"
+    ]
+  }
+}

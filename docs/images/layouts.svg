@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="1056" height="336" viewBox="0 0 1056 336" role="img" aria-labelledby="title desc">
+  <title id="title">Three arrangements of the same windows</title>
+  <desc id="desc">Free lets Calculator cover the shopping list. Split fits Notepad and Calculator on the left with File Explorer on the right. In Scroll the list is one column off the left edge of the screen.</desc>
+  <defs>
+    <rect id="screen" width="320" height="196" rx="9" fill="#11191e" stroke="#77888f" stroke-width="2"/>
+    <g id="list">
+      <rect width="148" height="85" rx="6" fill="#ffe0a0"/>
+      <path d="M0 20h148" stroke="#956f36" stroke-width="2"/>
+      <circle cx="12" cy="10" r="4" fill="#956f36"/>
+      <text x="74" y="61" font-size="24" font-weight="bold" fill="#49320f" text-anchor="middle">Buy milk</text>
+    </g>
+    <g id="folder">
+      <path d="M-36-23q0-5 5-5h20l10 10h32q5 0 5 5v34q0 5-5 5h-62q-5 0-5-5z" fill="#395784"/>
+      <path d="M-36-10h72v31q0 5-5 5h-62q-5 0-5-5z" fill="#587bb1"/>
+      <path d="M-23-1h46" stroke="#daebff" stroke-width="5" stroke-linecap="round"/>
+    </g>
+    <g id="keys" stroke="#265344" stroke-width="5" stroke-linecap="round">
+      <path d="M-38-13h18m-9-9v18M19-13h18M-35 9l13 13m0-13-13 13M19 11h18m-18 9h18"/>
+    </g>
+    <g id="files">
+      <rect width="148" height="180" rx="6" fill="#aecffa"/>
+      <path d="M0 20h148" stroke="#5276a8" stroke-width="2"/>
+      <circle cx="12" cy="10" r="4" fill="#5276a8"/>
+      <use xlink:href="#folder" x="74" y="101"/>
+    </g>
+    <g id="calculator">
+      <rect width="148" height="85" rx="6" fill="#a4e6bf"/>
+      <path d="M0 20h148" stroke="#407862" stroke-width="2"/>
+      <circle cx="12" cy="10" r="4" fill="#407862"/>
+      <use xlink:href="#keys" x="74" y="53"/>
+    </g>
+  </defs>
+  <g font-family="DejaVu Sans, sans-serif">
+    <rect width="1056" height="336" rx="20" fill="#25323a"/>
+    <g text-anchor="middle" font-weight="bold" font-size="29" fill="#f3f7fc">
+      <text x="184" y="46">Free</text>
+      <text x="528" y="46">Split</text>
+      <text x="872" y="46">Scroll</text>
+    </g>
+    <g transform="translate(24 66)">
+      <use xlink:href="#screen"/>
+      <use xlink:href="#list" x="25" y="28"/>
+      <use xlink:href="#files" transform="translate(148 12) scale(1 .85)"/>
+      <rect x="51" y="68" width="174" height="98" rx="10" fill="#11191e" opacity=".5"/>
+      <use xlink:href="#calculator" transform="translate(56 71) scale(1.1 1.05)"/>
+    </g>
+    <g transform="translate(368 66)">
+      <use xlink:href="#screen"/>
+      <use xlink:href="#list" x="8" y="8"/>
+      <use xlink:href="#calculator" x="8" y="103"/>
+      <use xlink:href="#files" x="164" y="8"/>
+    </g>
+    <g transform="translate(712 66)">
+      <use xlink:href="#screen"/>
+      <use xlink:href="#files" x="8" y="8"/>
+      <rect x="164" y="8" width="148" height="180" rx="6" fill="#a4e6bf"/>
+      <path d="M164 28h148" stroke="#407862" stroke-width="2"/>
+      <circle cx="176" cy="18" r="4" fill="#407862"/>
+      <use xlink:href="#keys" x="238" y="109"/>
+    </g>
+    <g fill="#eef3fa" font-size="22">
+      <rect x="86" y="291" width="21" height="21" rx="4" fill="#ffe0a0"/>
+      <text x="118" y="310">Notepad</text>
+      <rect x="253" y="291" width="21" height="21" rx="4" fill="#aecffa"/>
+      <text x="285" y="310">File Explorer</text>
+      <rect x="465" y="291" width="21" height="21" rx="4" fill="#a4e6bf"/>
+      <text x="497" y="310">Calculator</text>
+      <path d="M787 302h-42m10-10-10 10 10 10" stroke="#ffe0a0" fill="none" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="804" y="310" fill="#ffe0a0">Note off screen</text>
+    </g>
+  </g>
+</svg>

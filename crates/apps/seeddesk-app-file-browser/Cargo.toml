@@ -1,0 +1,60 @@
+# The one file browser and chooser, which File Explorer and its chooser mode
+# share. Only File Explorer depends on it. This independent workspace must
+# never be reached from the root workspace.
+
+[package]
+name = "seeddesk-app-file-browser"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[workspace]
+
+[patch.crates-io]
+smithay-client-toolkit = { path = "../../../third-party/smithay-client-toolkit" }
+
+[features]
+# Builds for the scripted footage recorder only, never production
+# (`seeddesk_app_window::footage`).
+footage = ["seeddesk-app-window/footage"]
+test-support = ["seeddesk-app-window/test-support", "seeddesk-app-documents/test-support", "seeddesk-app-file-ops/test-support", "seeddesk-app-file-listing/test-support", "seeddesk-app-widgets/test-support", "seeddesk-app-drawing/test-support", "seeddesk-app-media/test-support", "seeddesk-app-services/test-support", "seeddesk-app-storage/test-support", "seeddesk-app-ui/test-support", "seeddesk-atomic-file/test-support"]
+
+[dependencies]
+seeddesk-app-window = { path = "../seeddesk-app-window" }
+seeddesk-app-documents = { path = "../seeddesk-app-documents" }
+seeddesk-app-file-ops = { path = "../seeddesk-app-file-ops" }
+seeddesk-app-file-listing = { path = "../seeddesk-app-file-listing" }
+seeddesk-app-widgets = { path = "../seeddesk-app-widgets" }
+seeddesk-app-drawing = { path = "../seeddesk-app-drawing" }
+seeddesk-app-media = { path = "../seeddesk-app-media" }
+seeddesk-app-services = { path = "../seeddesk-app-services" }
+seeddesk-app-storage = { path = "../seeddesk-app-storage" }
+seeddesk-filesystem = { path = "../../seeddesk-filesystem" }
+seeddesk-atomic-file = { path = "../../seeddesk-atomic-file" }
+seeddesk-tool-sandbox = { path = "../../seeddesk-tool-sandbox" }
+seeddesk-wait = { path = "../../seeddesk-wait" }
+seeddesk-ui = { path = "../../seeddesk-ui" }
+seeddesk-app-ui = { path = "../seeddesk-app-ui" }
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.157"
+rustix = { version = "=1.1.6", features = ["fs", "net", "process", "thread", "mount", "pty", "termios", "time"] }
+
+[dev-dependencies]
+seeddesk-app-ui = { path = "../seeddesk-app-ui", features = ["test-support"] }
+seeddesk-app-storage = { path = "../seeddesk-app-storage", features = ["test-support"] }
+seeddesk-app-services = { path = "../seeddesk-app-services", features = ["test-support"] }
+seeddesk-app-media = { path = "../seeddesk-app-media", features = ["test-support"] }
+seeddesk-app-drawing = { path = "../seeddesk-app-drawing", features = ["test-support"] }
+seeddesk-app-widgets = { path = "../seeddesk-app-widgets", features = ["test-support"] }
+seeddesk-app-file-listing = { path = "../seeddesk-app-file-listing", features = ["test-support"] }
+seeddesk-app-file-ops = { path = "../seeddesk-app-file-ops", features = ["test-support"] }
+seeddesk-app-documents = { path = "../seeddesk-app-documents", features = ["test-support"] }
+seeddesk-app-window = { path = "../seeddesk-app-window", features = ["test-support"] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

@@ -1,0 +1,32 @@
+{
+  "title": "Benachrichtigungen",
+  "dnd-heading": "Nicht stören",
+  "dnd-is-off": "Nicht stören: Aus",
+  "dnd-is-on": "Nicht stören: Ein",
+  "dnd-detail": "Solange „Nicht stören“ eingeschaltet ist, erscheinen App-Benachrichtigungen nicht als Hinweisfenster, auch keine dringenden. Was im Verlauf bleibt, bestimmt weiterhin die Auswahl für jede App unten.",
+  "modes": "Wählen Sie, wie die Benachrichtigungen jeder App Sie erreichen. „Hinweis“ zeigt ein Hinweisfenster und behält die Benachrichtigung im Verlauf. „Nur Verlauf“ behält sie im Verlauf, ohne Hinweisfenster. „Aus“ behält keine neuen Benachrichtigungen dieser App. Dringende Benachrichtigungen folgen derselben Auswahl, und jede Auswahl gilt sofort.",
+  "alert": "Hinweis",
+  "history-only": "Nur Verlauf",
+  "off": "Aus",
+  "app-missing": "SeedDesk findet die Angaben zu dieser App gerade nicht. Ihre Auswahl bleibt erhalten und gilt weiterhin.",
+  "loading": "Die Benachrichtigungseinstellungen des Desktops werden gelesen …",
+  "unreadable": "Die Benachrichtigungseinstellungen des Desktops können gerade nicht angezeigt werden.",
+  "empty": "Noch sind keine Apps aufgeführt.",
+  "saving": "Ihre Auswahl wird gespeichert …",
+  "page-range": "Apps {first} bis {last}",
+  "previous": "Vorherige Apps",
+  "next": "Weitere Apps",
+  "system-notices": "Hinweise von SeedDesk selbst und von Ihren Geräten folgen eigenen Regeln und sind hier nicht aufgeführt.",
+  "unclassified": {
+    "one": "SeedDesk konnte für eine Benachrichtigung in Ihrem Verlauf nicht überprüfen, welche App sie gesendet hat. Für dieses Programm können Sie hier keine eigene Auswahl treffen.",
+    "other": "SeedDesk konnte für {count} Benachrichtigungen in Ihrem Verlauf nicht überprüfen, welche Apps sie gesendet haben. Für diese Programme können Sie hier keine eigenen Einstellungen wählen."
+  },
+  "retry-saving": "Erneut speichern",
+  "refresh": "Aktualisieren",
+  "unsaved": "Ihre letzte Auswahl gilt in dieser Sitzung, aber der Desktop konnte sie nicht speichern. Beim nächsten Neustart von SeedDesk geht sie verloren. Wählen Sie „Erneut speichern“, um sie zu behalten.",
+  "unavailable": "Die Benachrichtigungseinstellungen des Desktops sind nicht erreichbar. Aktualisieren Sie, um es erneut zu versuchen.",
+  "unconfirmed": "Der Desktop hat nicht rechtzeitig geantwortet. Daher ist unklar, ob Ihre letzte Änderung übernommen wurde. Aktualisieren Sie, um zu sehen, was jetzt gilt.",
+  "invalid-reply": "Die Antwort des Desktops konnte nicht gelesen werden. Aktualisieren Sie, um es erneut zu versuchen.",
+  "invalid-selection": "Diese Auswahl passt nicht mehr zu dem, was der Desktop anzeigt. Aktualisieren Sie und wählen Sie dann erneut.",
+  "desktop-problem": "Der Desktop meldet ein Problem mit den Benachrichtigungseinstellungen:"
+}

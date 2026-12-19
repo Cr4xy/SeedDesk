@@ -1,0 +1,20 @@
+{
+  "mod.rs": {
+    "jobs": [
+      "build-runtime-root",
+      "build-rust-root-all-features",
+      "py-apps-catalog",
+      "py-gate-records",
+      "tests-smithay-robustness",
+      "tests-root-headless-session"
+    ]
+  },
+  "tests.rs": {
+    "jobs": [
+      "build-rust-root-all-features",
+      "tests-smithay-robustness",
+      "py-apps-catalog"
+    ],
+    "flake": true
+  }
+}

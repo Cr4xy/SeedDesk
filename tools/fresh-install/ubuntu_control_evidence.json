@@ -1,0 +1,113 @@
+{
+  "base": {
+    "boot_id": "8162057a-2656-40cd-b66b-ba65aaf14cce",
+    "captured_at": "2026-10-08T19:08:50.482366+00:00",
+    "complete": true,
+    "files": {
+      "/etc/xdg/autostart/im-launch.desktop": {"gid": 0, "mode": "0644", "sha256": "90637ce7cda4437185d5960cec3adf758af32bfdc4e4d73c063715efe0309d0a", "size": 165, "type": "file", "uid": 0},
+      "/etc/xdg/autostart/org.gnome.SettingsDaemon.DiskUtilityNotify.desktop": {"gid": 0, "mode": "0644", "sha256": "95190d689af8806511ffeb2fd1096aab0f31f8593bb0ae48ed12caf678bbdbb2", "size": 246, "type": "file", "uid": 0},
+      "/etc/xdg/autostart/update-notifier.desktop": {"gid": 0, "mode": "0644", "sha256": "5913c8228632d5eb89967ec3b0f687b148b4d9def418a2c2e99589c27c0d99fc", "size": 11025, "type": "file", "uid": 0},
+      "/home/seedtest/.cache/tracker3/files/last-crawl.txt": {"gid": 1000, "mode": "0664", "sha256": "ee07bb85132027b60827a6ddc4f051597a5144b7caea5428acf33c45ac7852fc", "size": 10, "type": "file", "uid": 1000},
+      "/home/seedtest/.config/ibus/bus/882c76f0188046919bfebbcb4fbc6918-unix-wayland-0": {"gid": 1000, "mode": "0664", "sha256": "52ea1dc608b2f132fbf2cb4ccbb49cb02e6b7cbd73a07f8b37e784bfa2fef969", "size": 378, "type": "file", "uid": 1000},
+      "/home/seedtest/.local/share/gvfs-metadata/root": {"gid": 1000, "mode": "0600", "sha256": "e4990a093af63eacf46616516a501f089510d1fb5233ce0991af01667b9b4fe3", "size": 64, "type": "file", "uid": 1000},
+      "/home/seedtest/.local/share/gvfs-metadata/root-a843a644.log": {"gid": 1000, "mode": "0664", "sha256": "eebe190f9e2888a6a6284d3cce92566db70405d9647e8daa7d1a52dce3767d9a", "size": 32768, "type": "file", "uid": 1000},
+      "/home/seedtest/.local/share/icc/edid-bb6ad72dc802b000932c73ad20996ae5.icc": {"gid": 1000, "mode": "0664", "sha256": "1d57a66f1d4d72aef0daa08498b5bb8ef5027d9be4a62e6367c8de74a01452e1", "size": 1636, "type": "file", "uid": 1000},
+      "/usr/lib/systemd/system/geoclue.service": {"gid": 0, "mode": "0644", "sha256": "8e6c5bcf43707edf3e73f4bdf9c10c54b49ccb7476c7014ebbaa24d99b2b9a62", "size": 507, "type": "file", "uid": 0},
+      "/usr/lib/systemd/system/systemd-timedated.service": {"gid": 0, "mode": "0644", "sha256": "2b6d4cc3f5dc57549dbf49987bd07983fd3eaa115c68d61ead2c480ecaea7917", "size": 1162, "type": "file", "uid": 0},
+      "/usr/share/gnome-shell/extensions/tiling-assistant@ubuntu.com/extension.js": {"gid": 0, "mode": "0644", "sha256": "c6d1320342320a8100d2b64e6a39d74f29d57e9aa65fedf7286f66f4ebee635e", "size": 13580, "type": "file", "uid": 0},
+      "/var/lib/snapd/state.json": {"gid": 0, "mode": "0600", "sha256": "9d03ab122d2d31a778823d5177d5a798a2ed1f66a6c5938e4e47019eafa5f782", "size": 430775, "type": "file", "uid": 0}
+    },
+    "guest_profile": "ubuntu",
+    "label": "before-dependencies",
+    "runtime_system_units": {
+      "geoclue.service": {"active": "active", "load": "loaded", "sub": "running"}
+    },
+    "runtime_user_units": {
+      "app-gnome-org.gnome.SettingsDaemon.DiskUtilityNotify-1993.scope": {"active": "active", "load": "loaded", "sub": "running"}
+    },
+    "sysctl": {
+      "kernel.threads-max": {"value": "112949"},
+      "user.max_cgroup_namespaces": {"value": "56474"},
+      "user.max_ipc_namespaces": {"value": "56474"},
+      "user.max_mnt_namespaces": {"value": "56474"},
+      "user.max_net_namespaces": {"value": "56474"},
+      "user.max_pid_namespaces": {"value": "56474"},
+      "user.max_time_namespaces": {"value": "56474"},
+      "user.max_user_namespaces": {"value": "56474"},
+      "user.max_uts_namespaces": {"value": "56474"}
+    },
+    "system_units": {
+      "geoclue.service": {"preset": "-", "state": "static"},
+      "systemd-timedated.service": {"preset": "-", "state": "static"}
+    },
+    "users": {
+      "seedtest": {"description": "SeedDesk test", "gid": 1000, "home": "/home/seedtest", "shell": "/bin/bash", "uid": 1000}
+    }
+  },
+  "source": "Ubuntu control 2026-10-08, attempt 12131e1f07694543815cb2d42c3c05fd; selected measured state, no guest file contents. Compact representative subset.",
+  "stages": [
+    {
+      "captured_at": "2026-10-08T19:39:39.463069+00:00",
+      "del": {
+        "files": ["/home/seedtest/.local/share/gvfs-metadata/root-a843a644.log"]
+      },
+      "label": "after-control-idle",
+      "set": {
+        "files": {
+          "/home/seedtest/.config/tiling-assistant": {"gid": 1000, "mode": "0775", "sha256": null, "type": "directory", "uid": 1000},
+          "/home/seedtest/.config/tiling-assistant/tiledSessionRestore.json": {"gid": 1000, "mode": "0664", "sha256": "2ad0dff6424501e9cb25b4294fbedef4193a25cb461824e268f017df4aca6890", "size": 30, "type": "file", "uid": 1000},
+          "/home/seedtest/.local/share/gvfs-metadata/root": {"gid": 1000, "mode": "0600", "sha256": "89b7a709174ef4a9d78ad4d5557d86463a52146219db65b4ac31a3d59f81fcfd", "size": 64, "type": "file", "uid": 1000},
+          "/home/seedtest/.local/share/gvfs-metadata/root-15a139ff.log": {"gid": 1000, "mode": "0664", "sha256": "b540ccff27337489d13e4eaf614c9f7d7530e70e68bd7ac41236938b3e560a71", "size": 32768, "type": "file", "uid": 1000}
+        },
+        "runtime_user_units": {
+          "app-gnome-update\\x2dnotifier-3280.scope": {"active": "active", "load": "loaded", "sub": "running"}
+        }
+      }
+    },
+    {
+      "boot_id": "ce435afd-8623-4f4d-8282-616819ba7a80",
+      "captured_at": "2026-10-08T19:40:20.820235+00:00",
+      "del": {
+        "runtime_user_units": ["app-gnome-org.gnome.SettingsDaemon.DiskUtilityNotify-1993.scope", "app-gnome-update\\x2dnotifier-3280.scope"]
+      },
+      "label": "after-control-reboot",
+      "set": {
+        "files": {
+          "/home/seedtest/.cache/tracker3/files/last-crawl.txt": {"gid": 1000, "mode": "0664", "sha256": "5ce94f17f4ddc1f4fbca906de68b1968bce20779149f587890c6dd8bbf93cfa5", "size": 10, "type": "file", "uid": 1000},
+          "/home/seedtest/.config/ibus/bus/882c76f0188046919bfebbcb4fbc6918-unix-wayland-0": {"gid": 1000, "mode": "0664", "sha256": "4557ca2d8e775f8ed024b65816e4ce3f54ff93d0a8e9f773d0837643f59001e3", "size": 378, "type": "file", "uid": 1000},
+          "/home/seedtest/.local/share/icc/edid-bb6ad72dc802b000932c73ad20996ae5.icc": {"gid": 1000, "mode": "0664", "sha256": "566cb4c837e907396ea8c83c45b66ef956dbf4e015e4ba266ad8b01689900249", "size": 1636, "type": "file", "uid": 1000},
+          "/var/lib/snapd/state.json": {"gid": 0, "mode": "0600", "sha256": "55a5280445ff81f37fa2d4a49afd9eef92257bd469b32f403071ff5d668e0e80", "size": 430419, "type": "file", "uid": 0}
+        },
+        "runtime_system_units": {
+          "geoclue.service": {"active": "active", "load": "loaded", "sub": "running"},
+          "systemd-timedated.service": {"active": "active", "load": "loaded", "sub": "running"}
+        },
+        "runtime_user_units": {
+          "app-gnome-im\\x2dlaunch-1810.scope": {"active": "active", "load": "loaded", "sub": "running"},
+          "app-gnome-org.gnome.SettingsDaemon.DiskUtilityNotify-1865.scope": {"active": "active", "load": "loaded", "sub": "running"}
+        }
+      }
+    },
+    {
+      "boot_id": "53fd53a6-dfed-4d63-946f-6322bf7f19ea",
+      "captured_at": "2026-10-08T19:41:07.340046+00:00",
+      "del": {
+        "runtime_user_units": ["app-gnome-im\\x2dlaunch-1810.scope"]
+      },
+      "label": "after-control-final-reboot",
+      "set": {
+        "sysctl": {
+          "kernel.threads-max": {"value": "112950"},
+          "user.max_cgroup_namespaces": {"value": "56475"},
+          "user.max_ipc_namespaces": {"value": "56475"},
+          "user.max_mnt_namespaces": {"value": "56475"},
+          "user.max_net_namespaces": {"value": "56475"},
+          "user.max_pid_namespaces": {"value": "56475"},
+          "user.max_time_namespaces": {"value": "56475"},
+          "user.max_user_namespaces": {"value": "56475"},
+          "user.max_uts_namespaces": {"value": "56475"}
+        }
+      }
+    }
+  ]
+}

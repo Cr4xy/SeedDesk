@@ -1,0 +1,48 @@
+{
+  "builds.rs": {
+    "jobs": [
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "tests-mutator-others",
+      "fmt-seeddesk-workflow",
+      "clippy-seeddesk-workflow",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-workflow"
+    ]
+  },
+  "jobs.rs": {
+    "jobs": [
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "fmt-seeddesk-workflow",
+      "clippy-seeddesk-workflow",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-workflow"
+    ]
+  },
+  "recovery.rs": {
+    "jobs": [
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "fmt-seeddesk-workflow",
+      "clippy-seeddesk-workflow",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-workflow"
+    ]
+  },
+  "tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-workflow",
+      "clippy-seeddesk-workflow",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "tests-workflow"
+    ],
+    "flake": true
+  }
+}

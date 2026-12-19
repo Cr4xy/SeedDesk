@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "source": "root/config/host-kernel-settings.json",
+      "path": "usr/lib/seeddesk/host-kernel-settings.json",
+      "root": true
+    },
+    {
+      "source": "root/package/kernel/host-kernel-settings.py",
+      "path": "usr/lib/seeddesk/host-kernel-settings.py",
+      "root": true
+    },
+    {
+      "source": "root/package/kernel/sysctl-60-seeddesk-host-install.conf",
+      "path": "usr/lib/sysctl.d/60-seeddesk-host-install.conf",
+      "root": true
+    },
+    {
+      "source": "root/package/kernel/seeddesk-host-kernel-settings.service",
+      "path": "usr/lib/systemd/system/seeddesk-host-kernel-settings.service",
+      "root": true
+    },
+    {
+      "source": "root/package/kernel/60-seeddesk-host-install.conf",
+      "path": "usr/lib/systemd/system/sysinit.target.d/60-seeddesk-host-install.conf",
+      "root": true
+    },
+    {
+      "source": "root/package/kernel/60-seeddesk-host-install.rules",
+      "path": "usr/lib/udev/rules.d/60-seeddesk-host-install.rules",
+      "root": true
+    }
+  ]
+}

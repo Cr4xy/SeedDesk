@@ -1,0 +1,131 @@
+{
+  "en.json": {
+    "jobs": [
+      "build-rust-app-paint",
+      "clippy-app-paint",
+      "tests-app-paint",
+      "build-app-paint",
+      "check-app-paint"
+    ]
+  },
+  "de.json": {
+    "jobs": [
+      "build-rust-app-paint",
+      "clippy-app-paint",
+      "tests-app-paint",
+      "build-app-paint",
+      "check-app-paint"
+    ]
+  },
+  "fr.json": {
+    "jobs": [
+      "build-rust-app-paint",
+      "clippy-app-paint",
+      "tests-app-paint",
+      "build-app-paint",
+      "check-app-paint"
+    ]
+  },
+  "es.json": {
+    "jobs": [
+      "build-rust-app-paint",
+      "clippy-app-paint",
+      "tests-app-paint",
+      "build-app-paint",
+      "check-app-paint"
+    ]
+  },
+  "pt_BR.json": {
+    "jobs": [
+      "build-rust-app-paint",
+      "clippy-app-paint",
+      "tests-app-paint",
+      "build-app-paint",
+      "check-app-paint"
+    ]
+  },
+  "it.json": {
+    "jobs": [
+      "build-rust-app-paint",
+      "clippy-app-paint",
+      "tests-app-paint",
+      "build-app-paint",
+      "check-app-paint"
+    ]
+  },
+  "nl.json": {
+    "jobs": [
+      "build-rust-app-paint",
+      "clippy-app-paint",
+      "tests-app-paint",
+      "build-app-paint",
+      "check-app-paint"
+    ]
+  },
+  "pl.json": {
+    "jobs": [
+      "build-rust-app-paint",
+      "clippy-app-paint",
+      "tests-app-paint",
+      "build-app-paint",
+      "check-app-paint"
+    ]
+  },
+  "ru.json": {
+    "jobs": [
+      "build-rust-app-paint",
+      "clippy-app-paint",
+      "tests-app-paint",
+      "build-app-paint",
+      "check-app-paint"
+    ]
+  },
+  "uk.json": {
+    "jobs": [
+      "build-rust-app-paint",
+      "clippy-app-paint",
+      "tests-app-paint",
+      "build-app-paint",
+      "check-app-paint"
+    ]
+  },
+  "tr.json": {
+    "jobs": [
+      "build-rust-app-paint",
+      "clippy-app-paint",
+      "tests-app-paint",
+      "build-app-paint",
+      "check-app-paint"
+    ]
+  },
+  "zh_CN.json": {
+    "jobs": [
+      "build-rust-app-paint",
+      "clippy-app-paint",
+      "tests-app-paint",
+      "build-app-paint",
+      "check-app-paint"
+    ]
+  },
+  "ko.json": {
+    "jobs": [
+      "build-rust-app-paint",
+      "clippy-app-paint",
+      "tests-app-paint",
+      "build-app-paint",
+      "check-app-paint"
+    ]
+  },
+  "ja.json": {
+    "jobs": [
+      "build-rust-app-paint",
+      "clippy-app-paint",
+      "tests-app-paint",
+      "build-app-paint",
+      "check-app-paint"
+    ]
+  },
+  "translations.json": {
+    "jobs": []
+  }
+}

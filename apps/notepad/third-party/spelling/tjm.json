@@ -1,0 +1,23 @@
+{
+  "en_US-size60-A1.txt": {
+    "jobs": [
+      "build-rust-app-notepad",
+      "clippy-app-notepad",
+      "tests-app-notepad",
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "Copyright.txt": {
+    "jobs": [
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  },
+  "README.md": {
+    "jobs": [
+      "build-app-notepad",
+      "check-app-notepad"
+    ]
+  }
+}

@@ -1,0 +1,136 @@
+{
+  "application_performance.rs": {
+    "jobs": [
+      "fmt-seeddesk-protocol-clients",
+      "clippy-seeddesk-protocol-clients",
+      "build-runtime-root",
+      "build-runtime-mutator",
+      "build-rust-root-all-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault"
+    ]
+  },
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-protocol-clients",
+      "clippy-seeddesk-protocol-clients",
+      "build-runtime-root",
+      "build-runtime-mutator",
+      "build-rust-root-all-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "tests-mutator-frontend",
+      "build-rust-protocol-clients",
+      "tests-protocol-clients",
+      "@app-test-builds-using-seeddesk-app-ui",
+      "@app-payloads-using-seeddesk-app-ui",
+      "@app-checks-exercising-seeddesk-app-ui",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "press_trigger.rs": {
+    "jobs": [
+      "fmt-seeddesk-protocol-clients",
+      "clippy-seeddesk-protocol-clients",
+      "build-runtime-root",
+      "build-runtime-mutator",
+      "build-rust-root-all-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "tests-root-headless-session",
+      "tests-mutator-frontend"
+    ]
+  },
+  "host_card.rs": {
+    "jobs": [
+      "fmt-seeddesk-protocol-clients",
+      "clippy-seeddesk-protocol-clients",
+      "build-runtime-root",
+      "build-runtime-mutator",
+      "build-rust-root-all-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "tests-root-headless-session",
+      "tests-mutator-frontend"
+    ]
+  },
+  "hosted_content.rs": {
+    "jobs": [
+      "fmt-seeddesk-protocol-clients",
+      "clippy-seeddesk-protocol-clients",
+      "build-runtime-root",
+      "build-rust-root-all-features",
+      "build-rust-protocol-clients",
+      "tests-root-headless-session"
+    ]
+  },
+  "shell.rs": {
+    "jobs": [
+      "fmt-seeddesk-protocol-clients",
+      "clippy-seeddesk-protocol-clients",
+      "build-runtime-root",
+      "build-runtime-mutator",
+      "build-rust-root-all-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "tests-root-headless-session",
+      "tests-root-lib-seeddesk"
+    ]
+  },
+  "widget_inspector.rs": {
+    "jobs": [
+      "fmt-seeddesk-protocol-clients",
+      "clippy-seeddesk-protocol-clients",
+      "build-runtime-root",
+      "build-runtime-mutator",
+      "build-rust-root-all-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "tests-root-headless-session",
+      "tests-mutator-frontend"
+    ]
+  },
+  "window_menu.rs": {
+    "jobs": [
+      "fmt-seeddesk-protocol-clients",
+      "clippy-seeddesk-protocol-clients",
+      "build-runtime-root",
+      "build-runtime-mutator",
+      "build-rust-root-all-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "tests-root-headless-session",
+      "tests-mutator-frontend"
+    ]
+  },
+  "text_input.rs": {
+    "jobs": [
+      "fmt-seeddesk-protocol-clients",
+      "clippy-seeddesk-protocol-clients",
+      "build-runtime-root",
+      "build-runtime-mutator",
+      "build-rust-root-all-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "tests-mutator-frontend",
+      "build-rust-protocol-clients",
+      "tests-protocol-clients",
+      "@app-test-builds-using-seeddesk-app-ui",
+      "@app-payloads-using-seeddesk-app-ui",
+      "@app-checks-exercising-seeddesk-app-ui",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "footage_clock.rs": {
+    "jobs": [
+      "fmt-seeddesk-protocol-clients",
+      "clippy-seeddesk-protocol-clients",
+      "build-rust-protocol-clients",
+      "tests-protocol-clients",
+      "tests-root-footage-clients",
+      "build-rust-shared-seeddesk-app-toolkit"
+    ]
+  }
+}

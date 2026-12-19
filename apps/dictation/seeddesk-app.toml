@@ -1,0 +1,27 @@
+schema = 1
+id = "dictation"
+title = "Dictation"
+description = "Turns what you say into text on this computer. Turn it on in Settings, then hold Super+H, speak, and let go"
+keywords = [
+    "dictation",
+    "dictate",
+    "speech",
+    "voice",
+    "speak",
+    "talk",
+    "microphone",
+    "transcribe",
+    "whisper",
+]
+binary = "dictation"
+width = 480
+height = 320
+# Nobody opens this one. The desktop starts it in the background while
+# dictation is on in Settings, and it listens only when the person holds the
+# dictation keys. Declaring it here keeps it out of the menus a person browses.
+noninteractive = true
+
+[locales.de]
+title = "Diktieren"
+description = "Macht aus Gesprochenem Text, auf diesem Computer. In den Einstellungen einschalten, dann Super+H halten, sprechen und loslassen"
+keywords = ["Diktieren", "Sprache", "Stimme", "Sprechen", "Mikrofon"]

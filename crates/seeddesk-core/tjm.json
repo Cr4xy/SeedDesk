@@ -1,0 +1,42 @@
+{
+  "Cargo.toml": {
+    "jobs": [
+      "@core-library",
+      "vm-vkms-rendering",
+      "vm-full-display-configuration",
+      "vm-desktop-application-shortcuts",
+      "vm-mutator-interactive-exchange",
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-core",
+      "tests-core",
+      "osv-root",
+      "py-apps-catalog",
+      "py-test-job-coverage",
+      "py-release-builds",
+      "osv-shared-seeddesk-app-toolkit"
+    ]
+  },
+  "build.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-core",
+      "tests-core",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-renderer",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-rust-desktop-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "py-gate-records"
+    ]
+  }
+}
